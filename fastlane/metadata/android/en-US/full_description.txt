@@ -1,0 +1,11 @@
+Botova Browser is an open-source, privacy-first Android web browser powered by Mozilla GeckoView (arm64-v8a) with zero telemetry and zero Google WebView dependencies.
+
+Key Features:
+- Independent Mozilla GeckoView engine with Total Cookie Protection, Resist Fingerprinting, DNS-over-HTTPS, and HTTPS-Only mode
+- Built-in botova_shield WebExtension for network-level ad & tracker blocking, Google One Tap removal, and URL tracking-parameter stripping
+- Custom & curated blocklist syncing (AdAway, AnudeepND, StevenBlack, or custom URLs)
+- On-device Mobile DevTools drawer: JS Console & REPL, Network Inspector, tap-to-inspect DOM/Elements, and Storage/Cookies viewer
+- Hardware-backed local Password Vault encrypted with Android Keystore (AES-256-GCM) and optional PBKDF2-HMAC-SHA256 Master Key
+- Built-in offline NSFW Guard synced with SafeSearch
+- Freeform brand-free Home screen canvas with live Clock & Date widget, Privacy Stats, Quick Actions, and shortcuts
+- Fully customizable Settings (rename window title, rename/reorder/hide tabs and sections) plus draggable, resizable floating Settings mode
