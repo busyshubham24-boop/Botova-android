@@ -1,0 +1,280 @@
+package com.botova.browser
+
+import android.graphics.Bitmap
+import android.os.Debug
+import android.os.Handler
+import android.os.Looper
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.StorageController
+import java.util.UUID
+
+data class TabItem(
+    val id: String = UUID.randomUUID().toString().take(8),
+    var url: String = "",
+    var title: String = "New tab",
+    val isPrivate: Boolean = false,
+    var isHomePage: Boolean = true,
+    var isLoading: Boolean = false,
+    var isHibernated: Boolean = false,
+    var blockedOnTab: Int = 0,
+    var canGoBack: Boolean = false,
+    var canGoForward: Boolean = false,
+    var progress: Int = 0,
+    var isSecure: Boolean = false,
+    var thumbnail: Bitmap? = null,
+    var session: GeckoSession? = null
+) {
+    val isHome: Boolean get() = isHomePage
+}
+
+data class RamSnapshot(
+    val jvmUsedMb: Int,
+    val nativeUsedMb: Int,
+    val liveTabs: Int,
+    val hibernatedTabs: Int
+)
+
+class TabManager(
+    private val runtime: GeckoRuntime,
+    private val prefs: PrefsManager
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    val tabs = mutableListOf<TabItem>()
+    var activeTabId: String? = null
+        private set
+
+    fun getActiveTab(): TabItem? = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
+
+    fun setActiveId(id: String) {
+        activeTabId = id
+    }
+
+    fun persistTabs() {
+        val nonPrivate = tabs.filter { !it.isPrivate && !it.isHomePage && it.url.startsWith("http") }
+        if (nonPrivate.isEmpty()) {
+            prefs.clearSavedSessionTabs()
+            return
+        }
+        val activeIdx = nonPrivate.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+        prefs.saveSessionTabs(nonPrivate.map { SavedTabRecord(it.url, it.title) }, activeIdx)
+    }
+
+    fun restoreSavedTabs(openFreshTab: Boolean, delegateBinder: (TabItem, GeckoSession) -> Unit) {
+        val (saved, savedActiveIdx) = prefs.getSavedSessionTabs()
+        if (saved.isNotEmpty()) {
+            saved.forEach { rec ->
+                tabs.add(
+                    TabItem(
+                        url = rec.url,
+                        title = rec.title.ifBlank { rec.url },
+                        isPrivate = false,
+                        isHomePage = false,
+                        isHibernated = true
+                    )
+                )
+            }
+            if (openFreshTab) {
+                createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
+            } else {
+                val target = tabs.getOrNull(savedActiveIdx) ?: tabs.first()
+                selectTab(target.id, delegateBinder)
+            }
+        } else {
+            createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
+        }
+    }
+
+    fun createTab(
+        url: String = "",
+        isPrivate: Boolean = false,
+        select: Boolean = true,
+        delegateBinder: (TabItem, GeckoSession) -> Unit
+    ): TabItem {
+        if (select && prefs.autoHibernateTabs) {
+            hibernateBackgroundTabs(exceptId = null)
+        }
+        val hasUrl = url.isNotBlank() && url != "about:blank"
+        val tab = TabItem(
+            url = if (hasUrl) url else "",
+            title = if (hasUrl) url else (if (isPrivate) "Private tab" else "New tab"),
+            isPrivate = isPrivate,
+            isHomePage = !hasUrl,
+            isLoading = hasUrl,
+            isHibernated = !select && prefs.autoHibernateTabs
+        )
+        tabs.add(tab)
+        if (select) {
+            activeTabId = tab.id
+            ensureSession(tab, delegateBinder)
+            if (hasUrl) tab.session?.loadUri(url)
+        }
+        persistTabs()
+        return tab
+    }
+
+    fun selectTab(tabId: String, delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem? {
+        val target = tabs.firstOrNull { it.id == tabId } ?: return null
+        if (prefs.autoHibernateTabs) {
+            hibernateBackgroundTabs(exceptId = tabId)
+        }
+        activeTabId = target.id
+        val wasHibernated = target.isHibernated || target.session == null
+        ensureSession(target, delegateBinder)
+        if (wasHibernated && !target.isHomePage && target.url.isNotBlank()) {
+            target.isLoading = true
+            target.session?.loadUri(target.url)
+        }
+        persistTabs()
+        return target
+    }
+
+    fun ensureSession(tab: TabItem, delegateBinder: (TabItem, GeckoSession) -> Unit): GeckoSession {
+        tab.session?.let { existing ->
+            if (!existing.isOpen) {
+                existing.open(runtime)
+            }
+            tab.isHibernated = false
+            return existing
+        }
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(tab.isPrivate)
+            .useTrackingProtection(true)
+            .allowJavascript(prefs.jsEnabled)
+            .userAgentMode(
+                if (prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            )
+            .viewportMode(
+                if (prefs.desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+            )
+            .build()
+        val session = GeckoSession(settings)
+        delegateBinder(tab, session)
+        session.open(runtime)
+        tab.session = session
+        tab.isHibernated = false
+        return session
+    }
+
+    fun applySessionSettingsToActive() {
+        val session = getActiveTab()?.session ?: return
+        session.settings.allowJavascript = prefs.jsEnabled
+        session.settings.userAgentMode =
+            if (prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        session.settings.viewportMode =
+            if (prefs.desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+    }
+
+    fun hibernateBackgroundTabs(exceptId: String? = activeTabId): Int {
+        var count = 0
+        for (tab in tabs) {
+            if (tab.id != exceptId && tab.session != null) {
+                try {
+                    tab.session?.setActive(false)
+                    tab.session?.close()
+                } catch (_: Exception) {}
+                tab.session = null
+                tab.isHibernated = true
+                count++
+            }
+        }
+        return count
+    }
+
+    fun closeTab(tabId: String, delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem {
+        val idx = tabs.indexOfFirst { it.id == tabId }
+        if (idx >= 0) {
+            val removed = tabs.removeAt(idx)
+            try { removed.session?.close() } catch (_: Exception) {}
+            removed.session = null
+            removed.thumbnail?.recycle()
+            removed.thumbnail = null
+        }
+        if (tabs.isEmpty()) {
+            return createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
+        }
+        if (activeTabId == tabId) {
+            val nextIdx = (idx - 1).coerceIn(0, tabs.lastIndex)
+            val next = tabs[nextIdx]
+            selectTab(next.id, delegateBinder)
+            persistTabs()
+            return next
+        }
+        persistTabs()
+        return getActiveTab()!!
+    }
+
+    fun burnAllTabs(delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem {
+        for (tab in tabs) {
+            try { tab.session?.close() } catch (_: Exception) {}
+            tab.session = null
+            tab.thumbnail?.recycle()
+            tab.thumbnail = null
+        }
+        tabs.clear()
+        prefs.clearSavedSessionTabs()
+        try {
+            runtime.storageController.clearData(StorageController.ClearFlags.ALL)
+        } catch (_: Exception) {}
+        prefs.clearHistory()
+        return createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
+    }
+
+    /**
+     * Single-tap thorough memory trim:
+     * 1. Hibernates all background tabs
+     * 2. Recycles cached tab thumbnails & clears UI thumbnail cache
+     * 3. Awaits GeckoView ALL_CACHES clear, then performs two-pass GC & reports final memory
+     */
+    fun trimMemory(onComplete: ((hibernatedCount: Int, finalMb: Int) -> Unit)? = null): Int {
+        val hibernated = hibernateBackgroundTabs(exceptId = activeTabId)
+        for (tab in tabs) {
+            if (tab.id != activeTabId) {
+                tab.thumbnail?.let { bmp ->
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+                tab.thumbnail = null
+            }
+        }
+        UiKit.clearThumbnailCache()
+
+        val finishCleanup = {
+            Thread {
+                try {
+                    val rt = Runtime.getRuntime()
+                    rt.gc()
+                    rt.runFinalization()
+                    Thread.sleep(90)
+                    rt.gc()
+                } catch (_: Exception) {}
+                val snap = getRamSnapshot()
+                val totalMb = snap.jvmUsedMb + snap.nativeUsedMb
+                onComplete?.let { cb ->
+                    mainHandler.post { cb(hibernated, totalMb) }
+                }
+            }.start()
+        }
+
+        try {
+            runtime.storageController.clearData(StorageController.ClearFlags.ALL_CACHES)
+                .accept({ finishCleanup() }, { finishCleanup() })
+        } catch (_: Exception) {
+            finishCleanup()
+        }
+        return hibernated
+    }
+
+    fun getRamSnapshot(): RamSnapshot {
+        val rt = Runtime.getRuntime()
+        val jvmUsed = ((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).toInt().coerceAtLeast(1)
+        val nativeUsed = (Debug.getNativeHeapAllocatedSize() / (1024 * 1024)).toInt().coerceAtLeast(0)
+        val live = tabs.count { it.session != null }
+        val hib = tabs.count { it.session == null }
+        return RamSnapshot(jvmUsed, nativeUsed, live, hib)
+    }
+}

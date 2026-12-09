@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Botova</string>
+    <string name="widget_label">Private Search Bar</string>
+    <string name="widget_description">Privacy-first search, voice, and visual search without tracking.</string>
+    <string name="widget_search_hint">Search privately...</string>
+    <string name="widget_search_desc">Search</string>
+    <string name="widget_mic_desc">Voice search</string>
+    <string name="widget_lens_desc">Visual search</string>
+</resources>

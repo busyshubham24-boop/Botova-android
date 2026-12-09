@@ -1,0 +1,986 @@
+package com.botova.browser
+
+import android.app.Dialog
+import android.content.Context
+import android.graphics.*
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.util.LruCache
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import android.view.Window
+import android.view.animation.DecelerateInterpolator
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Switch
+import android.widget.TextView
+import androidx.core.content.res.ResourcesCompat
+import java.io.File
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+object UiKit {
+    @Volatile
+    var isLightMode: Boolean = false
+        private set
+
+    @Volatile
+    var densityScale: Float = 0.84f
+        private set
+
+    @Volatile
+    var showDescriptions: Boolean = true
+        private set
+
+    @Volatile
+    var currentIconTheme: IconTheme = IconTheme.LINE
+        private set
+
+    // Lightweight downsampled thumbnail cache (~2 MB max) to keep Settings 60-120fps
+    private val thumbCache = object : LruCache<String, Bitmap>(16) {
+        override fun entryRemoved(evicted: Boolean, key: String?, oldValue: Bitmap?, newValue: Bitmap?) {
+            // Do not recycle while an ImageView might still reference it on screen
+        }
+    }
+
+    fun syncTheme(context: Context, prefs: PrefsManager) {
+        isLightMode = prefs.isEffectiveLightMode(context)
+        densityScale = prefs.uiDensity.scale
+        showDescriptions = prefs.showDescriptions
+        currentIconTheme = prefs.iconTheme
+        AnimKit.motionBlurEnabled = prefs.motionBlurEnabled
+    }
+
+    fun getWallpaperThumb(context: Context, resId: Int): Bitmap? {
+        val key = "res_$resId"
+        thumbCache.get(key)?.let { if (!it.isRecycled) return it }
+        return try {
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = 4
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeResource(context.resources, resId, opts)?.also {
+                thumbCache.put(key, it)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getFileThumb(file: File): Bitmap? {
+        if (!file.exists()) return null
+        val key = "file_${file.absolutePath}_${file.lastModified()}"
+        thumbCache.get(key)?.let { if (!it.isRecycled) return it }
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxDim / sample > 220) sample *= 2
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeFile(file.absolutePath, opts)?.also {
+                thumbCache.put(key, it)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun clearThumbnailCache() {
+        thumbCache.evictAll()
+    }
+
+    // Obsidian Design System palette (refined graphite dark & crisp matte light)
+    val BG_BASE: Int get() = if (isLightMode) Color.parseColor("#F4F5F8") else Color.parseColor("#0A0C10")
+    val BG_BAR: Int get() = if (isLightMode) Color.parseColor("#FFFFFF") else Color.parseColor("#0F1218")
+    val BG_PILL: Int get() = if (isLightMode) Color.parseColor("#ECEFF5") else Color.parseColor("#171B24")
+    val BG_SURFACE: Int get() = if (isLightMode) Color.parseColor("#FFFFFF") else Color.parseColor("#12151D")
+    val BG_SURFACE_TRANSLUCENT: Int get() = if (isLightMode) Color.parseColor("#DEFFFFFF") else Color.parseColor("#D812151D")
+    val BG_CARD: Int get() = if (isLightMode) Color.parseColor("#F5F7FB") else Color.parseColor("#181C26")
+    val BG_GLASS: Int get() = if (isLightMode) Color.parseColor("#E0F8F9FC") else Color.parseColor("#DC11141C")
+    val BORDER_SUBTLE: Int get() = if (isLightMode) Color.parseColor("#140F172A") else Color.parseColor("#18FFFFFF")
+    val BORDER_LIGHT: Int get() = if (isLightMode) Color.parseColor("#0D0F172A") else Color.parseColor("#0FFFFFFF")
+    val TEXT_PRIMARY: Int get() = if (isLightMode) Color.parseColor("#101521") else Color.parseColor("#F0F3F9")
+    val TEXT_SECONDARY: Int get() = if (isLightMode) Color.parseColor("#4E586B") else Color.parseColor("#8F98AB")
+    val TEXT_MUTED: Int get() = if (isLightMode) Color.parseColor("#7C869A") else Color.parseColor("#616A7E")
+    val COLOR_SUCCESS: Int get() = if (isLightMode) Color.parseColor("#059669") else Color.parseColor("#34D399")
+    val COLOR_DANGER: Int get() = if (isLightMode) Color.parseColor("#DC2626") else Color.parseColor("#F43F5E")
+    val COLOR_WARN: Int get() = if (isLightMode) Color.parseColor("#D97706") else Color.parseColor("#F59E0B")
+    val ON_ACCENT: Int get() = Color.parseColor("#FFFFFF")
+
+    private var cachedFont: Typeface? = null
+    private var cachedFontBold: Typeface? = null
+
+    fun font(context: Context): Typeface {
+        cachedFont?.let { return it }
+        return try {
+            ResourcesCompat.getFont(context, R.font.dm_sans)?.also { cachedFont = it } ?: Typeface.SANS_SERIF
+        } catch (_: Exception) {
+            Typeface.SANS_SERIF
+        }
+    }
+
+    fun fontBold(context: Context): Typeface {
+        cachedFontBold?.let { return it }
+        return Typeface.create(font(context), Typeface.BOLD).also { cachedFontBold = it }
+    }
+
+    fun applyFontTree(context: Context, view: View) {
+        val tfNorm = font(context)
+        val tfBold = fontBold(context)
+        when (view) {
+            is TextView -> {
+                if (view.typeface === tfNorm || view.typeface === tfBold) return
+                val isBold = view.typeface?.isBold == true
+                view.typeface = if (isBold) tfBold else tfNorm
+            }
+            is ViewGroup -> {
+                for (i in 0 until view.childCount) {
+                    applyFontTree(context, view.getChildAt(i))
+                }
+            }
+        }
+    }
+
+    fun dp(context: Context, value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            context.resources.displayMetrics
+        ).roundToInt()
+    }
+
+    /** Density-scaled dp for Compact / Comfortable / Spacious layout */
+    fun sdp(context: Context, value: Int): Int {
+        val scaled = (value * densityScale).coerceAtLeast(1f)
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            scaled,
+            context.resources.displayMetrics
+        ).roundToInt()
+    }
+
+    fun animateTap(view: View, action: () -> Unit) = AnimKit.animateTap(view, action)
+
+    fun animateSheetEntry(root: View) = AnimKit.animateSheetEntry(root)
+
+    fun animateDrawerEntry(root: View, fromRight: Boolean) = AnimKit.animateDrawerEntry(root, fromRight)
+
+    fun animateStagger(view: View, index: Int, fromY: Float = 16f) = AnimKit.animateStagger(view, index, fromY)
+
+    fun roundedBg(
+        context: Context,
+        fillColor: Int,
+        radiusDp: Int = 12,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeDp: Int = 1
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(fillColor)
+            cornerRadius = dp(context, radiusDp).toFloat()
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(context, strokeDp), strokeColor)
+            }
+        }
+    }
+
+    fun label(
+        context: Context,
+        text: String,
+        sizeSp: Float = 13.5f,
+        color: Int = TEXT_PRIMARY,
+        bold: Boolean = false
+    ): TextView {
+        return TextView(context).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            setTextColor(color)
+            letterSpacing = 0.005f
+            setLineSpacing(0f, 1.10f)
+            typeface = if (bold) fontBold(context) else font(context)
+        }
+    }
+
+    fun sectionHeader(context: Context, title: String): TextView {
+        return label(context, title.uppercase(), 10.5f, TEXT_MUTED, bold = true).apply {
+            letterSpacing = 0.08f
+            setPadding(dp(context, 4), sdp(context, 10), dp(context, 4), sdp(context, 5))
+        }
+    }
+
+    fun divider(context: Context, insetStartDp: Int = 0): View {
+        return View(context).apply {
+            setBackgroundColor(BORDER_LIGHT)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(context, 1)).apply {
+                marginStart = dp(context, insetStartDp)
+            }
+        }
+    }
+
+    fun groupCard(context: Context): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(context, BG_CARD, 13, BORDER_LIGHT)
+            clipToOutline = true
+        }
+    }
+
+    fun pillButton(
+        context: Context,
+        text: String,
+        bgColor: Int,
+        textColor: Int = TEXT_PRIMARY,
+        strokeColor: Int = Color.TRANSPARENT,
+        onClick: () -> Unit
+    ): TextView {
+        return label(context, text, 12.5f, textColor, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(context, bgColor, 10, strokeColor)
+            setPadding(sdp(context, 12), sdp(context, 8), sdp(context, 12), sdp(context, 8))
+            setOnClickListener { animateTap(this, onClick) }
+        }
+    }
+
+    fun toggleRow(
+        context: Context,
+        title: String,
+        subtitle: String,
+        checked: Boolean,
+        accentColor: Int,
+        grouped: Boolean = false,
+        alwaysShowSubtitle: Boolean = false,
+        onChanged: (Boolean) -> Unit
+    ): LinearLayout {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            if (!grouped) {
+                background = roundedBg(context, BG_CARD, 12, BORDER_LIGHT)
+            }
+            setPadding(sdp(context, 13), sdp(context, 10), sdp(context, 12), sdp(context, 10))
+        }
+        val textCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(context, 10)
+            }
+        }
+        textCol.addView(label(context, title, 13.5f, TEXT_PRIMARY, bold = true))
+        if (subtitle.isNotBlank() && (showDescriptions || alwaysShowSubtitle)) {
+            textCol.addView(label(context, subtitle, 11.5f, TEXT_SECONDARY).apply {
+                setPadding(0, dp(context, 1), 0, 0)
+            })
+        }
+
+        val offTrack = if (isLightMode) Color.parseColor("#CBD5E1") else Color.parseColor("#334155")
+        val sw = Switch(context).apply {
+            isChecked = checked
+            thumbDrawable?.setTint(if (checked) accentColor else TEXT_SECONDARY)
+            trackDrawable?.setTint(
+                if (checked) Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                else offTrack
+            )
+            setOnCheckedChangeListener { _, isChecked ->
+                thumbDrawable?.setTint(if (isChecked) accentColor else TEXT_SECONDARY)
+                trackDrawable?.setTint(
+                    if (isChecked) Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                    else offTrack
+                )
+                onChanged(isChecked)
+            }
+        }
+
+        row.addView(textCol)
+        row.addView(sw)
+        row.setOnClickListener { sw.toggle() }
+        return row
+    }
+
+    fun spacer(context: Context, heightDp: Int): View {
+        return View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, sdp(context, heightDp))
+        }
+    }
+
+    fun showModalDialog(
+        context: Context,
+        title: String,
+        content: View,
+        positiveText: String = "Done",
+        negativeText: String? = null,
+        neutralText: String? = null,
+        accentColor: Int,
+        onPositive: (() -> Unit)? = null,
+        onNeutral: (() -> Unit)? = null
+    ): Dialog {
+        val dialog = Dialog(context, R.style.BotovaSheetDialog)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(context, BG_SURFACE, 18, BORDER_SUBTLE)
+            setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 14))
+        }
+        root.addView(label(context, title, 16f, TEXT_PRIMARY, bold = true))
+        root.addView(spacer(context, 10))
+        root.addView(content)
+        root.addView(spacer(context, 14))
+
+        val btnRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        if (neutralText != null) {
+            btnRow.addView(pillButton(context, neutralText, BG_CARD, TEXT_SECONDARY, BORDER_LIGHT) {
+                onNeutral?.invoke()
+                dialog.dismiss()
+            })
+            btnRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        }
+        if (negativeText != null) {
+            btnRow.addView(pillButton(context, negativeText, BG_CARD, TEXT_SECONDARY, BORDER_LIGHT) {
+                dialog.dismiss()
+            })
+            btnRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(dp(context, 8), 1) })
+        }
+        btnRow.addView(pillButton(context, positiveText, accentColor, ON_ACCENT) {
+            onPositive?.invoke()
+            dialog.dismiss()
+        })
+        root.addView(btnRow)
+
+        dialog.setContentView(root)
+        dialog.window?.setLayout(
+            (context.resources.displayMetrics.widthPixels * 0.88f).toInt().coerceAtMost(dp(context, 380)),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        dialog.window?.setGravity(Gravity.CENTER)
+        dialog.setOnShowListener {
+            SlideNotice.bindDialogWindow(dialog.window)
+            AnimKit.animateSheetEntry(root)
+        }
+        dialog.setOnDismissListener { SlideNotice.unbindDialogWindow(dialog.window) }
+        dialog.show()
+        animateSheetEntry(root)
+        return dialog
+    }
+
+    /**
+     * Makes a dialog panel freely draggable anywhere inside its full-screen FrameLayout host,
+     * clamping to screen bounds and persisting the exact (x, y) coordinates.
+     */
+    fun attachPanelDrag(
+        dragHandle: View,
+        panel: View,
+        host: View,
+        onMoved: (x: Float, y: Float) -> Unit
+    ) {
+        val touchSlop = ViewConfiguration.get(panel.context).scaledTouchSlop
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0f
+        var startY = 0f
+        var dragging = false
+
+        dragHandle.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startX = panel.x
+                    startY = panel.y
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!dragging && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
+                        dragging = true
+                    }
+                    if (dragging) {
+                        val rootInsets = ViewCompat.getRootWindowInsets(host)?.getInsets(
+                            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                        )
+                        val statusId = panel.resources.getIdentifier("status_bar_height", "dimen", "android")
+                        val navId = panel.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+                        val resStatus = if (statusId > 0) panel.resources.getDimensionPixelSize(statusId) else dp(panel.context, 32)
+                        val resNav = if (navId > 0) panel.resources.getDimensionPixelSize(navId) else dp(panel.context, 18)
+                        val topSafe = maxOf(host.paddingTop, maxOf(rootInsets?.top ?: 0, resStatus) + dp(panel.context, 14), dp(panel.context, 48))
+                        val bottomSafe = maxOf(host.paddingBottom, maxOf(rootInsets?.bottom ?: 0, resNav) + dp(panel.context, 10))
+                        val padX = maxOf(host.paddingLeft, dp(panel.context, 8)).toFloat()
+                        val rightSafe = maxOf(host.paddingRight, dp(panel.context, 8)).toFloat()
+                        val maxX = (host.width - panel.width - rightSafe).coerceAtLeast(padX)
+                        val minY = topSafe.toFloat()
+                        val maxY = (host.height - panel.height - bottomSafe).coerceAtLeast(topSafe).toFloat()
+                        val nx = (startX + dx).coerceIn(padX, maxX)
+                        val ny = (startY + dy).coerceIn(minY, maxY)
+                        panel.x = nx
+                        panel.y = ny
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        onMoved(panel.x, panel.y)
+                    }
+                    dragging
+                }
+                else -> false
+            }
+        }
+    }
+
+    fun styledEditText(context: Context, hintText: String, initial: String = ""): EditText {
+        return EditText(context).apply {
+            setText(initial)
+            hint = hintText
+            setHintTextColor(TEXT_MUTED)
+            setTextColor(TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = font(context)
+            isSingleLine = true
+            background = roundedBg(context, BG_CARD, 10, BORDER_LIGHT)
+            setPadding(dp(context, 12), dp(context, 9), dp(context, 12), dp(context, 9))
+        }
+    }
+
+    /**
+     * Rebuilt symmetrical vector icon library supporting Minimal Line, Bold Stroke, and Duotone Tint themes.
+     */
+    fun iconDrawable(kind: String, color: Int, themeOverride: IconTheme? = null): Drawable {
+        val theme = themeOverride ?: currentIconTheme
+        return object : Drawable() {
+            private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                style = Paint.Style.FILL
+            }
+            private val tintFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+                style = Paint.Style.FILL
+            }
+
+            override fun draw(canvas: Canvas) {
+                val b = bounds
+                val s = minOf(b.width(), b.height()).toFloat()
+                if (s <= 0f) return
+                val cx = b.exactCenterX()
+                val cy = b.exactCenterY()
+                val strokeFactor = when (theme) {
+                    IconTheme.BOLD -> 0.112f
+                    IconTheme.DUOTONE -> 0.092f
+                    IconTheme.LINE -> 0.082f
+                }
+                strokePaint.strokeWidth = (s * strokeFactor).coerceAtLeast(2.0f)
+                val duotone = theme == IconTheme.DUOTONE
+
+                when (kind) {
+                    "move" -> {
+                        val d = s * 0.30f
+                        val a = s * 0.09f
+                        canvas.drawLine(cx - d, cy, cx + d, cy, strokePaint)
+                        canvas.drawLine(cx, cy - d, cx, cy + d, strokePaint)
+                        // arrowheads
+                        canvas.drawLine(cx - d + a, cy - a, cx - d, cy, strokePaint)
+                        canvas.drawLine(cx - d + a, cy + a, cx - d, cy, strokePaint)
+                        canvas.drawLine(cx + d - a, cy - a, cx + d, cy, strokePaint)
+                        canvas.drawLine(cx + d - a, cy + a, cx + d, cy, strokePaint)
+                        canvas.drawLine(cx - a, cy - d + a, cx, cy - d, strokePaint)
+                        canvas.drawLine(cx + a, cy - d + a, cx, cy - d, strokePaint)
+                        canvas.drawLine(cx - a, cy + d - a, cx, cy + d, strokePaint)
+                        canvas.drawLine(cx + a, cy + d - a, cx, cy + d, strokePaint)
+                    }
+                    "mic" -> {
+                        val cap = RectF(cx - s * 0.14f, cy - s * 0.34f, cx + s * 0.14f, cy + s * 0.06f)
+                        if (duotone) canvas.drawRoundRect(cap, s * 0.14f, s * 0.14f, tintFillPaint)
+                        canvas.drawRoundRect(cap, s * 0.14f, s * 0.14f, strokePaint)
+                        val arc = RectF(cx - s * 0.26f, cy - s * 0.14f, cx + s * 0.26f, cy + s * 0.20f)
+                        canvas.drawArc(arc, 0f, 180f, false, strokePaint)
+                        canvas.drawLine(cx, cy + s * 0.20f, cx, cy + s * 0.33f, strokePaint)
+                        canvas.drawLine(cx - s * 0.14f, cy + s * 0.33f, cx + s * 0.14f, cy + s * 0.33f, strokePaint)
+                    }
+                    "shield", "shield_off" -> {
+                        val p = Path().apply {
+                            moveTo(cx, cy - s * 0.37f)
+                            lineTo(cx + s * 0.30f, cy - s * 0.24f)
+                            lineTo(cx + s * 0.28f, cy + s * 0.05f)
+                            quadTo(cx + s * 0.22f, cy + s * 0.29f, cx, cy + s * 0.39f)
+                            quadTo(cx - s * 0.22f, cy + s * 0.29f, cx - s * 0.28f, cy + s * 0.05f)
+                            lineTo(cx - s * 0.30f, cy - s * 0.24f)
+                            close()
+                        }
+                        if (duotone) canvas.drawPath(p, tintFillPaint)
+                        canvas.drawPath(p, strokePaint)
+                        if (kind == "shield") {
+                            val chk = Path().apply {
+                                moveTo(cx - s * 0.12f, cy + s * 0.01f)
+                                lineTo(cx - s * 0.02f, cy + s * 0.11f)
+                                lineTo(cx + s * 0.14f, cy - s * 0.09f)
+                            }
+                            canvas.drawPath(chk, strokePaint)
+                        } else {
+                            canvas.drawLine(cx - s * 0.26f, cy - s * 0.26f, cx + s * 0.26f, cy + s * 0.26f, strokePaint)
+                        }
+                    }
+                    "plus" -> {
+                        val d = s * 0.28f
+                        canvas.drawLine(cx - d, cy, cx + d, cy, strokePaint)
+                        canvas.drawLine(cx, cy - d, cx, cy + d, strokePaint)
+                    }
+                    "close" -> {
+                        val d = s * 0.23f
+                        canvas.drawLine(cx - d, cy - d, cx + d, cy + d, strokePaint)
+                        canvas.drawLine(cx + d, cy - d, cx - d, cy + d, strokePaint)
+                    }
+                    "check" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.26f, cy + s * 0.02f)
+                            lineTo(cx - s * 0.06f, cy + s * 0.22f)
+                            lineTo(cx + s * 0.28f, cy - s * 0.18f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "dots" -> {
+                        val r = (s * 0.068f).coerceAtLeast(2.2f)
+                        canvas.drawCircle(cx, cy - s * 0.24f, r, fillPaint)
+                        canvas.drawCircle(cx, cy, r, fillPaint)
+                        canvas.drawCircle(cx, cy + s * 0.24f, r, fillPaint)
+                    }
+                    "menu" -> {
+                        val w = s * 0.28f
+                        canvas.drawLine(cx - w, cy - s * 0.21f, cx + w, cy - s * 0.21f, strokePaint)
+                        canvas.drawLine(cx - w, cy, cx + w * 0.65f, cy, strokePaint)
+                        canvas.drawLine(cx - w, cy + s * 0.21f, cx + w, cy + s * 0.21f, strokePaint)
+                    }
+                    "hide_down" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.24f, cy - s * 0.09f)
+                            lineTo(cx, cy + s * 0.14f)
+                            lineTo(cx + s * 0.24f, cy - s * 0.09f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "hide_up" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.24f, cy + s * 0.09f)
+                            lineTo(cx, cy - s * 0.14f)
+                            lineTo(cx + s * 0.24f, cy + s * 0.09f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "chevron_right" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.10f, cy - s * 0.22f)
+                            lineTo(cx + s * 0.12f, cy)
+                            lineTo(cx - s * 0.10f, cy + s * 0.22f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "code" -> {
+                        val p1 = Path().apply {
+                            moveTo(cx - s * 0.16f, cy - s * 0.19f)
+                            lineTo(cx - s * 0.34f, cy)
+                            lineTo(cx - s * 0.16f, cy + s * 0.19f)
+                        }
+                        val p2 = Path().apply {
+                            moveTo(cx + s * 0.16f, cy - s * 0.19f)
+                            lineTo(cx + s * 0.34f, cy)
+                            lineTo(cx + s * 0.16f, cy + s * 0.19f)
+                        }
+                        canvas.drawPath(p1, strokePaint)
+                        canvas.drawPath(p2, strokePaint)
+                        canvas.drawLine(cx + s * 0.06f, cy - s * 0.24f, cx - s * 0.06f, cy + s * 0.24f, strokePaint)
+                    }
+                    "back" -> {
+                        val p = Path().apply {
+                            moveTo(cx + s * 0.10f, cy - s * 0.25f)
+                            lineTo(cx - s * 0.16f, cy)
+                            lineTo(cx + s * 0.10f, cy + s * 0.25f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "forward" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.10f, cy - s * 0.25f)
+                            lineTo(cx + s * 0.16f, cy)
+                            lineTo(cx - s * 0.10f, cy + s * 0.25f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "reload" -> {
+                        val r = s * 0.26f
+                        canvas.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), 40f, 285f, false, strokePaint)
+                        canvas.drawLine(cx + r * 0.80f, cy - r * 0.62f, cx + r * 0.92f, cy - r * 0.08f, strokePaint)
+                        canvas.drawLine(cx + r * 0.38f, cy - r * 0.22f, cx + r * 0.92f, cy - r * 0.08f, strokePaint)
+                    }
+                    "home" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.31f, cy - s * 0.02f)
+                            lineTo(cx, cy - s * 0.31f)
+                            lineTo(cx + s * 0.31f, cy - s * 0.02f)
+                            moveTo(cx - s * 0.22f, cy - s * 0.09f)
+                            lineTo(cx - s * 0.22f, cy + s * 0.29f)
+                            lineTo(cx + s * 0.22f, cy + s * 0.29f)
+                            lineTo(cx + s * 0.22f, cy - s * 0.09f)
+                        }
+                        if (duotone) {
+                            val fill = Path().apply {
+                                moveTo(cx, cy - s * 0.30f)
+                                lineTo(cx + s * 0.22f, cy - s * 0.08f)
+                                lineTo(cx + s * 0.22f, cy + s * 0.29f)
+                                lineTo(cx - s * 0.22f, cy + s * 0.29f)
+                                lineTo(cx - s * 0.22f, cy - s * 0.08f)
+                                close()
+                            }
+                            canvas.drawPath(fill, tintFillPaint)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "star", "star_filled" -> {
+                        val p = Path()
+                        for (i in 0 until 10) {
+                            val angle = Math.toRadians(-90.0 + i * 36.0)
+                            val rad = if (i % 2 == 0) s * 0.33f else s * 0.145f
+                            val px = cx + (rad * cos(angle)).toFloat()
+                            val py = cy + (rad * sin(angle)).toFloat()
+                            if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+                        }
+                        p.close()
+                        if (kind == "star_filled") canvas.drawPath(p, fillPaint)
+                        else {
+                            if (duotone) canvas.drawPath(p, tintFillPaint)
+                            canvas.drawPath(p, strokePaint)
+                        }
+                    }
+                    "bookmark" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.22f, cy - s * 0.32f)
+                            lineTo(cx + s * 0.22f, cy - s * 0.32f)
+                            lineTo(cx + s * 0.22f, cy + s * 0.32f)
+                            lineTo(cx, cy + s * 0.16f)
+                            lineTo(cx - s * 0.22f, cy + s * 0.32f)
+                            close()
+                        }
+                        if (duotone) canvas.drawPath(p, tintFillPaint)
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "history" -> {
+                        val r = s * 0.30f
+                        if (duotone) canvas.drawCircle(cx, cy, r, tintFillPaint)
+                        canvas.drawCircle(cx, cy, r, strokePaint)
+                        canvas.drawLine(cx, cy - s * 0.16f, cx, cy, strokePaint)
+                        canvas.drawLine(cx, cy, cx + s * 0.13f, cy + s * 0.09f, strokePaint)
+                    }
+                    "download" -> {
+                        canvas.drawLine(cx, cy - s * 0.30f, cx, cy + s * 0.14f, strokePaint)
+                        val arr = Path().apply {
+                            moveTo(cx - s * 0.16f, cy - s * 0.01f)
+                            lineTo(cx, cy + s * 0.15f)
+                            lineTo(cx + s * 0.16f, cy - s * 0.01f)
+                        }
+                        canvas.drawPath(arr, strokePaint)
+                        canvas.drawLine(cx - s * 0.26f, cy + s * 0.29f, cx + s * 0.26f, cy + s * 0.29f, strokePaint)
+                    }
+                    "upload" -> {
+                        canvas.drawLine(cx, cy + s * 0.16f, cx, cy - s * 0.28f, strokePaint)
+                        val arr = Path().apply {
+                            moveTo(cx - s * 0.16f, cy - s * 0.12f)
+                            lineTo(cx, cy - s * 0.28f)
+                            lineTo(cx + s * 0.16f, cy - s * 0.12f)
+                        }
+                        canvas.drawPath(arr, strokePaint)
+                        canvas.drawLine(cx - s * 0.26f, cy + s * 0.29f, cx + s * 0.26f, cy + s * 0.29f, strokePaint)
+                    }
+                    "search" -> {
+                        val r = s * 0.22f
+                        if (duotone) canvas.drawCircle(cx - s * 0.06f, cy - s * 0.06f, r, tintFillPaint)
+                        canvas.drawCircle(cx - s * 0.06f, cy - s * 0.06f, r, strokePaint)
+                        canvas.drawLine(cx + s * 0.11f, cy + s * 0.11f, cx + s * 0.29f, cy + s * 0.29f, strokePaint)
+                    }
+                    "share" -> {
+                        val r = (s * 0.075f).coerceAtLeast(2.2f)
+                        val p1x = cx - s * 0.22f; val p1y = cy
+                        val p2x = cx + s * 0.20f; val p2y = cy - s * 0.23f
+                        val p3x = cx + s * 0.20f; val p3y = cy + s * 0.23f
+                        canvas.drawLine(p1x, p1y, p2x, p2y, strokePaint)
+                        canvas.drawLine(p1x, p1y, p3x, p3y, strokePaint)
+                        canvas.drawCircle(p1x, p1y, r, fillPaint)
+                        canvas.drawCircle(p2x, p2y, r, fillPaint)
+                        canvas.drawCircle(p3x, p3y, r, fillPaint)
+                    }
+                    "desktop" -> {
+                        val rect = RectF(cx - s * 0.32f, cy - s * 0.26f, cx + s * 0.32f, cy + s * 0.14f)
+                        if (duotone) canvas.drawRoundRect(rect, s * 0.06f, s * 0.06f, tintFillPaint)
+                        canvas.drawRoundRect(rect, s * 0.06f, s * 0.06f, strokePaint)
+                        canvas.drawLine(cx, cy + s * 0.14f, cx, cy + s * 0.28f, strokePaint)
+                        canvas.drawLine(cx - s * 0.16f, cy + s * 0.28f, cx + s * 0.16f, cy + s * 0.28f, strokePaint)
+                    }
+                    "moon" -> {
+                        val p = Path().apply {
+                            val r = s * 0.29f
+                            addArc(RectF(cx - r, cy - r, cx + r, cy + r), 40f, 255f)
+                            quadTo(cx - s * 0.04f, cy + s * 0.04f, cx + (r * cos(Math.toRadians(40.0))).toFloat(), cy + (r * sin(Math.toRadians(40.0))).toFloat())
+                            close()
+                        }
+                        if (duotone) canvas.drawPath(p, tintFillPaint)
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "sun" -> {
+                        val r = s * 0.16f
+                        if (duotone) canvas.drawCircle(cx, cy, r, tintFillPaint)
+                        canvas.drawCircle(cx, cy, r, strokePaint)
+                        for (i in 0 until 8) {
+                            val ang = Math.toRadians(i * 45.0)
+                            val x1 = cx + (s * 0.24f * cos(ang)).toFloat()
+                            val y1 = cy + (s * 0.24f * sin(ang)).toFloat()
+                            val x2 = cx + (s * 0.34f * cos(ang)).toFloat()
+                            val y2 = cy + (s * 0.34f * sin(ang)).toFloat()
+                            canvas.drawLine(x1, y1, x2, y2, strokePaint)
+                        }
+                    }
+                    "incognito" -> {
+                        canvas.drawLine(cx - s * 0.33f, cy - s * 0.03f, cx + s * 0.33f, cy - s * 0.03f, strokePaint)
+                        val hat = Path().apply {
+                            moveTo(cx - s * 0.21f, cy - s * 0.03f)
+                            lineTo(cx - s * 0.14f, cy - s * 0.28f)
+                            lineTo(cx + s * 0.14f, cy - s * 0.28f)
+                            lineTo(cx + s * 0.21f, cy - s * 0.03f)
+                        }
+                        if (duotone) canvas.drawPath(hat, tintFillPaint)
+                        canvas.drawPath(hat, strokePaint)
+                        val r = s * 0.11f
+                        canvas.drawCircle(cx - s * 0.15f, cy + s * 0.17f, r, strokePaint)
+                        canvas.drawCircle(cx + s * 0.15f, cy + s * 0.17f, r, strokePaint)
+                        canvas.drawLine(cx - s * 0.04f, cy + s * 0.17f, cx + s * 0.04f, cy + s * 0.17f, strokePaint)
+                    }
+                    "extensions" -> {
+                        val rect = RectF(cx - s * 0.26f, cy - s * 0.26f, cx + s * 0.26f, cy + s * 0.26f)
+                        if (duotone) canvas.drawRoundRect(rect, s * 0.09f, s * 0.09f, tintFillPaint)
+                        canvas.drawRoundRect(rect, s * 0.09f, s * 0.09f, strokePaint)
+                        canvas.drawLine(cx, cy - s * 0.26f, cx, cy + s * 0.26f, strokePaint)
+                        canvas.drawLine(cx - s * 0.26f, cy, cx + s * 0.26f, cy, strokePaint)
+                    }
+                    "settings", "sliders" -> {
+                        val ys = listOf(-0.20f, 0f, 0.20f)
+                        val xs = listOf(-0.12f, 0.12f, -0.05f)
+                        for (i in 0..2) {
+                            val y = cy + s * ys[i]
+                            canvas.drawLine(cx - s * 0.30f, y, cx + s * 0.30f, y, strokePaint)
+                            canvas.drawCircle(cx + s * xs[i], y, s * 0.075f, fillPaint)
+                        }
+                    }
+                    "filter" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.30f, cy - s * 0.24f)
+                            lineTo(cx + s * 0.30f, cy - s * 0.24f)
+                            lineTo(cx + s * 0.08f, cy + s * 0.03f)
+                            lineTo(cx + s * 0.08f, cy + s * 0.28f)
+                            lineTo(cx - s * 0.08f, cy + s * 0.20f)
+                            lineTo(cx - s * 0.08f, cy + s * 0.03f)
+                            close()
+                        }
+                        if (duotone) canvas.drawPath(p, tintFillPaint)
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "wallpaper" -> {
+                        val rect = RectF(cx - s * 0.30f, cy - s * 0.26f, cx + s * 0.30f, cy + s * 0.26f)
+                        if (duotone) canvas.drawRoundRect(rect, s * 0.08f, s * 0.08f, tintFillPaint)
+                        canvas.drawRoundRect(rect, s * 0.08f, s * 0.08f, strokePaint)
+                        val mtn = Path().apply {
+                            moveTo(cx - s * 0.22f, cy + s * 0.18f)
+                            lineTo(cx - s * 0.04f, cy - s * 0.02f)
+                            lineTo(cx + s * 0.09f, cy + s * 0.10f)
+                            lineTo(cx + s * 0.22f, cy - s * 0.04f)
+                        }
+                        canvas.drawPath(mtn, strokePaint)
+                    }
+                    "trash" -> {
+                        canvas.drawLine(cx - s * 0.26f, cy - s * 0.22f, cx + s * 0.26f, cy - s * 0.22f, strokePaint)
+                        canvas.drawLine(cx - s * 0.10f, cy - s * 0.30f, cx + s * 0.10f, cy - s * 0.30f, strokePaint)
+                        val bin = RectF(cx - s * 0.20f, cy - s * 0.16f, cx + s * 0.20f, cy + s * 0.29f)
+                        if (duotone) canvas.drawRoundRect(bin, s * 0.05f, s * 0.05f, tintFillPaint)
+                        canvas.drawRoundRect(bin, s * 0.05f, s * 0.05f, strokePaint)
+                    }
+                    "lock" -> {
+                        val body = RectF(cx - s * 0.24f, cy - s * 0.02f, cx + s * 0.24f, cy + s * 0.30f)
+                        if (duotone) canvas.drawRoundRect(body, s * 0.07f, s * 0.07f, tintFillPaint)
+                        canvas.drawRoundRect(body, s * 0.07f, s * 0.07f, strokePaint)
+                        canvas.drawArc(RectF(cx - s * 0.14f, cy - s * 0.30f, cx + s * 0.14f, cy + s * 0.06f), 180f, 180f, false, strokePaint)
+                    }
+                    "tabs" -> {
+                        val r1 = RectF(cx - s * 0.26f, cy - s * 0.14f, cx + s * 0.14f, cy + s * 0.26f)
+                        if (duotone) canvas.drawRoundRect(r1, s * 0.07f, s * 0.07f, tintFillPaint)
+                        canvas.drawRoundRect(r1, s * 0.07f, s * 0.07f, strokePaint)
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.12f, cy - s * 0.26f)
+                            lineTo(cx + s * 0.26f, cy - s * 0.26f)
+                            lineTo(cx + s * 0.26f, cy + s * 0.12f)
+                        }
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "lens", "camera" -> {
+                        val b = s * 0.31f
+                        val leg = s * 0.14f
+                        // Four viewfinder corners (Lens-like)
+                        canvas.drawLine(cx - b, cy - b + leg, cx - b, cy - b, strokePaint)
+                        canvas.drawLine(cx - b, cy - b, cx - b + leg, cy - b, strokePaint)
+                        canvas.drawLine(cx + b - leg, cy - b, cx + b, cy - b, strokePaint)
+                        canvas.drawLine(cx + b, cy - b, cx + b, cy - b + leg, strokePaint)
+                        canvas.drawLine(cx - b, cy + b - leg, cx - b, cy + b, strokePaint)
+                        canvas.drawLine(cx - b, cy + b, cx - b + leg, cy + b, strokePaint)
+                        canvas.drawLine(cx + b - leg, cy + b, cx + b, cy + b, strokePaint)
+                        canvas.drawLine(cx + b, cy + b, cx + b, cy + b - leg, strokePaint)
+                        val r = s * 0.14f
+                        if (duotone) canvas.drawCircle(cx, cy, r, tintFillPaint)
+                        canvas.drawCircle(cx, cy, r, strokePaint)
+                    }
+                    "float_window" -> {
+                        val outer = RectF(cx - s * 0.30f, cy - s * 0.28f, cx + s * 0.30f, cy + s * 0.28f)
+                        canvas.drawRoundRect(outer, s * 0.08f, s * 0.08f, strokePaint)
+                        val inner = RectF(cx - s * 0.04f, cy - s * 0.02f, cx + s * 0.22f, cy + s * 0.20f)
+                        if (duotone) canvas.drawRoundRect(inner, s * 0.05f, s * 0.05f, tintFillPaint)
+                        canvas.drawRoundRect(inner, s * 0.05f, s * 0.05f, strokePaint)
+                    }
+                    "dock_window" -> {
+                        val outer = RectF(cx - s * 0.30f, cy - s * 0.28f, cx + s * 0.30f, cy + s * 0.28f)
+                        if (duotone) canvas.drawRoundRect(outer, s * 0.08f, s * 0.08f, tintFillPaint)
+                        canvas.drawRoundRect(outer, s * 0.08f, s * 0.08f, strokePaint)
+                        canvas.drawLine(cx - s * 0.30f, cy + s * 0.06f, cx + s * 0.30f, cy + s * 0.06f, strokePaint)
+                    }
+                    "resize" -> {
+                        canvas.drawLine(cx - s * 0.16f, cy + s * 0.24f, cx + s * 0.24f, cy - s * 0.16f, strokePaint)
+                        canvas.drawLine(cx + s * 0.04f, cy + s * 0.24f, cx + s * 0.24f, cy + s * 0.04f, strokePaint)
+                    }
+                    "profile", "user" -> {
+                        val hr = s * 0.14f
+                        if (duotone) canvas.drawCircle(cx, cy - s * 0.14f, hr, tintFillPaint)
+                        canvas.drawCircle(cx, cy - s * 0.14f, hr, strokePaint)
+                        val arc = RectF(cx - s * 0.28f, cy + s * 0.04f, cx + s * 0.28f, cy + s * 0.42f)
+                        canvas.drawArc(arc, 180f, 180f, false, strokePaint)
+                    }
+                    "restore" -> {
+                        val r = s * 0.26f
+                        canvas.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), 140f, 280f, false, strokePaint)
+                        canvas.drawLine(cx - r * 0.88f, cy - r * 0.20f, cx - r * 0.88f, cy - r * 0.72f, strokePaint)
+                        canvas.drawLine(cx - r * 0.88f, cy - r * 0.20f, cx - r * 0.36f, cy - r * 0.20f, strokePaint)
+                    }
+                    "clock" -> {
+                        val r = s * 0.30f
+                        if (duotone) canvas.drawCircle(cx, cy, r, tintFillPaint)
+                        canvas.drawCircle(cx, cy, r, strokePaint)
+                        canvas.drawLine(cx, cy - s * 0.17f, cx, cy, strokePaint)
+                        canvas.drawLine(cx, cy, cx + s * 0.14f, cy, strokePaint)
+                    }
+                    "edit" -> {
+                        val p = Path().apply {
+                            moveTo(cx - s * 0.26f, cy + s * 0.26f)
+                            lineTo(cx - s * 0.20f, cy + s * 0.06f)
+                            lineTo(cx + s * 0.14f, cy - s * 0.28f)
+                            lineTo(cx + s * 0.28f, cy - s * 0.14f)
+                            lineTo(cx - s * 0.06f, cy + s * 0.20f)
+                            close()
+                        }
+                        if (duotone) canvas.drawPath(p, tintFillPaint)
+                        canvas.drawPath(p, strokePaint)
+                    }
+                    "grid" -> {
+                        val g = s * 0.06f
+                        val b = s * 0.26f
+                        val rects = listOf(
+                            RectF(cx - b, cy - b, cx - g, cy - g),
+                            RectF(cx + g, cy - b, cx + b, cy - g),
+                            RectF(cx - b, cy + g, cx - g, cy + b),
+                            RectF(cx + g, cy + g, cx + b, cy + b)
+                        )
+                        rects.forEach {
+                            if (duotone) canvas.drawRoundRect(it, s * 0.04f, s * 0.04f, tintFillPaint)
+                            canvas.drawRoundRect(it, s * 0.04f, s * 0.04f, strokePaint)
+                        }
+                    }
+                    "eye_off" -> {
+                        val arc = RectF(cx - s * 0.32f, cy - s * 0.18f, cx + s * 0.32f, cy + s * 0.18f)
+                        canvas.drawOval(arc, strokePaint)
+                        canvas.drawLine(cx - s * 0.28f, cy - s * 0.28f, cx + s * 0.28f, cy + s * 0.28f, strokePaint)
+                    }
+                    "play" -> {
+                        val p = Path().apply {
+                            moveTo(s * 0.30f, s * 0.20f)
+                            lineTo(s * 0.80f, s * 0.50f)
+                            lineTo(s * 0.30f, s * 0.80f)
+                            close()
+                        }
+                        canvas.drawPath(p, fillPaint)
+                    }
+                    "pause" -> {
+                        canvas.drawRoundRect(s * 0.26f, s * 0.22f, s * 0.43f, s * 0.78f, s * 0.05f, s * 0.05f, fillPaint)
+                        canvas.drawRoundRect(s * 0.57f, s * 0.22f, s * 0.74f, s * 0.78f, s * 0.05f, s * 0.05f, fillPaint)
+                    }
+                    "skip_next" -> {
+                        val p = Path().apply {
+                            moveTo(s * 0.22f, s * 0.24f)
+                            lineTo(s * 0.62f, s * 0.50f)
+                            lineTo(s * 0.22f, s * 0.76f)
+                            close()
+                        }
+                        canvas.drawPath(p, fillPaint)
+                        canvas.drawRoundRect(s * 0.68f, s * 0.24f, s * 0.79f, s * 0.76f, s * 0.04f, s * 0.04f, fillPaint)
+                    }
+                    "skip_prev" -> {
+                        canvas.drawRoundRect(s * 0.21f, s * 0.24f, s * 0.32f, s * 0.76f, s * 0.04f, s * 0.04f, fillPaint)
+                        val p = Path().apply {
+                            moveTo(s * 0.78f, s * 0.24f)
+                            lineTo(s * 0.38f, s * 0.50f)
+                            lineTo(s * 0.78f, s * 0.76f)
+                            close()
+                        }
+                        canvas.drawPath(p, fillPaint)
+                    }
+                    "music" -> {
+                        canvas.drawCircle(s * 0.32f, s * 0.72f, s * 0.12f, strokePaint)
+                        canvas.drawCircle(s * 0.72f, s * 0.66f, s * 0.12f, strokePaint)
+                        canvas.drawLine(s * 0.44f, s * 0.70f, s * 0.44f, s * 0.24f, strokePaint)
+                        canvas.drawLine(s * 0.84f, s * 0.64f, s * 0.84f, s * 0.18f, strokePaint)
+                        canvas.drawLine(s * 0.44f, s * 0.24f, s * 0.84f, s * 0.18f, strokePaint)
+                    }
+                    "blur" -> {
+                        canvas.drawCircle(cx - s * 0.10f, cy, s * 0.18f, tintFillPaint)
+                        canvas.drawCircle(cx + s * 0.10f, cy, s * 0.18f, strokePaint)
+                    }
+                    else -> {
+                        canvas.drawCircle(cx, cy, s * 0.22f, strokePaint)
+                    }
+                }
+            }
+
+            override fun setAlpha(alpha: Int) {
+                strokePaint.alpha = alpha
+                fillPaint.alpha = alpha
+            }
+
+            override fun setColorFilter(cf: ColorFilter?) {
+                strokePaint.colorFilter = cf
+                fillPaint.colorFilter = cf
+            }
+
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        }
+    }
+}

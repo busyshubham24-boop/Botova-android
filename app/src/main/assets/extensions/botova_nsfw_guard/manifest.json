@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "name": "Botova Adult Content Blocker",
+  "version": "1.0.0",
+  "description": "Built-in on-device NSFW domain, RTA meta-tag, and SafeSearch blocker.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "nsfw-guard@botova.browser"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "nativeMessaging",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    "blocked.html"
+  ]
+}

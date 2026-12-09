@@ -1,0 +1,411 @@
+package com.botova.browser
+
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * 2-column visual Tab Grid with top-fitted page screenshots, Home wallpaper previews,
+ * memory telemetry, private tabs, single-tap memory clearing, and smooth in-place
+ * tab closing + active-tab switch animations without dismissing the tab display.
+ */
+class TabSwitcherDialog(
+    private val context: Context,
+    private val app: BotovaApp,
+    private val onSelectTab: (String) -> Unit,
+    private val onCloseTab: (String) -> Unit,
+    private val onNewTab: (isPrivate: Boolean) -> Unit,
+    private val onBurnAll: () -> Unit
+) {
+    fun show() {
+        UiKit.syncTheme(context, app.prefs)
+        val dialog = Dialog(context, R.style.BotovaDrawerDialog)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val accent = app.prefs.accent.hex
+        val soft = app.prefs.accent.softHex
+
+        val scrim = FrameLayout(context).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setOnClickListener { AnimKit.animateSheetExit(getChildAt(0)) { dialog.dismiss() } }
+        }
+        val panelW = (context.resources.displayMetrics.widthPixels * 0.94f).toInt()
+        val savedPos = app.prefs.getPanelPos("tabs")
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 20, UiKit.BORDER_SUBTLE)
+            elevation = UiKit.dp(context, 14).toFloat()
+            setPadding(UiKit.sdp(context, 14), UiKit.sdp(context, 14), UiKit.sdp(context, 14), UiKit.sdp(context, 14))
+            layoutParams = if (savedPos != null) {
+                FrameLayout.LayoutParams(panelW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+            } else {
+                FrameLayout.LayoutParams(panelW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    bottomMargin = UiKit.dp(context, 12)
+                }
+            }
+        }
+
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val countTitle: TextView = UiKit.label(context, "", 17f, UiKit.TEXT_PRIMARY, bold = true)
+        val ramSubtitle: TextView = UiKit.label(context, "", 11.5f, UiKit.TEXT_SECONDARY)
+        titleCol.addView(countTitle)
+        titleCol.addView(ramSubtitle)
+        header.addView(titleCol)
+
+        fun updateHeaderStats() {
+            val ram = app.tabManager.getRamSnapshot()
+            val tabCount = app.tabManager.tabs.size
+            countTitle.text = "$tabCount ${if (tabCount == 1) "Tab" else "Tabs"}"
+            ramSubtitle.text = "${ram.jvmUsedMb + ram.nativeUsedMb} MB used  |  ${ram.liveTabs} active, ${ram.hibernatedTabs} sleeping"
+        }
+        updateHeaderStats()
+
+        val freeBtn = UiKit.pillButton(context, "Free memory", soft, accent) {}
+        freeBtn.setOnClickListener {
+            freeBtn.isEnabled = false
+            freeBtn.text = "Clearing..."
+            app.tabManager.trimMemory { count, finalMb ->
+                updateHeaderStats()
+                freeBtn.isEnabled = true
+                freeBtn.text = "Free memory"
+                SlideNotice.show(context, "Cleared cache ($finalMb MB, $count sleeping)", "check")
+            }
+        }
+        val moveBtn = ImageView(context).apply {
+            setImageDrawable(UiKit.iconDrawable("move", UiKit.TEXT_SECONDARY))
+            background = UiKit.roundedBg(context, UiKit.BG_CARD, 9, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 30), UiKit.dp(context, 30)).apply {
+                marginStart = UiKit.dp(context, 6)
+            }
+        }
+        UiKit.attachPanelDrag(header, root, scrim) { nx, ny -> app.prefs.setPanelPos("tabs", nx, ny) }
+        UiKit.attachPanelDrag(moveBtn, root, scrim) { nx, ny -> app.prefs.setPanelPos("tabs", nx, ny) }
+        header.addView(freeBtn)
+        header.addView(moveBtn)
+        root.addView(header)
+        root.addView(UiKit.spacer(context, 10))
+
+        val scroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (context.resources.displayMetrics.heightPixels * 0.56f).toInt()
+            )
+        }
+        val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+        lateinit var renderGrid: (highlightActiveId: String?) -> Unit
+        renderGrid = { highlightActiveId ->
+            grid.removeAllViews()
+            updateHeaderStats()
+            val tabs = app.tabManager.tabs.toList()
+            var idx = 0
+            while (idx < tabs.size) {
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                }
+                for (c in 0 until 2) {
+                    val tab = tabs.getOrNull(idx + c)
+                    if (tab != null) {
+                        val card = buildTabCard(
+                            tab = tab,
+                            dialog = dialog,
+                            accent = accent,
+                            soft = soft,
+                            onClosedInPlace = { closedId ->
+                                val prevActiveId = app.tabManager.activeTabId
+                                onCloseTab(closedId)
+                                val newActiveId = app.tabManager.activeTabId
+                                renderGrid(if (newActiveId != prevActiveId) newActiveId else null)
+                            }
+                        )
+                        val lp = LinearLayout.LayoutParams(0, UiKit.dp(context, 196), 1f).apply {
+                            if (c == 0) marginEnd = UiKit.dp(context, 8)
+                        }
+                        card.layoutParams = lp
+                        row.addView(card)
+                        if (highlightActiveId != null && tab.id == highlightActiveId) {
+                            AnimKit.animateTabSwitch(card, direction = 1)
+                        }
+                    } else {
+                        row.addView(View(context).apply {
+                            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                        })
+                    }
+                }
+                grid.addView(row)
+                grid.addView(UiKit.spacer(context, 8))
+                idx += 2
+            }
+        }
+        renderGrid(null)
+
+        scroll.addView(grid)
+        root.addView(scroll)
+        root.addView(UiKit.spacer(context, 10))
+
+        val actions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actions.addView(UiKit.pillButton(context, "New tab", accent, UiKit.ON_ACCENT) {
+            dialog.dismiss()
+            onNewTab(false)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        actions.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 8), 1) })
+        actions.addView(UiKit.pillButton(context, "Private", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_SUBTLE) {
+            dialog.dismiss()
+            onNewTab(true)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        actions.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 8), 1) })
+        actions.addView(UiKit.pillButton(context, "Clear all", Color.parseColor("#24E11D48"), UiKit.COLOR_DANGER) {
+            dialog.dismiss()
+            onBurnAll()
+        })
+        root.addView(actions)
+
+        scrim.addView(root)
+        dialog.setContentView(scrim)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        dialog.setOnShowListener { SlideNotice.bindDialogWindow(dialog.window) }
+        dialog.setOnDismissListener { SlideNotice.unbindDialogWindow(dialog.window) }
+        dialog.show()
+        if (savedPos != null) {
+            root.post {
+                val maxX = (scrim.width - root.width).coerceAtLeast(0).toFloat()
+                val maxY = (scrim.height - root.height).coerceAtLeast(0).toFloat()
+                root.x = savedPos.first.coerceIn(0f, maxX)
+                root.y = savedPos.second.coerceIn(0f, maxY)
+            }
+        } else {
+            UiKit.animateSheetEntry(root)
+        }
+    }
+
+    /** ImageView that scales a page screenshot cleanly to fit full width from the top edge */
+    private fun createTopCropPreview(bmp: Bitmap): ImageView {
+        return object : ImageView(context) {
+            override fun setFrame(l: Int, t: Int, r: Int, b: Int): Boolean {
+                val changed = super.setFrame(l, t, r, b)
+                applyTopCropMatrix(this, bmp)
+                return changed
+            }
+        }.apply {
+            setImageBitmap(bmp)
+            scaleType = ImageView.ScaleType.MATRIX
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+    }
+
+    private fun applyTopCropMatrix(iv: ImageView, bmp: Bitmap) {
+        val vw = iv.width.toFloat()
+        val vh = iv.height.toFloat()
+        if (vw <= 0f || vh <= 0f || bmp.width <= 0 || bmp.height <= 0) return
+        val scale = maxOf(vw / bmp.width.toFloat(), vh / bmp.height.toFloat())
+        val dx = (vw - bmp.width * scale) * 0.5f
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(dx, 0f)
+        }
+        iv.imageMatrix = matrix
+    }
+
+    private fun buildTabCard(
+        tab: TabItem,
+        dialog: Dialog,
+        accent: Int,
+        soft: Int,
+        onClosedInPlace: (String) -> Unit
+    ): LinearLayout {
+        val isActive = tab.id == app.tabManager.activeTabId
+        val borderColor = when {
+            isActive -> accent
+            tab.isPrivate -> UiKit.COLOR_WARN
+            else -> UiKit.BORDER_LIGHT
+        }
+
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.roundedBg(context, UiKit.BG_CARD, 14, borderColor, if (isActive) 2 else 1)
+            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    dialog.dismiss()
+                    onSelectTab(tab.id)
+                }
+            }
+        }
+
+        val host = try {
+            (Uri.parse(tab.url).host ?: "").removePrefix("www.")
+        } catch (_: Exception) { "" }
+        val hostLetter = (host.firstOrNull() ?: 'B').uppercase()
+
+        val topBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(context, 2), 0, 0, UiKit.dp(context, 6))
+        }
+        val badge = UiKit.label(context, if (tab.isPrivate) "P" else hostLetter, 10f, if (tab.isPrivate) UiKit.COLOR_WARN else accent, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = UiKit.roundedBg(context, soft, 6)
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 19), UiKit.dp(context, 19)).apply {
+                marginEnd = UiKit.dp(context, 6)
+            }
+        }
+        val title = UiKit.label(context, tab.title.ifBlank { if (tab.isHome) "Home" else host.ifBlank { "Tab" } }, 11.5f, UiKit.TEXT_PRIMARY, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeBtn = ImageView(context).apply {
+            setImageDrawable(UiKit.iconDrawable("close", UiKit.TEXT_SECONDARY))
+            setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 22), UiKit.dp(context, 22))
+            setOnClickListener {
+                // Animate card removal and switch active tab without closing the tab display
+                isEnabled = false
+                AnimKit.animateViewRemove(card) {
+                    onClosedInPlace(tab.id)
+                }
+            }
+        }
+        topBar.addView(badge)
+        topBar.addView(title)
+        topBar.addView(closeBtn)
+        card.addView(topBar)
+
+        val previewFrame = FrameLayout(context).apply {
+            background = UiKit.roundedBg(context, UiKit.BG_BASE, 10, UiKit.BORDER_LIGHT)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            clipToOutline = true
+        }
+
+        val thumb = tab.thumbnail
+        when {
+            !tab.isHome && thumb != null && !thumb.isRecycled -> {
+                previewFrame.addView(createTopCropPreview(thumb))
+                if (host.isNotEmpty()) {
+                    val domainPill = UiKit.label(context, host, 9.5f, Color.WHITE, bold = true).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        background = UiKit.roundedBg(context, Color.parseColor("#B80D0F14"), 7)
+                        setPadding(UiKit.dp(context, 7), UiKit.dp(context, 2), UiKit.dp(context, 7), UiKit.dp(context, 2))
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            Gravity.BOTTOM or Gravity.START
+                        ).apply {
+                            setMargins(UiKit.dp(context, 6), 0, UiKit.dp(context, 6), UiKit.dp(context, 6))
+                        }
+                    }
+                    previewFrame.addView(domainPill)
+                }
+            }
+            tab.isHome -> {
+                val wp = app.prefs.wallpaper
+                val wpBmp = if (wp == WallpaperOption.CUSTOM && app.prefs.hasCustomWallpaper()) {
+                    UiKit.getFileThumb(app.prefs.customWallpaperFile())
+                } else {
+                    UiKit.getWallpaperThumb(context, wp.drawableRes)
+                }
+                val bgIv = ImageView(context).apply {
+                    if (wpBmp != null) setImageBitmap(wpBmp) else setImageResource(wp.drawableRes)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+                previewFrame.addView(bgIv)
+                val scrim = View(context).apply {
+                    setBackgroundColor(Color.parseColor("#3A090B10"))
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+                previewFrame.addView(scrim)
+                val centerCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER
+                    )
+                }
+                centerCol.addView(ImageView(context).apply {
+                    setImageResource(app.prefs.appIcon.mipmapRes)
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
+                })
+                centerCol.addView(UiKit.label(context, if (tab.isPrivate) "Private" else "Home", 10.5f, Color.WHITE, bold = true).apply {
+                    setPadding(0, UiKit.dp(context, 4), 0, 0)
+                })
+                previewFrame.addView(centerCol)
+            }
+            else -> {
+                val placeholder = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10))
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+                val monogram = UiKit.label(context, hostLetter, 18f, accent, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    background = UiKit.roundedBg(context, soft, 12)
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 40), UiKit.dp(context, 40))
+                }
+                placeholder.addView(monogram)
+                placeholder.addView(UiKit.spacer(context, 7))
+                placeholder.addView(UiKit.label(context, host.ifBlank { "Web page" }, 11f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                placeholder.addView(UiKit.label(context, if (tab.session == null) "Sleeping" else "Loading", 9.5f, UiKit.TEXT_MUTED).apply {
+                    setPadding(0, UiKit.dp(context, 2), 0, 0)
+                })
+                previewFrame.addView(placeholder)
+            }
+        }
+
+        card.addView(previewFrame)
+        return card
+    }
+}

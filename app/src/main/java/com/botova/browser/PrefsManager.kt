@@ -1,0 +1,1481 @@
+package com.botova.browser
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+data class BookmarkItem(val title: String, val url: String, val addedAt: Long)
+data class HistoryItem(val title: String, val url: String, val visitedAt: Long)
+data class UrlShortcutItem(val title: String, val url: String)
+data class DownloadRecord(val fileName: String, val url: String, val downloadId: Long, val addedAt: Long)
+data class SavedTabRecord(val url: String, val title: String)
+
+data class HomeWidgetItem(
+    val id: String,
+    val label: String,
+    val enabled: Boolean,
+    val xFrac: Float,
+    val yFrac: Float
+)
+
+data class HomeShortcutItem(
+    val id: String,
+    val title: String,
+    val url: String,
+    val xFrac: Float,
+    val yFrac: Float
+)
+
+data class UiProfile(
+    val id: String,
+    val name: String,
+    val themeModeId: String,
+    val uiDensityId: String,
+    val iconThemeId: String,
+    val menuSideId: String,
+    val wallpaperId: String,
+    val accentId: String,
+    val bottomOmnibar: Boolean,
+    val showDescriptions: Boolean,
+    val motionBlurEnabled: Boolean,
+    val showBarNewTabBtn: Boolean,
+    val showBarBackBtn: Boolean,
+    val showBarReloadBtn: Boolean,
+    val showBarHomeBtn: Boolean,
+    val showBarBookmarkBtn: Boolean,
+    val showBarDevToolsBtn: Boolean,
+    val settingsFloatingMode: Boolean,
+    val homeWidgetsJson: String,
+    val homeShortcutsJson: String,
+    val removedSettings: List<String>
+)
+
+enum class ThemeMode(val id: String, val label: String) {
+    DARK_ONLY("dark", "Dark only"),
+    LIGHT_ONLY("light", "Light only"),
+    SYSTEM("system", "System");
+
+    companion object {
+        fun fromId(id: String?): ThemeMode = values().firstOrNull { it.id == id } ?: DARK_ONLY
+    }
+}
+
+enum class UiDensity(val id: String, val label: String, val scale: Float) {
+    COMPACT("compact", "Compact", 0.84f),
+    COMFORTABLE("comfortable", "Comfortable", 1.0f),
+    SPACIOUS("spacious", "Spacious", 1.14f);
+
+    companion object {
+        fun fromId(id: String?): UiDensity = values().firstOrNull { it.id == id } ?: COMPACT
+    }
+}
+
+enum class IconTheme(val id: String, val label: String) {
+    LINE("line", "Minimal Line"),
+    BOLD("bold", "Bold Stroke"),
+    DUOTONE("duotone", "Duotone Tint");
+
+    companion object {
+        fun fromId(id: String?): IconTheme = values().firstOrNull { it.id == id } ?: LINE
+    }
+}
+
+enum class MenuSide(val id: String, val label: String) {
+    RIGHT("right", "Right side"),
+    LEFT("left", "Left side");
+
+    companion object {
+        fun fromId(id: String?): MenuSide = values().firstOrNull { it.id == id } ?: RIGHT
+    }
+}
+
+enum class WallpaperOption(
+    val id: String,
+    val label: String,
+    val drawableRes: Int,
+    val isLightWallpaper: Boolean = false
+) {
+    OBSIDIAN_DUSK("obsidian_dusk", "Obsidian", R.drawable.wp_obsidian_dusk, false),
+    COBALT_HORIZON("cobalt_horizon", "Cobalt", R.drawable.wp_cobalt_horizon, false),
+    EMERALD_MIST("emerald_mist", "Forest", R.drawable.wp_emerald_mist, false),
+    CRIMSON_EMBER("crimson_ember", "Crimson", R.drawable.wp_crimson_ember, false),
+    NORDIC_FROST("nordic_frost", "Nordic", R.drawable.wp_nordic_frost, false),
+    MIDNIGHT_COPPER("midnight_copper", "Copper", R.drawable.wp_midnight_copper, false),
+    PURE_VOID("pure_void", "Matte Black", R.drawable.wp_pure_void, false),
+    WARM_SAND("warm_sand", "Warm Sand", R.drawable.wp_warm_sand, true),
+    ALABASTER_PAPER("alabaster_paper", "Alabaster", R.drawable.wp_alabaster_paper, true),
+    ARCTIC_DAWN("arctic_dawn", "Arctic", R.drawable.wp_arctic_dawn, true),
+    CUSTOM("custom", "Custom", R.drawable.wp_obsidian_dusk, false);
+
+    companion object {
+        fun fromId(id: String?): WallpaperOption = values().firstOrNull { it.id == id } ?: OBSIDIAN_DUSK
+    }
+}
+
+enum class AccentOption(val id: String, val label: String, val hex: Int, val softHex: Int) {
+    INDIGO("indigo", "Indigo", Color.parseColor("#6366F1"), Color.parseColor("#246366F1")),
+    OCEAN("cyan", "Ocean", Color.parseColor("#0EA5E9"), Color.parseColor("#240EA5E9")),
+    PINE("emerald", "Pine", Color.parseColor("#10B981"), Color.parseColor("#2410B981")),
+    CRIMSON("crimson", "Crimson", Color.parseColor("#E11D48"), Color.parseColor("#24E11D48")),
+    AMBER("amber", "Amber", Color.parseColor("#D97706"), Color.parseColor("#24D97706")),
+    COPPER("copper", "Copper", Color.parseColor("#D97757"), Color.parseColor("#24D97757")),
+    VIOLET("violet", "Violet", Color.parseColor("#8B5CF6"), Color.parseColor("#248B5CF6")),
+    GRAPHITE("silver", "Graphite", Color.parseColor("#94A3B8"), Color.parseColor("#2494A3B8"));
+
+    companion object {
+        fun fromId(id: String?): AccentOption = values().firstOrNull { it.id == id } ?: INDIGO
+    }
+}
+
+enum class AppIconOption(val id: String, val label: String, val aliasName: String, val mipmapRes: Int) {
+    OBSIDIAN("obsidian", "Slate", "com.botova.browser.IconObsidian", R.mipmap.ic_launcher_obsidian),
+    COBALT("cobalt", "Cobalt", "com.botova.browser.IconCobalt", R.mipmap.ic_launcher_cobalt),
+    EMERALD("emerald", "Forest", "com.botova.browser.IconEmerald", R.mipmap.ic_launcher_emerald),
+    CRIMSON("crimson", "Crimson", "com.botova.browser.IconCrimson", R.mipmap.ic_launcher_crimson),
+    FROST("frost", "Ivory", "com.botova.browser.IconFrost", R.mipmap.ic_launcher_frost),
+    AMBER("amber", "Amber", "com.botova.browser.IconAmber", R.mipmap.ic_launcher_amber),
+    COPPER("copper", "Copper", "com.botova.browser.IconCopper", R.mipmap.ic_launcher_copper),
+    MONO("mono", "Mono", "com.botova.browser.IconMono", R.mipmap.ic_launcher_mono);
+
+    companion object {
+        fun fromId(id: String?): AppIconOption = values().firstOrNull { it.id == id } ?: OBSIDIAN
+    }
+}
+
+enum class SearchEngine(val id: String, val label: String, val queryUrl: String) {
+    GOOGLE("google", "Google", "https://www.google.com/search?q="),
+    DUCKDUCKGO("ddg", "DuckDuckGo", "https://duckduckgo.com/?q="),
+    BRAVE("brave", "Brave", "https://search.brave.com/search?q="),
+    STARTPAGE("startpage", "Startpage", "https://www.startpage.com/sp/search?query="),
+    BING("bing", "Bing", "https://www.bing.com/search?q="),
+    ECOSIA("ecosia", "Ecosia", "https://www.ecosia.org/search?q="),
+    QWANT("qwant", "Qwant", "https://www.qwant.com/?q="),
+    KAGI("kagi", "Kagi", "https://kagi.com/search?q="),
+    CUSTOM("custom", "Custom", "");
+
+    companion object {
+        fun fromId(id: String?): SearchEngine = values().firstOrNull { it.id == id } ?: GOOGLE
+    }
+}
+
+data class BrowserPreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val iconKind: String,
+    val tags: List<String>
+)
+
+
+enum class NotificationPosition(val id: String, val label: String) {
+    TOP_RIGHT("top_right", "Top right"),
+    TOP_CENTER("top_center", "Top center"),
+    TOP_LEFT("top_left", "Top left"),
+    BOTTOM_RIGHT("bottom_right", "Bottom right"),
+    BOTTOM_CENTER("bottom_center", "Bottom center"),
+    BOTTOM_LEFT("bottom_left", "Bottom left");
+    companion object {
+        fun fromId(id: String?) = values().firstOrNull { it.id == id } ?: TOP_RIGHT
+    }
+}
+
+enum class NotificationOrigin(val id: String, val label: String) {
+    SLIDE_RIGHT("slide_right", "Slide from right"),
+    SLIDE_LEFT("slide_left", "Slide from left"),
+    SLIDE_TOP("slide_top", "Drop from top"),
+    SLIDE_BOTTOM("slide_bottom", "Rise from bottom"),
+    FADE_SCALE("fade_scale", "Pop & fade");
+    companion object {
+        fun fromId(id: String?) = values().firstOrNull { it.id == id } ?: SLIDE_RIGHT
+    }
+}
+
+class PrefsManager(private val appContext: Context) {
+    private val prefs: SharedPreferences =
+        appContext.applicationContext.getSharedPreferences("botova_prefs_v2", Context.MODE_PRIVATE)
+
+    companion object {
+        const val WIDGET_CLOCK = "clock"
+        const val WIDGET_STATS = "stats"
+        const val WIDGET_SEARCH = "search"
+        const val WIDGET_ENGINE = "engine"
+        const val WIDGET_ACTIONS = "actions"
+        const val WIDGET_MEDIA = "media"
+        const val WIDGET_SHIELD = "shield"
+
+        val BUILTIN_PRESETS = listOf(
+            BrowserPreset(
+                id = "everyday",
+                title = "Everyday browsing",
+                subtitle = "Fast, clean browsing with ads blocked.",
+                iconKind = "home",
+                tags = listOf("Ad blocker", "Bottom bar", "Compact")
+            ),
+            BrowserPreset(
+                id = "privacy",
+                title = "Strict privacy",
+                subtitle = "Blocks trackers and opens a fresh tab on restart.",
+                iconKind = "shield",
+                tags = listOf("DuckDuckGo", "HTTPS only", "New tab on start")
+            ),
+            BrowserPreset(
+                id = "developer",
+                title = "Web development",
+                subtitle = "Pins developer tools and reload to the bar.",
+                iconKind = "code",
+                tags = listOf("DevTools pinned", "Compact UI", "Brave Search")
+            ),
+            BrowserPreset(
+                id = "reading",
+                title = "Focus & reading",
+                subtitle = "Minimal home screen with saved site shortcuts.",
+                iconKind = "bookmark",
+                tags = listOf("Minimal home", "Shortcuts", "Ad blocker")
+            ),
+            BrowserPreset(
+                id = "family",
+                title = "Safe & filtered",
+                subtitle = "Blocks adult websites and turns on SafeSearch.",
+                iconKind = "filter",
+                tags = listOf("Adult filter", "SafeSearch", "HTTPS only")
+            )
+        )
+
+        fun defaultHomeWidgets(): List<HomeWidgetItem> = listOf(
+            HomeWidgetItem(WIDGET_CLOCK, "Clock & date", true, 0.50f, 0.15f),
+            HomeWidgetItem(WIDGET_STATS, "Privacy stats", false, 0.50f, 0.25f),
+            HomeWidgetItem(WIDGET_SEARCH, "Search bar", true, 0.50f, 0.34f),
+            HomeWidgetItem(WIDGET_ENGINE, "Engine switcher", true, 0.50f, 0.44f),
+            HomeWidgetItem(WIDGET_ACTIONS, "Quick actions", true, 0.50f, 0.53f),
+            HomeWidgetItem(WIDGET_MEDIA, "Media player", true, 0.50f, 0.80f),
+            HomeWidgetItem(WIDGET_SHIELD, "Shield status", false, 0.50f, 0.88f)
+        )
+    }
+
+    // Onboarding & Preset
+    var onboardingCompleted: Boolean
+        get() = prefs.getBoolean("onboarding_done_v2", false)
+        set(v) = prefs.edit().putBoolean("onboarding_done_v2", v).apply()
+
+    var selectedPresetId: String
+        get() = prefs.getString("selected_preset", "everyday") ?: "everyday"
+        set(v) = prefs.edit().putString("selected_preset", v).apply()
+
+    fun applyPreset(presetId: String) {
+        selectedPresetId = presetId
+        when (presetId) {
+            "privacy" -> {
+                adBlockEnabled = true
+                blockGoogleSso = true
+                stripTrackingParams = true
+                httpsOnly = true
+                autoHibernateTabs = true
+                nsfwFilterEnabled = false
+                newTabOnRestart = true
+                searchEngine = SearchEngine.DUCKDUCKGO
+                showHomeStats = false
+                setHomeWidgetEnabled(WIDGET_STATS, false)
+                showBarDevToolsBtn = false
+                uiDensity = UiDensity.COMPACT
+            }
+            "developer" -> {
+                adBlockEnabled = true
+                blockGoogleSso = true
+                stripTrackingParams = true
+                httpsOnly = false
+                autoHibernateTabs = false
+                nsfwFilterEnabled = false
+                newTabOnRestart = false
+                searchEngine = SearchEngine.BRAVE
+                showBarDevToolsBtn = true
+                showBarReloadBtn = true
+                showHomeStats = false
+                setHomeWidgetEnabled(WIDGET_STATS, false)
+                uiDensity = UiDensity.COMPACT
+            }
+            "reading" -> {
+                adBlockEnabled = true
+                blockGoogleSso = true
+                stripTrackingParams = true
+                httpsOnly = true
+                autoHibernateTabs = true
+                nsfwFilterEnabled = false
+                newTabOnRestart = false
+                searchEngine = SearchEngine.DUCKDUCKGO
+                showHomeStats = false
+                setHomeWidgetEnabled(WIDGET_STATS, false)
+                showUrlShortcuts = true
+                showBarDevToolsBtn = false
+                showBarBookmarkBtn = true
+                uiDensity = UiDensity.COMFORTABLE
+            }
+            "family" -> {
+                adBlockEnabled = true
+                blockGoogleSso = true
+                stripTrackingParams = true
+                httpsOnly = true
+                autoHibernateTabs = true
+                nsfwFilterEnabled = true
+                newTabOnRestart = true
+                searchEngine = SearchEngine.DUCKDUCKGO
+                showHomeStats = false
+                setHomeWidgetEnabled(WIDGET_STATS, false)
+                showBarDevToolsBtn = false
+                uiDensity = UiDensity.COMPACT
+            }
+            else -> { // everyday
+                adBlockEnabled = true
+                blockGoogleSso = true
+                stripTrackingParams = true
+                httpsOnly = true
+                autoHibernateTabs = true
+                nsfwFilterEnabled = false
+                newTabOnRestart = false
+                searchEngine = SearchEngine.GOOGLE
+                showHomeStats = false
+                setHomeWidgetEnabled(WIDGET_STATS, false)
+                showBarNewTabBtn = true
+                showBarDevToolsBtn = false
+                uiDensity = UiDensity.COMPACT
+            }
+        }
+        syncCurrentToActiveProfile()
+    }
+
+    // Privacy & Shield
+    var adBlockEnabled: Boolean
+        get() = prefs.getBoolean("ad_block", true)
+        set(v) = prefs.edit().putBoolean("ad_block", v).apply()
+
+    var blockGoogleSso: Boolean
+        get() = prefs.getBoolean("block_google_sso", true)
+        set(v) = prefs.edit().putBoolean("block_google_sso", v).apply()
+
+    var stripTrackingParams: Boolean
+        get() = prefs.getBoolean("strip_params", true)
+        set(v) = prefs.edit().putBoolean("strip_params", v).apply()
+
+    var httpsOnly: Boolean
+        get() = prefs.getBoolean("https_only", true)
+        set(v) = prefs.edit().putBoolean("https_only", v).apply()
+
+    var nsfwFilterEnabled: Boolean
+        get() = prefs.getBoolean("nsfw_filter", false)
+        set(v) = prefs.edit().putBoolean("nsfw_filter", v).apply()
+
+    var jsEnabled: Boolean
+        get() = prefs.getBoolean("js_enabled", true)
+        set(v) = prefs.edit().putBoolean("js_enabled", v).apply()
+
+    var desktopMode: Boolean
+        get() = prefs.getBoolean("desktop_mode", false)
+        set(v) = prefs.edit().putBoolean("desktop_mode", v).apply()
+
+    var forcedDark: Boolean
+        get() = prefs.getBoolean("forced_dark", false)
+        set(v) = prefs.edit().putBoolean("forced_dark", v).apply()
+
+    var autoHibernateTabs: Boolean
+        get() = prefs.getBoolean("auto_hibernate", true)
+        set(v) = prefs.edit().putBoolean("auto_hibernate", v).apply()
+
+    var newTabOnRestart: Boolean
+        get() = prefs.getBoolean("new_tab_on_restart", false)
+        set(v) = prefs.edit().putBoolean("new_tab_on_restart", v).apply()
+
+    // Animations & Visual Effects
+    var motionBlurEnabled: Boolean
+        get() = prefs.getBoolean("motion_blur_enabled", false)
+        set(v) = prefs.edit().putBoolean("motion_blur_enabled", v).apply()
+
+    // Appearance & Layout
+    var themeMode: ThemeMode
+        get() = ThemeMode.fromId(prefs.getString("theme_mode", ThemeMode.DARK_ONLY.id))
+        set(v) = prefs.edit().putString("theme_mode", v.id).apply()
+
+    fun isEffectiveLightMode(context: Context): Boolean {
+        return when (themeMode) {
+            ThemeMode.LIGHT_ONLY -> true
+            ThemeMode.DARK_ONLY -> false
+            ThemeMode.SYSTEM -> {
+                val mask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                mask != Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+    }
+
+    var uiDensity: UiDensity
+        get() = UiDensity.fromId(prefs.getString("ui_density", UiDensity.COMPACT.id))
+        set(v) = prefs.edit().putString("ui_density", v.id).apply()
+
+    var showDescriptions: Boolean
+        get() = prefs.getBoolean("show_descriptions", true)
+        set(v) = prefs.edit().putBoolean("show_descriptions", v).apply()
+
+    var iconTheme: IconTheme
+        get() = IconTheme.fromId(prefs.getString("icon_theme", IconTheme.LINE.id))
+        set(v) = prefs.edit().putString("icon_theme", v.id).apply()
+
+    var menuSide: MenuSide
+        get() = MenuSide.fromId(prefs.getString("menu_side", MenuSide.RIGHT.id))
+        set(v) = prefs.edit().putString("menu_side", v.id).apply()
+
+    var wallpaper: WallpaperOption
+        get() = WallpaperOption.fromId(prefs.getString("wallpaper", WallpaperOption.OBSIDIAN_DUSK.id))
+        set(v) = prefs.edit().putString("wallpaper", v.id).apply()
+
+    fun customWallpaperFile(): File = File(appContext.filesDir, "custom_wallpaper.jpg")
+
+    fun hasCustomWallpaper(): Boolean {
+        val f = customWallpaperFile()
+        return f.exists() && f.length() > 128
+    }
+
+    var accent: AccentOption
+        get() = AccentOption.fromId(prefs.getString("accent", AccentOption.INDIGO.id))
+        set(v) = prefs.edit().putString("accent", v.id).apply()
+
+    var appIcon: AppIconOption
+        get() = AppIconOption.fromId(prefs.getString("app_icon", AppIconOption.OBSIDIAN.id))
+        set(v) = prefs.edit().putString("app_icon", v.id).apply()
+
+    var bottomOmnibar: Boolean
+        get() = prefs.getBoolean("bottom_omnibar", true)
+        set(v) = prefs.edit().putBoolean("bottom_omnibar", v).apply()
+
+    var lockHiddenToolbar: Boolean
+        get() = prefs.getBoolean("lock_hidden_toolbar", true)
+        set(v) = prefs.edit().putBoolean("lock_hidden_toolbar", v).apply()
+
+    var showHomeStats: Boolean
+        get() = prefs.getBoolean("show_home_stats", true)
+        set(v) {
+            prefs.edit().putBoolean("show_home_stats", v).apply()
+            setHomeWidgetEnabled(WIDGET_STATS, v)
+        }
+
+    var showUrlShortcuts: Boolean
+        get() = prefs.getBoolean("show_url_shortcuts", true)
+        set(v) = prefs.edit().putBoolean("show_url_shortcuts", v).apply()
+
+    // Toolbar Buttons
+    var showBarNewTabBtn: Boolean
+        get() = prefs.getBoolean("bar_btn_newtab", true)
+        set(v) = prefs.edit().putBoolean("bar_btn_newtab", v).apply()
+
+    var showBarBackBtn: Boolean
+        get() = prefs.getBoolean("bar_btn_back", false)
+        set(v) = prefs.edit().putBoolean("bar_btn_back", v).apply()
+
+    var showBarReloadBtn: Boolean
+        get() = prefs.getBoolean("bar_btn_reload", false)
+        set(v) = prefs.edit().putBoolean("bar_btn_reload", v).apply()
+
+    var showBarDevToolsBtn: Boolean
+        get() = prefs.getBoolean("bar_btn_devtools", false)
+        set(v) = prefs.edit().putBoolean("bar_btn_devtools", v).apply()
+
+    var showBarHomeBtn: Boolean
+        get() = prefs.getBoolean("bar_btn_home", false)
+        set(v) = prefs.edit().putBoolean("bar_btn_home", v).apply()
+
+    var showBarBookmarkBtn: Boolean
+        get() = prefs.getBoolean("bar_btn_bookmark", false)
+        set(v) = prefs.edit().putBoolean("bar_btn_bookmark", v).apply()
+
+    // Floating restore button
+    var barDotX: Float
+        get() = prefs.getFloat("bar_dot_x", -1f)
+        set(v) = prefs.edit().putFloat("bar_dot_x", v).apply()
+
+    var barDotY: Float
+        get() = prefs.getFloat("bar_dot_y", -1f)
+        set(v) = prefs.edit().putFloat("bar_dot_y", v).apply()
+
+    var barDotOpacity: Int
+        get() = prefs.getInt("bar_dot_opacity", 80).coerceIn(10, 100)
+        set(v) = prefs.edit().putInt("bar_dot_opacity", v.coerceIn(10, 100)).apply()
+
+    // In-app notifications
+    var notificationsEnabled: Boolean
+        get() = prefs.getBoolean("notices_enabled", true)
+        set(v) = prefs.edit().putBoolean("notices_enabled", v).apply()
+
+    var notificationOpacity: Int
+        get() = prefs.getInt("notices_opacity", 95).coerceIn(10, 100)
+        set(v) = prefs.edit().putInt("notices_opacity", v.coerceIn(10, 100)).apply()
+
+    // Floating / Resizable Settings Window State
+    var settingsFloatingMode: Boolean
+        get() = prefs.getBoolean("settings_floating_mode", false)
+        set(v) = prefs.edit().putBoolean("settings_floating_mode", v).apply()
+
+    var settingsFloatX: Float
+        get() = prefs.getFloat("settings_float_x", -1f)
+        set(v) = prefs.edit().putFloat("settings_float_x", v).apply()
+
+    var settingsFloatY: Float
+        get() = prefs.getFloat("settings_float_y", -1f)
+        set(v) = prefs.edit().putFloat("settings_float_y", v).apply()
+
+    var settingsFloatW: Int
+        get() = prefs.getInt("settings_float_w", -1)
+        set(v) = prefs.edit().putInt("settings_float_w", v).apply()
+
+    var settingsFloatH: Int
+        get() = prefs.getInt("settings_float_h", -1)
+        set(v) = prefs.edit().putInt("settings_float_h", v).apply()
+
+    // Saved custom positions for floating panels (Menu, Tabs)
+    fun getPanelPos(key: String): Pair<Float, Float>? {
+        val x = prefs.getFloat("panel_pos_${key}_x", -1f)
+        val y = prefs.getFloat("panel_pos_${key}_y", -1f)
+        return if (x >= 0f && y >= 0f) (x to y) else null
+    }
+
+    fun setPanelPos(key: String, x: Float, y: Float) {
+        prefs.edit()
+            .putFloat("panel_pos_${key}_x", x)
+            .putFloat("panel_pos_${key}_y", y)
+            .apply()
+    }
+
+    fun clearPanelPos(key: String) {
+        prefs.edit()
+            .remove("panel_pos_${key}_x")
+            .remove("panel_pos_${key}_y")
+            .apply()
+    }
+
+    // ==================== FREE-FORM HOME SCREEN WIDGETS & SHORTCUTS ====================
+    fun getHomeWidgets(): MutableList<HomeWidgetItem> {
+        val raw = prefs.getString("home_widgets_v24_json", null)
+        if (raw.isNullOrBlank()) {
+            val defaults = defaultHomeWidgets().toMutableList()
+            saveHomeWidgets(defaults)
+            return defaults
+        }
+        val parsed = mutableListOf<HomeWidgetItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                parsed.add(
+                    HomeWidgetItem(
+                        id = o.optString("id"),
+                        label = o.optString("label"),
+                        enabled = o.optBoolean("enabled", true),
+                        xFrac = o.optDouble("x", 0.5).toFloat().coerceIn(0.04f, 0.96f),
+                        yFrac = o.optDouble("y", 0.3).toFloat().coerceIn(0.04f, 0.94f)
+                    )
+                )
+            }
+        } catch (_: Exception) {}
+        val defaults = defaultHomeWidgets()
+        defaults.forEach { def ->
+            if (parsed.none { it.id == def.id }) parsed.add(def)
+        }
+        return parsed
+    }
+
+    fun saveHomeWidgets(list: List<HomeWidgetItem>) {
+        val arr = JSONArray()
+        list.forEach { w ->
+            arr.put(
+                JSONObject()
+                    .put("id", w.id)
+                    .put("label", w.label)
+                    .put("enabled", w.enabled)
+                    .put("x", w.xFrac.toDouble())
+                    .put("y", w.yFrac.toDouble())
+            )
+        }
+        prefs.edit().putString("home_widgets_v24_json", arr.toString()).apply()
+    }
+
+    fun setHomeWidgetEnabled(widgetId: String, enabled: Boolean) {
+        val list = getHomeWidgets()
+        val idx = list.indexOfFirst { it.id == widgetId }
+        if (idx >= 0) {
+            val cur = list[idx]
+            val def = defaultHomeWidgets().find { it.id == widgetId }
+            val safeX = if (cur.xFrac < 0.08f || cur.xFrac > 0.92f) (def?.xFrac ?: 0.50f) else cur.xFrac
+            val safeY = if (cur.yFrac < 0.08f || cur.yFrac > 0.90f) (def?.yFrac ?: 0.27f) else cur.yFrac
+            list[idx] = cur.copy(enabled = enabled, xFrac = safeX, yFrac = safeY)
+            saveHomeWidgets(list)
+        }
+    }
+
+    fun setHomeWidgetPos(widgetId: String, xFrac: Float, yFrac: Float) {
+        val list = getHomeWidgets()
+        val idx = list.indexOfFirst { it.id == widgetId }
+        if (idx >= 0) {
+            list[idx] = list[idx].copy(
+                xFrac = xFrac.coerceIn(0.04f, 0.96f),
+                yFrac = yFrac.coerceIn(0.04f, 0.94f)
+            )
+            saveHomeWidgets(list)
+        }
+    }
+
+    fun getHomeShortcuts(): MutableList<HomeShortcutItem> {
+        val raw = prefs.getString("home_shortcuts_v24_json", null)
+        if (raw == null) {
+            // Migrate legacy url_shortcuts_json once
+            val legacy = getUrlShortcuts()
+            val migrated = legacy.mapIndexed { idx, sc ->
+                val col = idx % 3
+                val row = idx / 3
+                val xf = 0.20f + col * 0.30f
+                val yf = (0.64f + row * 0.14f).coerceAtMost(0.90f)
+                HomeShortcutItem(
+                    id = "sc_${idx}_${UUID.randomUUID().toString().take(6)}",
+                    title = sc.title,
+                    url = sc.url,
+                    xFrac = xf,
+                    yFrac = yf
+                )
+            }.toMutableList()
+            saveHomeShortcuts(migrated)
+            return migrated
+        }
+        val out = mutableListOf<HomeShortcutItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(
+                    HomeShortcutItem(
+                        id = o.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
+                        title = o.optString("t"),
+                        url = o.optString("u"),
+                        xFrac = o.optDouble("x", 0.5).toFloat().coerceIn(0.08f, 0.92f),
+                        yFrac = o.optDouble("y", 0.68).toFloat().coerceIn(0.06f, 0.92f)
+                    )
+                )
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    fun saveHomeShortcuts(list: List<HomeShortcutItem>) {
+        val arr = JSONArray()
+        list.take(24).forEach { sc ->
+            arr.put(
+                JSONObject()
+                    .put("id", sc.id)
+                    .put("t", sc.title)
+                    .put("u", sc.url)
+                    .put("x", sc.xFrac.toDouble())
+                    .put("y", sc.yFrac.toDouble())
+            )
+        }
+        prefs.edit().putString("home_shortcuts_v24_json", arr.toString()).apply()
+    }
+
+    fun addHomeShortcut(title: String, rawUrl: String): HomeShortcutItem {
+        val url = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) rawUrl else "https://$rawUrl"
+        val list = getHomeShortcuts()
+        val idx = list.size
+        val col = idx % 3
+        val row = idx / 3
+        val xf = 0.20f + col * 0.30f
+        val yf = (0.65f + row * 0.13f).coerceAtMost(0.90f)
+        val item = HomeShortcutItem(
+            id = "sc_${UUID.randomUUID().toString().take(8)}",
+            title = title.ifBlank { url },
+            url = url,
+            xFrac = xf,
+            yFrac = yf
+        )
+        list.add(item)
+        saveHomeShortcuts(list)
+        return item
+    }
+
+    fun removeHomeShortcutById(id: String) {
+        val list = getHomeShortcuts()
+        list.removeAll { it.id == id }
+        saveHomeShortcuts(list)
+    }
+
+    fun setHomeShortcutPos(id: String, xFrac: Float, yFrac: Float) {
+        val list = getHomeShortcuts()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            list[idx] = list[idx].copy(
+                xFrac = xFrac.coerceIn(0.08f, 0.92f),
+                yFrac = yFrac.coerceIn(0.06f, 0.92f)
+            )
+            saveHomeShortcuts(list)
+        }
+    }
+
+    fun tidyHomeLayout() {
+        val widgets = getHomeWidgets()
+        var y = 0.12f
+        val orderedIds = listOf(WIDGET_CLOCK, WIDGET_STATS, WIDGET_SEARCH, WIDGET_ACTIONS, WIDGET_SHIELD)
+        val updatedW = widgets.map { w ->
+            if (!w.enabled) w
+            else {
+                val rank = orderedIds.indexOf(w.id).let { if (it < 0) 5 else it }
+                val step = when (w.id) {
+                    WIDGET_CLOCK -> 0.13f
+                    WIDGET_STATS -> 0.12f
+                    WIDGET_SEARCH -> 0.11f
+                    WIDGET_ACTIONS -> 0.10f
+                    else -> 0.10f
+                }
+                val placed = w.copy(xFrac = 0.50f, yFrac = (y + rank * 0.001f).coerceAtMost(0.86f))
+                y += step
+                placed
+            }
+        }
+        saveHomeWidgets(updatedW)
+
+        val shortcuts = getHomeShortcuts()
+        val startY = (y + 0.05f).coerceIn(0.32f, 0.72f)
+        val updatedS = shortcuts.mapIndexed { idx, sc ->
+            val col = idx % 3
+            val row = idx / 3
+            sc.copy(
+                xFrac = 0.20f + col * 0.30f,
+                yFrac = (startY + row * 0.13f).coerceAtMost(0.92f)
+            )
+        }
+        saveHomeShortcuts(updatedS)
+    }
+
+    fun resetAllLayoutPositions() {
+        val ed = prefs.edit()
+        listOf("menu", "settings", "tabs").forEach { k ->
+            ed.remove("panel_pos_${k}_x").remove("panel_pos_${k}_y")
+        }
+        ed.remove("settings_float_x")
+            .remove("settings_float_y")
+            .remove("settings_float_w")
+            .remove("settings_float_h")
+        ed.apply()
+        saveHomeWidgets(defaultHomeWidgets())
+        val shortcuts = getHomeShortcuts().mapIndexed { idx, sc ->
+            val col = idx % 3
+            val row = idx / 3
+            sc.copy(
+                xFrac = 0.20f + col * 0.30f,
+                yFrac = (0.64f + row * 0.13f).coerceAtMost(0.92f)
+            )
+        }
+        saveHomeShortcuts(shortcuts)
+    }
+
+    // ==================== REMOVED SETTINGS ====================
+    fun getRemovedSettings(): MutableSet<String> {
+        return (prefs.getStringSet("removed_settings_keys", emptySet()) ?: emptySet()).toMutableSet()
+    }
+
+    fun isSettingRemoved(key: String): Boolean {
+        return getRemovedSettings().contains(key)
+    }
+
+    fun removeSetting(key: String) {
+        val set = getRemovedSettings()
+        set.add(key)
+        prefs.edit().putStringSet("removed_settings_keys", set).apply()
+    }
+
+    fun restoreSetting(key: String) {
+        val set = getRemovedSettings()
+        set.remove(key)
+        prefs.edit().putStringSet("removed_settings_keys", set).apply()
+    }
+
+    fun restoreAllSettings() {
+        prefs.edit().putStringSet("removed_settings_keys", emptySet()).apply()
+    }
+
+    // ==================== MULTIPLE CUSTOMIZABLE UI PROFILES ====================
+    fun getActiveUiProfileId(): String {
+        ensureDefaultProfiles()
+        return prefs.getString("active_ui_profile_id", "default") ?: "default"
+    }
+
+    private fun ensureDefaultProfiles() {
+        if (prefs.contains("ui_profiles_v24_json")) return
+        val curWidgets = prefs.getString("home_widgets_v24_json", null) ?: run {
+            saveHomeWidgets(defaultHomeWidgets())
+            prefs.getString("home_widgets_v24_json", "[]") ?: "[]"
+        }
+        val curShortcuts = prefs.getString("home_shortcuts_v24_json", "[]") ?: "[]"
+        val minimalWidgets = JSONArray().apply {
+            defaultHomeWidgets().forEach { w ->
+                put(
+                    JSONObject()
+                        .put("id", w.id)
+                        .put("label", w.label)
+                        .put("enabled", w.id == WIDGET_SEARCH)
+                        .put("x", 0.5)
+                        .put("y", if (w.id == WIDGET_SEARCH) 0.44 else w.yFrac.toDouble())
+                )
+            }
+        }.toString()
+
+        val starter = listOf(
+            UiProfile(
+                id = "default",
+                name = "Default",
+                themeModeId = themeMode.id,
+                uiDensityId = uiDensity.id,
+                iconThemeId = iconTheme.id,
+                menuSideId = menuSide.id,
+                wallpaperId = wallpaper.id,
+                accentId = accent.id,
+                bottomOmnibar = bottomOmnibar,
+                showDescriptions = showDescriptions,
+                motionBlurEnabled = motionBlurEnabled,
+                showBarNewTabBtn = showBarNewTabBtn,
+                showBarBackBtn = showBarBackBtn,
+                showBarReloadBtn = showBarReloadBtn,
+                showBarHomeBtn = showBarHomeBtn,
+                showBarBookmarkBtn = showBarBookmarkBtn,
+                showBarDevToolsBtn = showBarDevToolsBtn,
+                settingsFloatingMode = settingsFloatingMode,
+                homeWidgetsJson = curWidgets,
+                homeShortcutsJson = curShortcuts,
+                removedSettings = getRemovedSettings().toList()
+            ),
+            UiProfile(
+                id = "minimal",
+                name = "Minimal",
+                themeModeId = ThemeMode.DARK_ONLY.id,
+                uiDensityId = UiDensity.COMPACT.id,
+                iconThemeId = IconTheme.LINE.id,
+                menuSideId = MenuSide.RIGHT.id,
+                wallpaperId = WallpaperOption.PURE_VOID.id,
+                accentId = AccentOption.GRAPHITE.id,
+                bottomOmnibar = true,
+                showDescriptions = false,
+                motionBlurEnabled = false,
+                showBarNewTabBtn = true,
+                showBarBackBtn = false,
+                showBarReloadBtn = false,
+                showBarHomeBtn = false,
+                showBarBookmarkBtn = false,
+                showBarDevToolsBtn = false,
+                settingsFloatingMode = false,
+                homeWidgetsJson = minimalWidgets,
+                homeShortcutsJson = "[]",
+                removedSettings = emptyList()
+            ),
+            UiProfile(
+                id = "studio",
+                name = "Studio",
+                themeModeId = ThemeMode.DARK_ONLY.id,
+                uiDensityId = UiDensity.COMFORTABLE.id,
+                iconThemeId = IconTheme.DUOTONE.id,
+                menuSideId = MenuSide.RIGHT.id,
+                wallpaperId = WallpaperOption.COBALT_HORIZON.id,
+                accentId = AccentOption.OCEAN.id,
+                bottomOmnibar = true,
+                showDescriptions = true,
+                motionBlurEnabled = true,
+                showBarNewTabBtn = true,
+                showBarBackBtn = true,
+                showBarReloadBtn = true,
+                showBarHomeBtn = true,
+                showBarBookmarkBtn = true,
+                showBarDevToolsBtn = true,
+                settingsFloatingMode = true,
+                homeWidgetsJson = curWidgets,
+                homeShortcutsJson = curShortcuts,
+                removedSettings = emptyList()
+            )
+        )
+        saveUiProfiles(starter)
+        prefs.edit().putString("active_ui_profile_id", "default").apply()
+    }
+
+    fun getUiProfiles(): MutableList<UiProfile> {
+        ensureDefaultProfiles()
+        val raw = prefs.getString("ui_profiles_v24_json", "[]") ?: "[]"
+        val out = mutableListOf<UiProfile>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val remArr = o.optJSONArray("removed")
+                val remList = mutableListOf<String>()
+                if (remArr != null) {
+                    for (j in 0 until remArr.length()) remList.add(remArr.optString(j))
+                }
+                out.add(
+                    UiProfile(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        themeModeId = o.optString("themeMode", ThemeMode.DARK_ONLY.id),
+                        uiDensityId = o.optString("uiDensity", UiDensity.COMPACT.id),
+                        iconThemeId = o.optString("iconTheme", IconTheme.LINE.id),
+                        menuSideId = o.optString("menuSide", MenuSide.RIGHT.id),
+                        wallpaperId = o.optString("wallpaper", WallpaperOption.OBSIDIAN_DUSK.id),
+                        accentId = o.optString("accent", AccentOption.INDIGO.id),
+                        bottomOmnibar = o.optBoolean("bottomOmnibar", true),
+                        showDescriptions = o.optBoolean("showDescriptions", true),
+                        motionBlurEnabled = o.optBoolean("motionBlur", false),
+                        showBarNewTabBtn = o.optBoolean("barNewTab", true),
+                        showBarBackBtn = o.optBoolean("barBack", false),
+                        showBarReloadBtn = o.optBoolean("barReload", false),
+                        showBarHomeBtn = o.optBoolean("barHome", false),
+                        showBarBookmarkBtn = o.optBoolean("barBookmark", false),
+                        showBarDevToolsBtn = o.optBoolean("barDevTools", false),
+                        settingsFloatingMode = o.optBoolean("settingsFloating", false),
+                        homeWidgetsJson = o.optString("homeWidgets", ""),
+                        homeShortcutsJson = o.optString("homeShortcuts", "[]"),
+                        removedSettings = remList
+                    )
+                )
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    private fun saveUiProfiles(list: List<UiProfile>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            val remArr = JSONArray()
+            p.removedSettings.forEach { remArr.put(it) }
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("themeMode", p.themeModeId)
+                    .put("uiDensity", p.uiDensityId)
+                    .put("iconTheme", p.iconThemeId)
+                    .put("menuSide", p.menuSideId)
+                    .put("wallpaper", p.wallpaperId)
+                    .put("accent", p.accentId)
+                    .put("bottomOmnibar", p.bottomOmnibar)
+                    .put("showDescriptions", p.showDescriptions)
+                    .put("motionBlur", p.motionBlurEnabled)
+                    .put("barNewTab", p.showBarNewTabBtn)
+                    .put("barBack", p.showBarBackBtn)
+                    .put("barReload", p.showBarReloadBtn)
+                    .put("barHome", p.showBarHomeBtn)
+                    .put("barBookmark", p.showBarBookmarkBtn)
+                    .put("barDevTools", p.showBarDevToolsBtn)
+                    .put("settingsFloating", p.settingsFloatingMode)
+                    .put("homeWidgets", p.homeWidgetsJson)
+                    .put("homeShortcuts", p.homeShortcutsJson)
+                    .put("removed", remArr)
+            )
+        }
+        prefs.edit().putString("ui_profiles_v24_json", arr.toString()).apply()
+    }
+
+    private fun snapshotCurrentAsProfile(id: String, name: String): UiProfile {
+        return UiProfile(
+            id = id,
+            name = name,
+            themeModeId = themeMode.id,
+            uiDensityId = uiDensity.id,
+            iconThemeId = iconTheme.id,
+            menuSideId = menuSide.id,
+            wallpaperId = wallpaper.id,
+            accentId = accent.id,
+            bottomOmnibar = bottomOmnibar,
+            showDescriptions = showDescriptions,
+            motionBlurEnabled = motionBlurEnabled,
+            showBarNewTabBtn = showBarNewTabBtn,
+            showBarBackBtn = showBarBackBtn,
+            showBarReloadBtn = showBarReloadBtn,
+            showBarHomeBtn = showBarHomeBtn,
+            showBarBookmarkBtn = showBarBookmarkBtn,
+            showBarDevToolsBtn = showBarDevToolsBtn,
+            settingsFloatingMode = settingsFloatingMode,
+            homeWidgetsJson = prefs.getString("home_widgets_v24_json", "") ?: "",
+            homeShortcutsJson = prefs.getString("home_shortcuts_v24_json", "[]") ?: "[]",
+            removedSettings = getRemovedSettings().toList()
+        )
+    }
+
+    fun syncCurrentToActiveProfile() {
+        val activeId = getActiveUiProfileId()
+        val list = getUiProfiles()
+        val idx = list.indexOfFirst { it.id == activeId }
+        if (idx >= 0) {
+            list[idx] = snapshotCurrentAsProfile(activeId, list[idx].name)
+            saveUiProfiles(list)
+        }
+    }
+
+    fun createUiProfile(name: String, cloneCurrent: Boolean = true): UiProfile {
+        val list = getUiProfiles()
+        val newId = "prof_${UUID.randomUUID().toString().take(8)}"
+        val profile = if (cloneCurrent) {
+            snapshotCurrentAsProfile(newId, name.ifBlank { "Profile ${list.size + 1}" })
+        } else {
+            val defaultW = JSONArray().apply {
+                defaultHomeWidgets().forEach { w ->
+                    put(
+                        JSONObject()
+                            .put("id", w.id)
+                            .put("label", w.label)
+                            .put("enabled", w.enabled)
+                            .put("x", w.xFrac.toDouble())
+                            .put("y", w.yFrac.toDouble())
+                    )
+                }
+            }.toString()
+            UiProfile(
+                id = newId,
+                name = name.ifBlank { "Profile ${list.size + 1}" },
+                themeModeId = ThemeMode.DARK_ONLY.id,
+                uiDensityId = UiDensity.COMPACT.id,
+                iconThemeId = IconTheme.LINE.id,
+                menuSideId = MenuSide.RIGHT.id,
+                wallpaperId = WallpaperOption.OBSIDIAN_DUSK.id,
+                accentId = AccentOption.INDIGO.id,
+                bottomOmnibar = true,
+                showDescriptions = true,
+                motionBlurEnabled = false,
+                showBarNewTabBtn = true,
+                showBarBackBtn = false,
+                showBarReloadBtn = false,
+                showBarHomeBtn = false,
+                showBarBookmarkBtn = false,
+                showBarDevToolsBtn = false,
+                settingsFloatingMode = false,
+                homeWidgetsJson = defaultW,
+                homeShortcutsJson = "[]",
+                removedSettings = emptyList()
+            )
+        }
+        list.add(profile)
+        saveUiProfiles(list)
+        return profile
+    }
+
+    fun renameUiProfile(id: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val list = getUiProfiles()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            list[idx] = list[idx].copy(name = trimmed)
+            saveUiProfiles(list)
+        }
+    }
+
+    fun deleteUiProfile(id: String): Boolean {
+        val list = getUiProfiles()
+        if (list.size <= 1) return false
+        val removed = list.removeAll { it.id == id }
+        if (!removed) return false
+        saveUiProfiles(list)
+        if (getActiveUiProfileId() == id) {
+            switchToUiProfile(list.first().id)
+        }
+        return true
+    }
+
+    fun switchToUiProfile(id: String): UiProfile? {
+        // Save current profile changes before switching away
+        syncCurrentToActiveProfile()
+        val list = getUiProfiles()
+        val target = list.firstOrNull { it.id == id } ?: return null
+        prefs.edit().putString("active_ui_profile_id", target.id).apply()
+
+        themeMode = ThemeMode.fromId(target.themeModeId)
+        uiDensity = UiDensity.fromId(target.uiDensityId)
+        iconTheme = IconTheme.fromId(target.iconThemeId)
+        menuSide = MenuSide.fromId(target.menuSideId)
+        wallpaper = WallpaperOption.fromId(target.wallpaperId)
+        accent = AccentOption.fromId(target.accentId)
+        bottomOmnibar = target.bottomOmnibar
+        showDescriptions = target.showDescriptions
+        motionBlurEnabled = target.motionBlurEnabled
+        showBarNewTabBtn = target.showBarNewTabBtn
+        showBarBackBtn = target.showBarBackBtn
+        showBarReloadBtn = target.showBarReloadBtn
+        showBarHomeBtn = target.showBarHomeBtn
+        showBarBookmarkBtn = target.showBarBookmarkBtn
+        showBarDevToolsBtn = target.showBarDevToolsBtn
+        settingsFloatingMode = target.settingsFloatingMode
+
+        if (target.homeWidgetsJson.isNotBlank()) {
+            prefs.edit().putString("home_widgets_v24_json", target.homeWidgetsJson).apply()
+        }
+        prefs.edit()
+            .putString("home_shortcuts_v24_json", target.homeShortcutsJson.ifBlank { "[]" })
+            .putStringSet("removed_settings_keys", target.removedSettings.toSet())
+            .apply()
+        return target
+    }
+
+    var extensionsUnlocked: Boolean
+        get() = prefs.getBoolean("extensions_unlocked", true)
+        set(v) = prefs.edit().putBoolean("extensions_unlocked", v).apply()
+
+    var searchEngine: SearchEngine
+        get() = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id))
+        set(v) {
+            prefs.edit().putString("search_engine", v.id).apply()
+            BotovaSearchWidgetProvider.updateAll(appContext)
+        }
+
+    var customSearchUrl: String
+        get() = prefs.getString("custom_search_url", "https://duckduckgo.com/?q=") ?: "https://duckduckgo.com/?q="
+        set(v) = prefs.edit().putString("custom_search_url", v.trim()).apply()
+
+    fun resolveSearchUrl(encodedQuery: String): String {
+        val eng = searchEngine
+        val base = if (eng == SearchEngine.CUSTOM) {
+            customSearchUrl.ifBlank { SearchEngine.GOOGLE.queryUrl }
+        } else {
+            eng.queryUrl
+        }
+        val url = if (base.contains("%s")) base.replace("%s", encodedQuery) else base + encodedQuery
+        return if (nsfwFilterEnabled) NsfwFilter.enforceSafeSearch(url) else url
+    }
+
+    // Filter list sync
+    var repoAdAwayEnabled: Boolean
+        get() = prefs.getBoolean("repo_adaway", true)
+        set(v) = prefs.edit().putBoolean("repo_adaway", v).apply()
+
+    var repoAnudeepEnabled: Boolean
+        get() = prefs.getBoolean("repo_anudeep", true)
+        set(v) = prefs.edit().putBoolean("repo_anudeep", v).apply()
+
+    var repoStevenBlackEnabled: Boolean
+        get() = prefs.getBoolean("repo_stevenblack", false)
+        set(v) = prefs.edit().putBoolean("repo_stevenblack", v).apply()
+
+    var customRepoUrl: String
+        get() = prefs.getString("custom_repo_url", "") ?: ""
+        set(v) = prefs.edit().putString("custom_repo_url", v.trim()).apply()
+
+    var lastAdSyncTimeMs: Long
+        get() = prefs.getLong("last_ad_sync_ms", 0L)
+        set(v) = prefs.edit().putLong("last_ad_sync_ms", v).apply()
+
+    var totalBlockedCount: Long
+        get() = prefs.getLong("total_blocked_count", 0L)
+        set(v) = prefs.edit().putLong("total_blocked_count", v).apply()
+
+    fun incrementBlocked() {
+        prefs.edit().putLong("total_blocked_count", totalBlockedCount + 1L).apply()
+    }
+
+    fun getEtag(key: String): String? = prefs.getString("etag_$key", null)
+    fun setEtag(key: String, value: String?) {
+        prefs.edit().putString("etag_$key", value).apply()
+    }
+
+    fun getPausedHosts(): MutableSet<String> {
+        return (prefs.getStringSet("paused_hosts", emptySet()) ?: emptySet()).toMutableSet()
+    }
+
+    fun setHostPaused(host: String, paused: Boolean) {
+        val set = getPausedHosts()
+        val key = host.lowercase().trim()
+        if (key.isEmpty()) return
+        if (paused) set.add(key) else set.remove(key)
+        prefs.edit().putStringSet("paused_hosts", set).apply()
+    }
+
+    // Session tab persistence (non-private tabs)
+    fun saveSessionTabs(records: List<SavedTabRecord>, activeIndex: Int) {
+        val arr = JSONArray()
+        records.take(30).forEach {
+            arr.put(JSONObject().put("u", it.url).put("t", it.title))
+        }
+        prefs.edit()
+            .putString("saved_session_tabs", arr.toString())
+            .putInt("saved_session_active_idx", activeIndex)
+            .apply()
+    }
+
+    fun getSavedSessionTabs(): Pair<List<SavedTabRecord>, Int> {
+        val raw = prefs.getString("saved_session_tabs", "[]") ?: "[]"
+        val activeIdx = prefs.getInt("saved_session_active_idx", 0)
+        val out = mutableListOf<SavedTabRecord>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(SavedTabRecord(o.optString("u"), o.optString("t")))
+            }
+        } catch (_: Exception) {}
+        return out to activeIdx
+    }
+
+    fun clearSavedSessionTabs() {
+        prefs.edit().remove("saved_session_tabs").remove("saved_session_active_idx").apply()
+    }
+
+    // Legacy shortcut accessors (kept for compatibility, mirrored with HomeShortcuts)
+    fun getUrlShortcuts(): MutableList<UrlShortcutItem> {
+        val raw = prefs.getString("url_shortcuts_json", "[]") ?: "[]"
+        val out = mutableListOf<UrlShortcutItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(UrlShortcutItem(o.optString("t"), o.optString("u")))
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    fun addUrlShortcut(title: String, rawUrl: String) {
+        addHomeShortcut(title, rawUrl)
+    }
+
+    fun removeUrlShortcut(url: String) {
+        val list = getHomeShortcuts()
+        list.removeAll { it.url == url }
+        saveHomeShortcuts(list)
+    }
+
+    fun getBookmarks(): MutableList<BookmarkItem> {
+        val raw = prefs.getString("bookmarks_json", "[]") ?: "[]"
+        val out = mutableListOf<BookmarkItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(BookmarkItem(o.optString("t"), o.optString("u"), o.optLong("a")))
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    fun toggleBookmark(title: String, url: String): Boolean {
+        val list = getBookmarks()
+        val existing = list.indexOfFirst { it.url == url }
+        val added: Boolean
+        if (existing >= 0) {
+            list.removeAt(existing)
+            added = false
+        } else {
+            list.add(0, BookmarkItem(title.ifBlank { url }, url, System.currentTimeMillis()))
+            added = true
+        }
+        saveBookmarks(list)
+        return added
+    }
+
+    fun isBookmarked(url: String): Boolean = getBookmarks().any { it.url == url }
+
+    fun saveBookmarks(list: List<BookmarkItem>) {
+        val arr = JSONArray()
+        list.take(200).forEach {
+            arr.put(JSONObject().put("t", it.title).put("u", it.url).put("a", it.addedAt))
+        }
+        prefs.edit().putString("bookmarks_json", arr.toString()).apply()
+    }
+
+    fun getHistory(): MutableList<HistoryItem> {
+        val raw = prefs.getString("history_json", "[]") ?: "[]"
+        val out = mutableListOf<HistoryItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(HistoryItem(o.optString("t"), o.optString("u"), o.optLong("v")))
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    fun recordHistory(title: String, url: String) {
+        if (!url.startsWith("http")) return
+        val list = getHistory()
+        list.removeAll { it.url == url }
+        list.add(0, HistoryItem(title.ifBlank { url }, url, System.currentTimeMillis()))
+        val arr = JSONArray()
+        list.take(300).forEach {
+            arr.put(JSONObject().put("t", it.title).put("u", it.url).put("v", it.visitedAt))
+        }
+        prefs.edit().putString("history_json", arr.toString()).apply()
+    }
+
+    fun clearHistory() {
+        prefs.edit().putString("history_json", "[]").apply()
+    }
+
+    fun getDownloads(): MutableList<DownloadRecord> {
+        val raw = prefs.getString("downloads_json", "[]") ?: "[]"
+        val out = mutableListOf<DownloadRecord>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(DownloadRecord(o.optString("f"), o.optString("u"), o.optLong("d"), o.optLong("a")))
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    fun recordDownload(fileName: String, url: String, downloadId: Long) {
+        val list = getDownloads()
+        list.add(0, DownloadRecord(fileName, url, downloadId, System.currentTimeMillis()))
+        val arr = JSONArray()
+        list.take(100).forEach {
+            arr.put(JSONObject().put("f", it.fileName).put("u", it.url).put("d", it.downloadId).put("a", it.addedAt))
+        }
+        prefs.edit().putString("downloads_json", arr.toString()).apply()
+    }
+
+    fun clearDownloads() {
+        prefs.edit().putString("downloads_json", "[]").apply()
+    }
+
+    // ==================== MENU EDITOR, HOME ELEMENTS & PASSWORD CAPTURE ====================
+    var passwordAutoSaveEnabled: Boolean
+        get() = prefs.getBoolean("password_auto_save", true)
+        set(v) = prefs.edit().putBoolean("password_auto_save", v).apply()
+
+    var homeMediaPlayerEnabled: Boolean
+        get() = prefs.getBoolean("home_media_player_enabled", true)
+        set(v) {
+            prefs.edit().putBoolean("home_media_player_enabled", v).apply()
+            setHomeWidgetEnabled(WIDGET_MEDIA, v)
+        }
+
+    var showHomeDesignPill: Boolean
+        get() = prefs.getBoolean("home_show_design_pill", true)
+        set(v) = prefs.edit().putBoolean("home_show_design_pill", v).apply()
+
+    var showHomeEditPill: Boolean
+        get() = prefs.getBoolean("home_show_edit_pill", true)
+        set(v) = prefs.edit().putBoolean("home_show_edit_pill", v).apply()
+
+    fun getHiddenMenuItems(): MutableSet<String> {
+        val raw = prefs.getString("hidden_menu_items_v3", null) ?: return mutableSetOf()
+        return raw.split(",").filter { it.isNotBlank() }.toMutableSet()
+    }
+
+    fun isMenuItemHidden(key: String): Boolean = getHiddenMenuItems().contains(key)
+
+    fun setMenuItemHidden(key: String, hidden: Boolean) {
+        val set = getHiddenMenuItems()
+        if (hidden) set.add(key) else set.remove(key)
+        prefs.edit().putString("hidden_menu_items_v3", set.joinToString(",")).apply()
+    }
+
+    fun restoreAllMenuItems() {
+        prefs.edit().remove("hidden_menu_items_v3").apply()
+    }
+
+    var privateSearchMode: Boolean
+        get() = prefs.getBoolean("private_search_mode", false)
+        set(v) = prefs.edit().putBoolean("private_search_mode", v).apply()
+
+    var notificationPosition: NotificationPosition
+        get() = NotificationPosition.fromId(prefs.getString("notif_position", NotificationPosition.TOP_RIGHT.id))
+        set(v) = prefs.edit().putString("notif_position", v.id).apply()
+
+    var notificationOrigin: NotificationOrigin
+        get() = NotificationOrigin.fromId(prefs.getString("notif_origin", NotificationOrigin.SLIDE_RIGHT.id))
+        set(v) = prefs.edit().putString("notif_origin", v.id).apply()
+
+    // ==================== FULL SETTINGS CUSTOMIZATION (TITLES, TABS & SECTIONS) ====================
+    var settingsWindowTitle: String
+        get() = prefs.getString("settings_window_title", "Settings")?.takeIf { it.isNotBlank() } ?: "Settings"
+        set(v) = prefs.edit().putString("settings_window_title", v.trim().ifBlank { "Settings" }).apply()
+
+    fun getSettingsTabOrder(): List<Int> {
+        val defaults = listOf(0, 1, 2, 3, 4, 5)
+        val raw = prefs.getString("settings_tab_order", null) ?: return defaults
+        val parsed = raw.split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..5 }.distinct()
+        return parsed + defaults.filter { it !in parsed }
+    }
+
+    fun setSettingsTabOrder(order: List<Int>) {
+        val defaults = listOf(0, 1, 2, 3, 4, 5)
+        val normalized = order.filter { it in 0..5 }.distinct() + defaults.filter { it !in order }
+        prefs.edit().putString("settings_tab_order", normalized.joinToString(",")).apply()
+    }
+
+    fun getHiddenSettingsTabs(): MutableSet<Int> {
+        val raw = prefs.getString("settings_hidden_tabs", null) ?: return mutableSetOf()
+        return raw.split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..5 }.toMutableSet()
+    }
+
+    fun isSettingsTabHidden(tabId: Int): Boolean = getHiddenSettingsTabs().contains(tabId)
+
+    fun setSettingsTabHidden(tabId: Int, hidden: Boolean): Boolean {
+        val set = getHiddenSettingsTabs()
+        if (hidden) {
+            if (set.size >= 5 && tabId !in set) return false // Always keep at least 1 tab visible
+            set.add(tabId)
+        } else {
+            set.remove(tabId)
+        }
+        prefs.edit().putString("settings_hidden_tabs", set.joinToString(",")).apply()
+        return true
+    }
+
+    fun getCustomTabTitle(tabId: Int, defaultTitle: String): String {
+        val raw = prefs.getString("settings_custom_tab_titles", "{}") ?: "{}"
+        return try {
+            JSONObject(raw).optString(tabId.toString(), "").takeIf { it.isNotBlank() } ?: defaultTitle
+        } catch (_: Exception) {
+            defaultTitle
+        }
+    }
+
+    fun setCustomTabTitle(tabId: Int, title: String) {
+        val raw = prefs.getString("settings_custom_tab_titles", "{}") ?: "{}"
+        val obj = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        val clean = title.trim()
+        if (clean.isBlank()) obj.remove(tabId.toString()) else obj.put(tabId.toString(), clean)
+        prefs.edit().putString("settings_custom_tab_titles", obj.toString()).apply()
+    }
+
+    fun getCustomSectionTitle(sectionKey: String, defaultTitle: String): String {
+        val raw = prefs.getString("settings_custom_section_titles", "{}") ?: "{}"
+        return try {
+            JSONObject(raw).optString(sectionKey, "").takeIf { it.isNotBlank() } ?: defaultTitle
+        } catch (_: Exception) {
+            defaultTitle
+        }
+    }
+
+    fun setCustomSectionTitle(sectionKey: String, title: String) {
+        val raw = prefs.getString("settings_custom_section_titles", "{}") ?: "{}"
+        val obj = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        val clean = title.trim()
+        if (clean.isBlank()) obj.remove(sectionKey) else obj.put(sectionKey, clean)
+        prefs.edit().putString("settings_custom_section_titles", obj.toString()).apply()
+    }
+
+    fun getHiddenSettingsSections(): MutableSet<String> {
+        val raw = prefs.getString("settings_hidden_sections", null) ?: return mutableSetOf()
+        return raw.split(",").filter { it.isNotBlank() }.toMutableSet()
+    }
+
+    fun isSettingsSectionHidden(sectionKey: String): Boolean = getHiddenSettingsSections().contains(sectionKey)
+
+    fun setSettingsSectionHidden(sectionKey: String, hidden: Boolean) {
+        val set = getHiddenSettingsSections()
+        if (hidden) set.add(sectionKey) else set.remove(sectionKey)
+        prefs.edit().putString("settings_hidden_sections", set.joinToString(",")).apply()
+    }
+
+    fun resetSettingsCustomization() {
+        prefs.edit()
+            .remove("settings_window_title")
+            .remove("settings_tab_order")
+            .remove("settings_hidden_tabs")
+            .remove("settings_custom_tab_titles")
+            .remove("settings_custom_section_titles")
+            .remove("settings_hidden_sections")
+            .apply()
+    }
+}

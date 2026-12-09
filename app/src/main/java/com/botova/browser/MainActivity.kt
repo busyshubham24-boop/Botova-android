@@ -1,0 +1,2150 @@
+package com.botova.browser
+
+import android.app.Activity
+import android.app.DownloadManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.speech.RecognizerIntent
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.URLUtil
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebRequestError
+import org.mozilla.geckoview.WebResponse
+import java.io.File
+import java.io.FileOutputStream
+
+class MainActivity : Activity() {
+
+    companion object {
+        private const val REQ_PICK_WALLPAPER = 4012
+        private const val REQ_VOICE_SEARCH = 4013
+        private const val REQ_VISUAL_GALLERY = 4014
+        private const val REQ_VISUAL_CAMERA = 4015
+        private const val REQ_WEB_FILE_UPLOAD = 4016
+        private const val REQ_IMPORT_PASSWORDS_CSV = 4017
+    }
+
+    private lateinit var app: BotovaApp
+    private lateinit var activityRoot: FrameLayout
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var overlayHost: FrameLayout
+    private lateinit var findBar: LinearLayout
+    private lateinit var findInput: EditText
+    private lateinit var viewportContainer: FrameLayout
+    private lateinit var geckoView: GeckoView
+    private lateinit var restoreBarBtn: FrameLayout
+    private lateinit var restoreDotInner: View
+    private lateinit var homeOverlay: FrameLayout
+    private lateinit var homeManager: HomeScreenManager
+    private lateinit var settingsController: ControlCenterDialog
+    private lateinit var omnibarContainer: LinearLayout
+    private lateinit var addressPill: LinearLayout
+    private lateinit var shieldIconView: ImageView
+    private lateinit var urlInput: EditText
+    private lateinit var hideBarBtn: ImageView
+    private lateinit var progressBar: ProgressBar
+
+    private lateinit var backBtn: ImageView
+    private lateinit var reloadBtn: ImageView
+    private lateinit var homeBtn: ImageView
+    private lateinit var bookmarkBtn: ImageView
+    private lateinit var devToolsBtn: ImageView
+    private lateinit var newTabBtn: ImageView
+    private lateinit var tabCountBtn: TextView
+    private lateinit var menuBtn: ImageView
+    private lateinit var devToolsSheet: DevToolsSheet
+
+    private var lastScrollY: Int = 0
+    private var isBarCompressed: Boolean = false
+    private var isVideoFullscreen: Boolean = false
+    private var pendingWallpaperCallback: (() -> Unit)? = null
+    private var pendingPasswordImportCallback: (() -> Unit)? = null
+    private var pendingVisualCallback: ((File, Bitmap) -> Unit)? = null
+    private var stagedVisualUploadFile: File? = null
+    private var pendingFilePromptResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
+    private var pendingFilePromptObj: GeckoSession.PromptDelegate.FilePrompt? = null
+    private var lastChromeIconKey: String = ""
+
+    @Suppress("DEPRECATION")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        app = BotovaApp.instance
+        UiKit.syncTheme(this, app.prefs)
+        SlideNotice.bindActivityWindow(window)
+
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+
+        buildUi()
+        applySystemBarColors()
+        wireInsets()
+        applyImmersiveMode()
+        wireShieldCallbacks()
+
+        val incomingUrl = intent?.dataString
+        if (app.tabManager.tabs.isEmpty()) {
+            if (!incomingUrl.isNullOrBlank()) {
+                app.tabManager.createTab(
+                    url = incomingUrl,
+                    isPrivate = false,
+                    select = true,
+                    delegateBinder = ::bindSessionDelegates
+                )
+            } else {
+                app.tabManager.restoreSavedTabs(
+                    openFreshTab = app.prefs.newTabOnRestart,
+                    delegateBinder = ::bindSessionDelegates
+                )
+            }
+        } else if (!incomingUrl.isNullOrBlank()) {
+            app.tabManager.createTab(
+                url = incomingUrl,
+                isPrivate = false,
+                select = true,
+                delegateBinder = ::bindSessionDelegates
+            )
+        } else if (savedInstanceState == null && app.prefs.newTabOnRestart) {
+            val active = app.tabManager.getActiveTab()
+            if (active == null || !active.isHome) {
+                app.tabManager.createTab(
+                    url = "",
+                    isPrivate = false,
+                    select = true,
+                    delegateBinder = ::bindSessionDelegates
+                )
+            }
+        }
+
+        attachActiveTab(forceResume = true, animateKind = "none")
+        handleWidgetActionIntent(intent)
+
+        if (!app.prefs.onboardingCompleted) {
+            rootLayout.post { showOnboarding(isFirstRun = true) }
+        }
+    }
+
+    private fun isLandscape(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            SlideNotice.clearImmediate()
+            if (isBarCompressed) {
+                expandToolbar(animated = false)
+            }
+            restoreBarBtn.visibility = View.GONE
+        }
+        applyImmersiveMode(landscapeOverride = landscape)
+        if (app.prefs.themeMode == ThemeMode.SYSTEM) {
+            applyFullThemeRefresh()
+        } else {
+            homeManager.refresh(forceRebuild = true)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveMode()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        SlideNotice.bindActivityWindow(window)
+        applyImmersiveMode()
+        app.adBlockSync.syncIfDue(force = false)
+        attachActiveTab(forceResume = true, animateKind = "none")
+        homeManager.refresh(forceRebuild = false)
+        homeManager.startClockUpdates()
+        homeManager.refreshStatsAndClock()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        homeManager.stopClockUpdates()
+        captureActiveThumbnail()
+        app.tabManager.persistTabs()
+        try {
+            app.tabManager.getActiveTab()?.session?.setActive(false)
+        } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        SlideNotice.clearImmediate()
+        app.shieldBridge.onCredentialDetected = null
+        app.shieldBridge.onBlockedHit = null
+        app.nsfwGuardBridge.onNsfwBlocked = null
+        app.shieldBridge.onRulesSyncedToEngine = null
+        homeManager.destroy()
+        try {
+            if (geckoView.session != null) {
+                geckoView.releaseSession()
+            }
+        } catch (_: Exception) {}
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val url = intent?.dataString
+        if (!url.isNullOrBlank()) {
+            app.tabManager.createTab(url = url, isPrivate = false, select = true, delegateBinder = ::bindSessionDelegates)
+            attachActiveTab(forceResume = true, animateKind = "create")
+        }
+        handleWidgetActionIntent(intent)
+    }
+
+    private fun handleWidgetActionIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(BotovaSearchWidgetProvider.EXTRA_WIDGET_ACTION) ?: return
+        intent.removeExtra(BotovaSearchWidgetProvider.EXTRA_WIDGET_ACTION)
+        rootLayout.post {
+            when (action) {
+                BotovaSearchWidgetProvider.ACTION_SEARCH -> {
+                    expandToolbar(animated = true)
+                    urlInput.requestFocus()
+                    urlInput.selectAll()
+                    val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                    imm.showSoftInput(urlInput, InputMethodManager.SHOW_IMPLICIT)
+                }
+                BotovaSearchWidgetProvider.ACTION_VOICE -> launchVoiceSearch()
+                BotovaSearchWidgetProvider.ACTION_VISUAL_SEARCH -> launchVisualSearch()
+            }
+        }
+    }
+
+    private fun updateNativeSearchWidgets() {
+        try {
+            val mgr = AppWidgetManager.getInstance(this)
+            val ids = mgr.getAppWidgetIds(ComponentName(this, BotovaSearchWidgetProvider::class.java))
+            for (id in ids) {
+                BotovaSearchWidgetProvider.updateWidget(this, mgr, id)
+            }
+        } catch (_: Exception) {}
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQ_PICK_WALLPAPER -> {
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { saveCustomWallpaperFromUri(it) }
+                }
+            }
+            REQ_VOICE_SEARCH -> {
+                if (resultCode == RESULT_OK) {
+                    val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+                    if (!spoken.isNullOrEmpty()) {
+                        navigateInput(spoken)
+                    }
+                }
+            }
+            REQ_VISUAL_GALLERY -> {
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { uri ->
+                        prepareSanitizedVisualImageFromUri(uri)
+                    }
+                }
+            }
+            REQ_VISUAL_CAMERA -> {
+                if (resultCode == RESULT_OK) {
+                    @Suppress("DEPRECATION")
+                    val bmp = data?.extras?.get("data") as? Bitmap
+                    if (bmp != null) {
+                        saveSanitizedVisualBitmap(bmp)
+                    }
+                }
+            }
+            REQ_IMPORT_PASSWORDS_CSV -> {
+                val uri = data?.data
+                val cb = pendingPasswordImportCallback
+                pendingPasswordImportCallback = null
+                if (resultCode == RESULT_OK && uri != null) {
+                    Thread {
+                        try {
+                            val result = contentResolver.openInputStream(uri)?.use { stream ->
+                                app.passwordManager.importCsv(stream)
+                            }
+                            runOnUiThread {
+                                if (result != null && (result.imported > 0 || result.updated > 0)) {
+                                    val msg = buildString {
+                                        append("Imported ${result.imported}")
+                                        if (result.updated > 0) append(", updated ${result.updated}")
+                                        append(" encrypted logins")
+                                    }
+                                    SlideNotice.show(this, msg, "check")
+                                    cb?.invoke()
+                                } else {
+                                    SlideNotice.show(this, "No valid logins found in CSV", "close", UiKit.COLOR_WARN)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                SlideNotice.show(this, "CSV import failed: ${e.message ?: "unreadable file"}", "close", UiKit.COLOR_DANGER)
+                            }
+                        }
+                    }.start()
+                }
+            }
+            REQ_WEB_FILE_UPLOAD -> {
+                val res = pendingFilePromptResult
+                val prompt = pendingFilePromptObj
+                pendingFilePromptResult = null
+                pendingFilePromptObj = null
+                if (res != null && prompt != null) {
+                    val pickedUri = if (resultCode == RESULT_OK) data?.data else null
+                    if (pickedUri != null) {
+                        res.complete(prompt.confirm(this, pickedUri))
+                    } else {
+                        res.complete(prompt.dismiss())
+                    }
+                }
+            }
+        }
+    }
+
+    private fun launchVoiceSearch() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search privately")
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_VOICE_SEARCH)
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Voice search is unavailable on this device", "mic", UiKit.COLOR_WARN)
+        }
+    }
+
+    private fun launchVisualSearch() {
+        VisualSearchDialog(
+            context = this,
+            app = app,
+            onPickFromGallery = { onReady ->
+                pendingVisualCallback = onReady
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_VISUAL_GALLERY)
+                } catch (_: Exception) {
+                    SlideNotice.show(this, "Could not open gallery", "lens", UiKit.COLOR_DANGER)
+                }
+            },
+            onCaptureFromCamera = { onReady ->
+                pendingVisualCallback = onReady
+                val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_VISUAL_CAMERA)
+                } catch (_: Exception) {
+                    SlideNotice.show(this, "Camera is unavailable", "lens", UiKit.COLOR_WARN)
+                }
+            },
+            onOpenPrivateSearch = { url, stagedFile ->
+                stagedVisualUploadFile = stagedFile
+                captureActiveThumbnail()
+                app.tabManager.createTab(
+                    url = url,
+                    isPrivate = true,
+                    select = true,
+                    delegateBinder = ::bindSessionDelegates
+                )
+                attachActiveTab(forceResume = true, animateKind = "create")
+                if (stagedFile != null) {
+                    SlideNotice.show(this, "Private visual search ready — tap upload to use stripped photo", "lens")
+                } else {
+                    SlideNotice.show(this, "Opened visual search in private tab", "lens")
+                }
+            }
+        ).show()
+    }
+
+    private fun prepareSanitizedVisualImageFromUri(uri: Uri) {
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxDim / sample > 1280) sample *= 2
+            val decoded = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: return
+            saveSanitizedVisualBitmap(decoded)
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Unable to process image", "lens", UiKit.COLOR_DANGER)
+        }
+    }
+
+    /** Re-encodes image into clean JPEG in cacheDir, stripping all GPS/EXIF metadata. */
+    private fun saveSanitizedVisualBitmap(bmp: Bitmap) {
+        try {
+            val cleanFile = File(cacheDir, "visual_search_clean.jpg")
+            FileOutputStream(cleanFile).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+            }
+            stagedVisualUploadFile = cleanFile
+            pendingVisualCallback?.invoke(cleanFile, bmp)
+            pendingVisualCallback = null
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Failed to sanitize image", "lens", UiKit.COLOR_DANGER)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchPasswordCsvImporter(onDone: () -> Unit) {
+        pendingPasswordImportCallback = onDone
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain", "*/*"))
+            }
+            startActivityForResult(intent, REQ_IMPORT_PASSWORDS_CSV)
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
+                startActivityForResult(fallback, REQ_IMPORT_PASSWORDS_CSV)
+            } catch (_: Exception) {
+                SlideNotice.show(this, "No file picker available", "close", UiKit.COLOR_WARN)
+            }
+        }
+    }
+
+    private fun launchWallpaperPicker(onSaved: () -> Unit) {
+        pendingWallpaperCallback = onSaved
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_WALLPAPER)
+        } catch (_: Exception) {
+            val fallback = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(fallback, REQ_PICK_WALLPAPER)
+            } catch (_: Exception) {
+                SlideNotice.show(this, "Could not open photo picker", "close", UiKit.COLOR_DANGER)
+            }
+        }
+    }
+
+    private fun saveCustomWallpaperFromUri(uri: Uri) {
+        try {
+            val outFile = app.prefs.customWallpaperFile()
+            val tmpFile = File(outFile.parentFile, outFile.name + ".tmp")
+            val copied = contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tmpFile).use { fos ->
+                    input.copyTo(fos, bufferSize = 32768)
+                }
+                true
+            } ?: false
+
+            if (!copied || tmpFile.length() <= 0L) {
+                tmpFile.delete()
+                SlideNotice.show(this, "Unable to read selected image", "close", UiKit.COLOR_DANGER)
+                return
+            }
+            val check = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(tmpFile.absolutePath, check)
+            if (check.outWidth <= 0 || check.outHeight <= 0) {
+                tmpFile.delete()
+                SlideNotice.show(this, "Unsupported image format", "close", UiKit.COLOR_DANGER)
+                return
+            }
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+
+            app.prefs.wallpaper = WallpaperOption.CUSTOM
+            homeManager.refresh(forceRebuild = true)
+            pendingWallpaperCallback?.invoke()
+            pendingWallpaperCallback = null
+            SlideNotice.show(this, "Custom wallpaper saved", "wallpaper")
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Failed to save wallpaper", "close", UiKit.COLOR_DANGER)
+        }
+    }
+
+    private fun showOnboarding(isFirstRun: Boolean) {
+        OnboardingDialog(
+            context = this,
+            app = app,
+            isFirstRun = isFirstRun,
+            onApplied = { presetTitle ->
+                app.applyRuntimePrivacySettings()
+                app.shieldBridge.pushConfig()
+                applyFullThemeRefresh()
+                SlideNotice.show(this, "Applied $presetTitle preset", "check")
+            }
+        ).show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applySystemBarColors() {
+        window.statusBarColor = UiKit.BG_BAR
+        window.navigationBarColor = UiKit.BG_BAR
+        val ctrl = WindowInsetsControllerCompat(window, window.decorView)
+        ctrl.isAppearanceLightStatusBars = UiKit.isLightMode
+        ctrl.isAppearanceLightNavigationBars = UiKit.isLightMode
+    }
+
+    private fun applyFullThemeRefresh() {
+        UiKit.syncTheme(this, app.prefs)
+        applySystemBarColors()
+        activityRoot.setBackgroundColor(UiKit.BG_BAR)
+        rootLayout.setBackgroundColor(UiKit.BG_BAR)
+        viewportContainer.setBackgroundColor(UiKit.BG_BASE)
+        omnibarContainer.setBackgroundColor(UiKit.BG_BAR)
+        addressPill.background = UiKit.roundedBg(this, UiKit.BG_PILL, 20, UiKit.BORDER_LIGHT)
+        urlInput.setTextColor(UiKit.TEXT_PRIMARY)
+        urlInput.setHintTextColor(UiKit.TEXT_SECONDARY)
+        findBar.setBackgroundColor(UiKit.BG_BAR)
+        findInput.setTextColor(UiKit.TEXT_PRIMARY)
+        findInput.setHintTextColor(UiKit.TEXT_MUTED)
+        findInput.background = UiKit.roundedBg(this, UiKit.BG_CARD, 11, UiKit.BORDER_LIGHT)
+        restoreBarBtn.background = UiKit.roundedBg(this, UiKit.BG_GLASS, 21, UiKit.BORDER_SUBTLE, 1)
+        lastChromeIconKey = ""
+        devToolsSheet.applyTheme()
+        assembleLayoutOrder()
+        homeManager.refresh(forceRebuild = true)
+        updateNativeSearchWidgets()
+        updateChrome()
+    }
+
+    private fun wireInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(activityRoot) { v, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            if (isVideoFullscreen || isLandscape()) {
+                v.setPadding(0, 0, 0, ime.bottom)
+                return@setOnApplyWindowInsetsListener insets
+            }
+            val sysBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val bottomInset = maxOf(sysBars.bottom, ime.bottom)
+            v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
+            if (ime.bottom > 0 && isBarCompressed && !app.prefs.lockHiddenToolbar) {
+                expandToolbar(animated = true)
+            }
+            insets
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyImmersiveMode(landscapeOverride: Boolean? = null) {
+        val landscape = landscapeOverride ?: isLandscape()
+        val immersive = isVideoFullscreen || landscape
+        if (immersive) {
+            SlideNotice.clearImmediate()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.let { ctrl ->
+                if (immersive) {
+                    ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                } else {
+                    ctrl.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                }
+            }
+        }
+        val compat = WindowInsetsControllerCompat(window, window.decorView)
+        if (immersive) {
+            compat.hide(WindowInsetsCompat.Type.systemBars())
+            compat.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            compat.show(WindowInsetsCompat.Type.systemBars())
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            window.decorView.systemUiVisibility = if (immersive) {
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+            } else {
+                View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        }
+        if (::activityRoot.isInitialized) {
+            ViewCompat.requestApplyInsets(activityRoot)
+        }
+    }
+
+    private fun setVideoFullscreenUi(fullscreen: Boolean) {
+        isVideoFullscreen = fullscreen
+        applyImmersiveMode()
+        if (fullscreen) {
+            omnibarContainer.visibility = View.GONE
+            progressBar.visibility = View.GONE
+            findBar.visibility = View.GONE
+            restoreBarBtn.visibility = View.GONE
+            activityRoot.setPadding(0, 0, 0, 0)
+        } else {
+            omnibarContainer.visibility = if (isBarCompressed) View.GONE else View.VISIBLE
+            restoreBarBtn.visibility = if (isBarCompressed && !isLandscape()) View.VISIBLE else View.GONE
+            ViewCompat.requestApplyInsets(activityRoot)
+        }
+    }
+
+    private fun buildUi() {
+        activityRoot = FrameLayout(this).apply {
+            setBackgroundColor(UiKit.BG_BAR)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        rootLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiKit.BG_BAR)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        findBar = buildFindInPageBar()
+
+        viewportContainer = FrameLayout(this).apply {
+            setBackgroundColor(UiKit.BG_BASE)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+
+        geckoView = GeckoView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        viewportContainer.addView(geckoView)
+
+        val dotSize = UiKit.dp(this, 42)
+        restoreBarBtn = FrameLayout(this).apply {
+            background = UiKit.roundedBg(this@MainActivity, UiKit.BG_SURFACE, 22, app.prefs.accent.hex, 2)
+            elevation = UiKit.dp(this@MainActivity, 18).toFloat()
+            layoutParams = FrameLayout.LayoutParams(dotSize, dotSize)
+            visibility = View.GONE
+        }
+        restoreDotInner = View(this).apply {
+            val innerSize = UiKit.dp(this@MainActivity, 13)
+            background = UiKit.roundedBg(this@MainActivity, app.prefs.accent.hex, 7)
+            layoutParams = FrameLayout.LayoutParams(innerSize, innerSize, Gravity.CENTER)
+        }
+        restoreBarBtn.addView(restoreDotInner)
+        setupDraggableRestoreDot()
+        viewportContainer.addView(restoreBarBtn)
+        positionRestoreButton()
+
+        homeOverlay = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        homeManager = HomeScreenManager(
+            context = this,
+            app = app,
+            homeOverlay = homeOverlay,
+            onNavigate = { navigateInput(it) },
+            onVoiceSearch = { launchVoiceSearch() },
+            onVisualSearch = { launchVisualSearch() },
+            onPickSearchEngine = { showQuickSearchEnginePicker() },
+            onOpenSettings = { tabIdx -> openControlCenter(tabIdx) },
+            onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) }
+        )
+        viewportContainer.addView(homeOverlay)
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(this@MainActivity, 2))
+            max = 100
+            visibility = View.INVISIBLE
+        }
+
+        devToolsSheet = DevToolsSheet(
+            context = this,
+            app = app,
+            onClose = { updateChrome() },
+            onSettingChanged = {
+                app.tabManager.getActiveTab()?.session?.reload()
+                updateChrome()
+            },
+            getCurrentHost = { extractHost(app.tabManager.getActiveTab()?.url ?: "") }
+        )
+
+        omnibarContainer = buildOmnibar()
+        assembleLayoutOrder()
+
+        overlayHost = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        settingsController = ControlCenterDialog(
+            context = this,
+            app = app,
+            overlayHost = overlayHost,
+            onThemeOrLayoutChanged = { applyFullThemeRefresh() },
+            onForceDarkChanged = { applyForceDarkChange() },
+            onNsfwChanged = { enabled -> handleNsfwToggle(enabled) },
+            onEditHomeLayout = { enterHomeLayoutEditMode() },
+            onPickCustomWallpaper = { onSaved -> launchWallpaperPicker(onSaved) },
+            onOpenPresets = { showOnboarding(isFirstRun = false) },
+            onOpenUrl = { url -> navigateInput(url) },
+            onImportPasswordsCsv = { onDone -> launchPasswordCsvImporter(onDone) },
+            onVisibilityChanged = { visible ->
+                if (!app.prefs.settingsFloatingMode) {
+                    AnimKit.setBackdropBlur(rootLayout, visible, 12f)
+                } else {
+                    AnimKit.setBackdropBlur(rootLayout, false)
+                }
+            }
+        )
+
+        activityRoot.addView(rootLayout)
+        activityRoot.addView(overlayHost)
+        setContentView(activityRoot)
+        homeManager.refresh(forceRebuild = true)
+    }
+
+    private fun positionRestoreButton() {
+        val dotSize = UiKit.dp(this, 42)
+        val savedX = app.prefs.barDotX
+        val savedY = app.prefs.barDotY
+        if (savedX >= 0f && savedY >= 0f) {
+            restoreBarBtn.layoutParams = FrameLayout.LayoutParams(dotSize, dotSize)
+            viewportContainer.post {
+                val maxX = (viewportContainer.width - dotSize - UiKit.dp(this, 8)).coerceAtLeast(UiKit.dp(this, 8)).toFloat()
+                val maxY = (viewportContainer.height - dotSize - UiKit.dp(this, 8)).coerceAtLeast(UiKit.dp(this, 8)).toFloat()
+                restoreBarBtn.x = savedX.coerceIn(UiKit.dp(this, 8).toFloat(), maxX)
+                restoreBarBtn.y = savedY.coerceIn(UiKit.dp(this, 8).toFloat(), maxY)
+            }
+        } else {
+            val lp = FrameLayout.LayoutParams(dotSize, dotSize).apply {
+                gravity = if (app.prefs.bottomOmnibar) (Gravity.BOTTOM or Gravity.END) else (Gravity.TOP or Gravity.END)
+                setMargins(UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 14))
+            }
+            restoreBarBtn.layoutParams = lp
+            restoreBarBtn.translationX = 0f
+            restoreBarBtn.translationY = 0f
+        }
+        restoreDotInner.background = UiKit.roundedBg(this, app.prefs.accent.hex, 7)
+        restoreBarBtn.alpha = app.prefs.barDotOpacity / 100f
+    }
+
+    private fun setupDraggableRestoreDot() {
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0f
+        var startY = 0f
+        var dragging = false
+        var longPressed = false
+        val longPressRunnable = Runnable {
+            if (!dragging) {
+                longPressed = true
+                showDotOpacityDialog()
+            }
+        }
+
+        restoreBarBtn.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startX = v.x
+                    startY = v.y
+                    dragging = false
+                    longPressed = false
+                    v.postDelayed(longPressRunnable, 420L)
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80L).start()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!dragging && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
+                        dragging = true
+                        v.removeCallbacks(longPressRunnable)
+                    }
+                    if (dragging) {
+                        val maxX = (viewportContainer.width - v.width).coerceAtLeast(0).toFloat()
+                        val maxY = (viewportContainer.height - v.height).coerceAtLeast(0).toFloat()
+                        v.x = (startX + dx).coerceIn(0f, maxX)
+                        v.y = (startY + dy).coerceIn(0f, maxY)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(longPressRunnable)
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                    if (dragging) {
+                        app.prefs.barDotX = v.x
+                        app.prefs.barDotY = v.y
+                    } else if (!longPressed && ev.actionMasked == MotionEvent.ACTION_UP) {
+                        expandToolbar(animated = true)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun showDotOpacityDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val pctLabel = UiKit.label(this, "Opacity: ${app.prefs.barDotOpacity}%", 13.5f, UiKit.TEXT_PRIMARY, bold = true)
+        val slider = SeekBar(this).apply {
+            max = 90
+            progress = (app.prefs.barDotOpacity - 10).coerceIn(0, 90)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    val pct = p + 10
+                    pctLabel.text = "Opacity: $pct%"
+                    app.prefs.barDotOpacity = pct
+                    restoreBarBtn.alpha = pct / 100f
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        box.addView(pctLabel)
+        box.addView(UiKit.spacer(this, 10))
+        box.addView(slider)
+
+        UiKit.showModalDialog(
+            context = this,
+            title = "Floating button opacity",
+            content = box,
+            positiveText = "Done",
+            neutralText = "Reset position",
+            accentColor = app.prefs.accent.hex,
+            onNeutral = {
+                app.prefs.barDotX = -1f
+                app.prefs.barDotY = -1f
+                positionRestoreButton()
+                SlideNotice.show(this, "Button position reset", "check")
+            }
+        )
+    }
+
+    private fun compressToolbar(force: Boolean = false) {
+        if (isLandscape()) return
+        if (isBarCompressed) return
+        val tab = app.tabManager.getActiveTab()
+        if (!force && (tab == null || tab.isHome || urlInput.isFocused)) return
+        isBarCompressed = true
+
+        val shift = if (app.prefs.bottomOmnibar) omnibarContainer.height.toFloat().coerceAtLeast(120f) else -omnibarContainer.height.toFloat().coerceAtLeast(120f)
+        AnimKit.applyTransientMotionBlur(omnibarContainer, 0.5f, 8f, 180L)
+        omnibarContainer.animate()
+            .translationY(shift)
+            .alpha(0f)
+            .scaleY(0.92f)
+            .setDuration(200L)
+            .setInterpolator(AnimKit.EMPHASIZED_ACCEL)
+            .withEndAction {
+                if (isBarCompressed) omnibarContainer.visibility = View.GONE
+            }
+            .start()
+
+        restoreBarBtn.alpha = 0f
+        restoreBarBtn.scaleX = 0.75f
+        restoreBarBtn.scaleY = 0.75f
+        restoreBarBtn.visibility = View.VISIBLE
+        restoreBarBtn.bringToFront()
+        restoreBarBtn.animate()
+            .alpha(app.prefs.barDotOpacity / 100f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(230L)
+            .setInterpolator(AnimKit.SPRING_OVERSHOOT)
+            .start()
+    }
+
+    private fun expandToolbar(animated: Boolean = true) {
+        if (!isBarCompressed && omnibarContainer.visibility == View.VISIBLE) return
+        isBarCompressed = false
+        omnibarContainer.visibility = View.VISIBLE
+        if (animated) {
+            AnimKit.applyTransientMotionBlur(omnibarContainer, 0.5f, 8f, 190L)
+            omnibarContainer.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .scaleY(1f)
+                .setDuration(220L)
+                .setInterpolator(AnimKit.EMPHASIZED_DECEL)
+                .start()
+        } else {
+            omnibarContainer.translationY = 0f
+            omnibarContainer.alpha = 1f
+            omnibarContainer.scaleY = 1f
+        }
+        restoreBarBtn.animate()
+            .alpha(0f)
+            .scaleX(0.75f)
+            .scaleY(0.75f)
+            .setDuration(150L)
+            .withEndAction {
+                restoreBarBtn.visibility = View.GONE
+            }
+            .start()
+    }
+
+    private fun assembleLayoutOrder() {
+        rootLayout.removeAllViews()
+        positionRestoreButton()
+        hideBarBtn.setImageDrawable(
+            UiKit.iconDrawable(if (app.prefs.bottomOmnibar) "hide_down" else "hide_up", UiKit.TEXT_SECONDARY)
+        )
+        if (app.prefs.bottomOmnibar) {
+            rootLayout.addView(findBar)
+            rootLayout.addView(viewportContainer)
+            rootLayout.addView(devToolsSheet.root)
+            rootLayout.addView(progressBar)
+            rootLayout.addView(omnibarContainer)
+        } else {
+            rootLayout.addView(omnibarContainer)
+            rootLayout.addView(progressBar)
+            rootLayout.addView(findBar)
+            rootLayout.addView(viewportContainer)
+            rootLayout.addView(devToolsSheet.root)
+        }
+    }
+
+    private fun buildOmnibar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(UiKit.BG_BAR)
+            setPadding(UiKit.dp(this@MainActivity, 9), UiKit.sdp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 7), UiKit.sdp(this@MainActivity, 7))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+
+        backBtn = barIconButton("back", UiKit.TEXT_SECONDARY,
+            onClick = {
+                val tab = app.tabManager.getActiveTab() ?: return@barIconButton
+                if (tab.canGoBack) {
+                    AnimKit.animateTabSwitch(geckoView, direction = -1)
+                    tab.session?.goBack()
+                } else if (!tab.isHome) {
+                    goHome(tab)
+                }
+            },
+            onLongRemove = {
+                app.prefs.showBarBackBtn = false
+                removeBarOptionNotice("Back")
+            }
+        )
+
+        addressPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.roundedBg(this@MainActivity, UiKit.BG_PILL, 20, UiKit.BORDER_LIGHT)
+            layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(this@MainActivity, 42), 1f).apply {
+                marginEnd = UiKit.dp(this@MainActivity, 4)
+            }
+            setPadding(UiKit.dp(this@MainActivity, 9), 0, UiKit.dp(this@MainActivity, 6), 0)
+        }
+
+        shieldIconView = ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("shield", UiKit.TEXT_PRIMARY))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 27), UiKit.dp(this@MainActivity, 27))
+            setPadding(UiKit.dp(this@MainActivity, 3), UiKit.dp(this@MainActivity, 3), UiKit.dp(this@MainActivity, 3), UiKit.dp(this@MainActivity, 3))
+            setOnClickListener { AnimKit.animateTap(this) { showShieldQuickMenu() } }
+        }
+
+        urlInput = EditText(this).apply {
+            hint = "Search or enter address"
+            setHintTextColor(UiKit.TEXT_SECONDARY)
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = UiKit.font(this@MainActivity)
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setSelectAllOnFocus(true)
+            background = null
+            setPadding(UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 7))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                    navigateInput(text.toString())
+                    true
+                } else false
+            }
+        }
+
+        hideBarBtn = ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("hide_down", UiKit.TEXT_SECONDARY))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 26), UiKit.dp(this@MainActivity, 26))
+            setPadding(UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 4))
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    hideKeyboard()
+                    compressToolbar(force = true)
+                }
+            }
+        }
+
+        addressPill.addView(shieldIconView)
+        addressPill.addView(urlInput)
+        addressPill.addView(hideBarBtn)
+
+        reloadBtn = barIconButton("reload", UiKit.TEXT_PRIMARY,
+            onClick = {
+                val tab = app.tabManager.getActiveTab() ?: return@barIconButton
+                if (tab.isHome) homeManager.refresh(forceRebuild = true) else tab.session?.reload()
+            },
+            onLongRemove = {
+                app.prefs.showBarReloadBtn = false
+                removeBarOptionNotice("Reload")
+            }
+        )
+
+        homeBtn = barIconButton("home", UiKit.TEXT_PRIMARY,
+            onClick = { app.tabManager.getActiveTab()?.let { goHome(it) } },
+            onLongRemove = {
+                app.prefs.showBarHomeBtn = false
+                removeBarOptionNotice("Home")
+            }
+        )
+
+        bookmarkBtn = barIconButton("star", UiKit.TEXT_PRIMARY,
+            onClick = {
+                val tab = app.tabManager.getActiveTab() ?: return@barIconButton
+                if (tab.url.startsWith("http")) {
+                    val added = app.prefs.toggleBookmark(tab.title, tab.url)
+                    updateChrome()
+                    SlideNotice.show(this, if (added) "Bookmark saved" else "Bookmark removed", "bookmark")
+                }
+            },
+            onLongRemove = {
+                app.prefs.showBarBookmarkBtn = false
+                removeBarOptionNotice("Bookmark")
+            }
+        )
+
+        devToolsBtn = barIconButton("code", UiKit.TEXT_PRIMARY,
+            onClick = {
+                devToolsSheet.toggle()
+                updateChrome()
+            },
+            onLongRemove = {
+                app.prefs.showBarDevToolsBtn = false
+                removeBarOptionNotice("DevTools")
+            }
+        )
+
+        newTabBtn = barIconButton("plus", UiKit.TEXT_PRIMARY,
+            onClick = {
+                captureActiveThumbnail()
+                app.tabManager.createTab(url = "", isPrivate = false, select = true, delegateBinder = ::bindSessionDelegates)
+                attachActiveTab(forceResume = true, animateKind = "create")
+                homeManager.refresh(forceRebuild = true)
+                AnimKit.animateBadgePulse(tabCountBtn)
+            },
+            onLongRemove = {
+                app.prefs.showBarNewTabBtn = false
+                removeBarOptionNotice("New tab")
+            }
+        )
+
+        tabCountBtn = UiKit.label(this, "1", 12f, UiKit.TEXT_PRIMARY, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = UiKit.roundedBg(this@MainActivity, Color.TRANSPARENT, 6, UiKit.TEXT_PRIMARY, 2)
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 23), UiKit.dp(this@MainActivity, 23)).apply {
+                marginStart = UiKit.dp(this@MainActivity, 5)
+                marginEnd = UiKit.dp(this@MainActivity, 5)
+            }
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    captureActiveThumbnail { openTabSwitcher() }
+                }
+            }
+        }
+
+        menuBtn = barIconButton("menu", UiKit.TEXT_PRIMARY, onClick = { openBrowserMenu() })
+
+        bar.addView(backBtn)
+        bar.addView(addressPill)
+        bar.addView(reloadBtn)
+        bar.addView(homeBtn)
+        bar.addView(bookmarkBtn)
+        bar.addView(devToolsBtn)
+        bar.addView(newTabBtn)
+        bar.addView(tabCountBtn)
+        bar.addView(menuBtn)
+        return bar
+    }
+
+    private fun removeBarOptionNotice(name: String) {
+        app.prefs.syncCurrentToActiveProfile()
+        updateChrome()
+        SlideNotice.show(this, "Hid $name button (restore in Settings)", "sliders")
+    }
+
+    private fun barIconButton(
+        kind: String,
+        color: Int,
+        onClick: () -> Unit,
+        onLongRemove: (() -> Unit)? = null
+    ): ImageView {
+        return ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable(kind, color))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 36), UiKit.dp(this@MainActivity, 36))
+            setPadding(UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 7))
+            setOnClickListener { AnimKit.animateTap(this, onClick) }
+            if (onLongRemove != null) {
+                setOnLongClickListener {
+                    AnimKit.animateTap(this) { onLongRemove() }
+                    true
+                }
+            }
+        }
+    }
+
+    private fun buildFindInPageBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(UiKit.BG_BAR)
+            setPadding(UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 7))
+            visibility = View.GONE
+        }
+        findInput = EditText(this).apply {
+            hint = "Find in page..."
+            setHintTextColor(UiKit.TEXT_MUTED)
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = UiKit.font(this@MainActivity)
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            background = UiKit.roundedBg(this@MainActivity, UiKit.BG_CARD, 11, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 8))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiKit.dp(this@MainActivity, 6)
+            }
+            setOnEditorActionListener { _, _, _ ->
+                runFind(backwards = false)
+                true
+            }
+        }
+        val prevBtn = UiKit.pillButton(this, "Prev", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) { runFind(backwards = true) }
+        val nextBtn = UiKit.pillButton(this, "Next", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) { runFind(backwards = false) }
+        val closeBtn = ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("close", UiKit.TEXT_SECONDARY))
+            background = UiKit.roundedBg(this@MainActivity, UiKit.BG_CARD, 10, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 8))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 34), UiKit.dp(this@MainActivity, 34))
+            setOnClickListener {
+                app.tabManager.getActiveTab()?.session?.finder?.clear()
+                findInput.setText("")
+                AnimKit.animateSheetExit(findBar) { findBar.visibility = View.GONE }
+                hideKeyboard()
+            }
+        }
+        bar.addView(findInput)
+        bar.addView(prevBtn)
+        bar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 5), 1) })
+        bar.addView(nextBtn)
+        bar.addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 5), 1) })
+        bar.addView(closeBtn)
+        return bar
+    }
+
+    private fun runFind(backwards: Boolean) {
+        val q = findInput.text.toString().trim()
+        if (q.isEmpty()) return
+        val flags = if (backwards) GeckoSession.FINDER_FIND_BACKWARDS else 0
+        app.tabManager.getActiveTab()?.session?.finder?.find(q, flags)
+    }
+
+    private fun wireShieldCallbacks() {
+        app.shieldBridge.onCredentialDetected = { url, title, username, password ->
+            showSavePasswordPrompt(url, title, username, password)
+        }
+        app.shieldBridge.onBlockedHit = { count ->
+            if (!isFinishing && !isDestroyed) {
+                app.tabManager.getActiveTab()?.let { it.blockedOnTab += count }
+            }
+        }
+        app.nsfwGuardBridge.onNsfwBlocked = { _ ->
+            if (!isFinishing && !isDestroyed) {
+                SlideNotice.show(this, "Blocked by adult content filter", "filter", UiKit.COLOR_DANGER)
+            }
+        }
+        app.shieldBridge.onRulesSyncedToEngine = {
+            if (!isFinishing && !isDestroyed) {
+                homeManager.refreshStatsAndClock()
+            }
+        }
+    }
+
+    private fun enterHomeLayoutEditMode() {
+        val tab = app.tabManager.getActiveTab()
+        if (tab != null && !tab.isHome) {
+            goHome(tab)
+        }
+        homeManager.enterEditMode()
+    }
+
+    private fun showAddShortcutDialog(onAdded: (() -> Unit)? = null) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val nameEt = UiKit.styledEditText(this, "Name (e.g. GitHub)")
+        val urlEt = UiKit.styledEditText(this, "Address (e.g. https://github.com)")
+        box.addView(nameEt)
+        box.addView(UiKit.spacer(this, 8))
+        box.addView(urlEt)
+        UiKit.showModalDialog(
+            context = this,
+            title = "Add shortcut",
+            content = box,
+            positiveText = "Add",
+            negativeText = "Cancel",
+            accentColor = app.prefs.accent.hex,
+            onPositive = {
+                val u = urlEt.text.toString().trim()
+                if (u.isNotEmpty()) {
+                    app.prefs.addHomeShortcut(nameEt.text.toString().trim().ifBlank { u }, u)
+                    app.prefs.syncCurrentToActiveProfile()
+                    homeManager.refresh(forceRebuild = true)
+                    onAdded?.invoke()
+                    SlideNotice.show(this, "Shortcut added", "check")
+                }
+            }
+        )
+    }
+
+    private fun showQuickSearchEnginePicker() {
+        val engines = SearchEngine.values().filter { it != SearchEngine.CUSTOM }
+        val group = UiKit.groupCard(this)
+        val accent = app.prefs.accent.hex
+        var modal: android.app.Dialog? = null
+        engines.forEachIndexed { idx, eng ->
+            if (idx > 0) group.addView(UiKit.divider(this, 12))
+            val selected = app.prefs.searchEngine == eng
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 11), UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 11))
+                setOnClickListener {
+                    app.prefs.searchEngine = eng
+                    homeManager.refresh(forceRebuild = true)
+                    updateNativeSearchWidgets()
+                    modal?.dismiss()
+                    SlideNotice.show(this@MainActivity, "Search engine: ${eng.label}", "search")
+                }
+            }
+            row.addView(UiKit.label(this, eng.label, 13.5f, if (selected) accent else UiKit.TEXT_PRIMARY, bold = selected).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (selected) {
+                row.addView(ImageView(this).apply {
+                    setImageDrawable(UiKit.iconDrawable("check", accent))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 16), UiKit.dp(this@MainActivity, 16))
+                })
+            }
+            group.addView(row)
+        }
+        modal = UiKit.showModalDialog(
+            context = this,
+            title = "Search engine",
+            content = group,
+            positiveText = "Close",
+            accentColor = accent
+        )
+    }
+
+    private fun captureActiveThumbnail(onDone: (() -> Unit)? = null) {
+        val tab = app.tabManager.getActiveTab()
+        if (tab == null || tab.isHome || geckoView.visibility != View.VISIBLE) {
+            onDone?.invoke()
+            return
+        }
+        var fired = false
+        val finish = {
+            if (!fired) {
+                fired = true
+                onDone?.invoke()
+            }
+        }
+        if (onDone != null) {
+            geckoView.postDelayed({ finish() }, 280L)
+        }
+        try {
+            geckoView.capturePixels().accept(
+                { bmp ->
+                    if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+                        val targetW = 360
+                        val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW).toInt().coerceIn(200, 720)
+                        val scaled = try {
+                            Bitmap.createScaledBitmap(bmp, targetW, targetH, true).copy(Bitmap.Config.RGB_565, false)
+                        } catch (_: Exception) {
+                            bmp
+                        }
+                        if (scaled !== bmp) bmp.recycle()
+                        val old = tab.thumbnail
+                        tab.thumbnail = scaled
+                        if (old != null && old !== scaled && !old.isRecycled) old.recycle()
+                    }
+                    runOnUiThread { finish() }
+                },
+                { runOnUiThread { finish() } }
+            )
+        } catch (_: Exception) {
+            finish()
+        }
+    }
+
+    private fun errorReasonLabel(code: Int): String = when (code) {
+        WebRequestError.ERROR_UNKNOWN_HOST -> "Server not found"
+        WebRequestError.ERROR_OFFLINE -> "Device is offline"
+        WebRequestError.ERROR_NET_TIMEOUT -> "Connection timed out"
+        WebRequestError.ERROR_CONNECTION_REFUSED -> "Connection refused"
+        WebRequestError.ERROR_NET_RESET, WebRequestError.ERROR_NET_INTERRUPT -> "Connection interrupted"
+        WebRequestError.ERROR_SECURITY_SSL, WebRequestError.ERROR_SECURITY_BAD_CERT -> "Secure connection failed"
+        WebRequestError.ERROR_REDIRECT_LOOP -> "Too many redirects"
+        WebRequestError.ERROR_MALFORMED_URI, WebRequestError.ERROR_UNKNOWN_PROTOCOL -> "Invalid web address"
+        else -> "Page could not be loaded ($code)"
+    }
+
+    private fun buildErrorPageDataUri(failedUrl: String, errorCode: Int): String {
+        val safeUrl = TextUtils.htmlEncode(failedUrl)
+        val reason = TextUtils.htmlEncode(errorReasonLabel(errorCode))
+        val bg = if (UiKit.isLightMode) "#F3F4F8" else "#0D0F14"
+        val cardBg = if (UiKit.isLightMode) "#FFFFFF" else "#161923"
+        val txt = if (UiKit.isLightMode) "#111622" else "#E6E9F0"
+        val sub = if (UiKit.isLightMode) "#4B5568" else "#949EB2"
+        val html = """
+            <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>
+            body{margin:0;background:$bg;color:$txt;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}
+            .card{max-width:400px;width:100%;background:$cardBg;border:1px solid rgba(128,128,128,0.18);border-radius:16px;padding:24px}
+            h2{margin:0 0 8px;font-size:19px;color:#E11D48}
+            p{margin:0 0 16px;color:$sub;font-size:13.5px;line-height:1.5;word-break:break-word}
+            a.btn{display:inline-block;background:#6366F1;color:#FFFFFF;font-weight:600;text-decoration:none;padding:9px 18px;border-radius:10px;font-size:13.5px}
+            </style></head><body><div class="card">
+            <h2>$reason</h2>
+            <p>Unable to reach <b>$safeUrl</b></p>
+            <a class="btn" href="$safeUrl">Try again</a>
+            </div></body></html>
+        """.trimIndent()
+        return "data:text/html;charset=utf-8," + Uri.encode(html)
+    }
+
+    private fun bindSessionDelegates(tab: TabItem, session: GeckoSession) {
+        session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                lastScrollY = scrollY
+            }
+        }
+
+        session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onFilePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.FilePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val staged = stagedVisualUploadFile
+                if (staged != null && staged.exists()) {
+                    stagedVisualUploadFile = null
+                    res.complete(prompt.confirm(this@MainActivity, Uri.fromFile(staged)))
+                    return res
+                }
+                pendingFilePromptResult = res
+                pendingFilePromptObj = prompt
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = prompt.mimeTypes?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "*/*"
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(pick, REQ_WEB_FILE_UPLOAD)
+                } catch (_: Exception) {
+                    pendingFilePromptResult = null
+                    pendingFilePromptObj = null
+                    res.complete(prompt.dismiss())
+                }
+                return res
+            }
+        }
+
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny> {
+                val uri = request.uri
+                if (app.prefs.nsfwFilterEnabled && (uri.startsWith("http://") || uri.startsWith("https://"))) {
+                    if (NsfwFilter.isBlockedUrl(uri)) {
+                        runOnUiThread {
+                            session.loadUri(NsfwFilter.buildBlockedPageDataUri(uri))
+                            SlideNotice.show(this@MainActivity, "Blocked by NSFW filter", "filter", UiKit.COLOR_DANGER)
+                        }
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                }
+                if (uri.startsWith("http://") || uri.startsWith("https://") ||
+                    uri.startsWith("about:") || uri.startsWith("blob:") || uri.startsWith("data:")
+                ) {
+                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                }
+                runOnUiThread {
+                    try {
+                        val intent = if (uri.startsWith("intent://")) {
+                            Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
+                        } else {
+                            Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                        }
+                        if (intent.resolveActivity(packageManager) != null) {
+                            startActivity(intent)
+                        }
+                    } catch (_: Exception) {}
+                }
+                return GeckoResult.fromValue(AllowOrDeny.DENY)
+            }
+
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: WebRequestError
+            ): GeckoResult<String>? {
+                val failed = uri ?: tab.url
+                return GeckoResult.fromValue(buildErrorPageDataUri(failed, error.code))
+            }
+
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
+                val u = url ?: ""
+                if (u.isNotBlank() && u != "about:blank" && !u.startsWith("data:text/html")) {
+                    tab.url = u
+                    tab.isHomePage = false
+                }
+                if (u.startsWith("http")) {
+                    tab.isSecure = u.startsWith("https://")
+                    if (!tab.isPrivate) app.prefs.recordHistory(tab.title, u)
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        lastScrollY = 0
+                        if (!isVideoFullscreen && !app.prefs.lockHiddenToolbar) expandToolbar(animated = true)
+                        updateChrome()
+                    }
+                }
+            }
+
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                tab.canGoBack = canGoBack
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) updateChrome()
+                }
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                tab.canGoForward = canGoForward
+            }
+
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
+                val settings = GeckoSessionSettings.Builder()
+                    .usePrivateMode(tab.isPrivate)
+                    .useTrackingProtection(true)
+                    .allowJavascript(app.prefs.jsEnabled)
+                    .userAgentMode(
+                        if (app.prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                        else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                    )
+                    .viewportMode(
+                        if (app.prefs.desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                        else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                    )
+                    .build()
+                val newSession = GeckoSession(settings)
+                val newTab = TabItem(
+                    url = uri,
+                    title = uri,
+                    isPrivate = tab.isPrivate,
+                    isHomePage = false,
+                    isLoading = true,
+                    isHibernated = false,
+                    session = newSession
+                )
+                bindSessionDelegates(newTab, newSession)
+
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        captureActiveThumbnail()
+                        app.tabManager.tabs.add(newTab)
+                        app.tabManager.setActiveId(newTab.id)
+                        geckoView.post {
+                            if (isFinishing || isDestroyed) return@post
+                            if (geckoView.session !== newSession) {
+                                if (geckoView.session != null) {
+                                    try { geckoView.releaseSession() } catch (_: Exception) {}
+                                }
+                                geckoView.setSession(newSession)
+                            }
+                            try { newSession.setActive(true) } catch (_: Exception) {}
+                            AnimKit.animateTabCreate(geckoView)
+                            AnimKit.animateBadgePulse(tabCountBtn)
+                            progressBar.progress = 12
+                            progressBar.alpha = 1f
+                            progressBar.visibility = View.VISIBLE
+                            if (!app.prefs.lockHiddenToolbar) expandToolbar(animated = true)
+                            updateChrome()
+                        }
+                    }
+                }
+                return GeckoResult.fromValue(newSession)
+            }
+        }
+
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                if (!title.isNullOrBlank()) {
+                    tab.title = title
+                    if (!tab.isPrivate && tab.url.startsWith("http")) {
+                        app.prefs.recordHistory(title, tab.url)
+                    }
+                }
+            }
+
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        setVideoFullscreenUi(fullScreen)
+                    }
+                }
+            }
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                val uri = response.uri
+                if (uri.startsWith("http://") || uri.startsWith("https://")) {
+                    runOnUiThread { enqueueDownload(uri, response.headers["Content-Disposition"], response.headers["Content-Type"]) }
+                }
+            }
+
+            override fun onCrash(session: GeckoSession) { recoverKilledTab(tab) }
+            override fun onKill(session: GeckoSession) { recoverKilledTab(tab) }
+        }
+
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (url.isNotBlank() && url != "about:blank") {
+                    tab.isHomePage = false
+                    tab.isLoading = true
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        progressBar.progress = 12
+                        progressBar.alpha = 1f
+                        progressBar.visibility = View.VISIBLE
+                        updateChrome()
+                    }
+                }
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                tab.isLoading = false
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        progressBar.animate().alpha(0f).setDuration(200L).withEndAction {
+                            progressBar.visibility = View.INVISIBLE
+                        }.start()
+                        if (success && !tab.isHome) {
+                            geckoView.postDelayed({
+                                if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                                    captureActiveThumbnail()
+                                }
+                            }, 350L)
+                        }
+                    }
+                }
+            }
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                tab.progress = progress
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        progressBar.progress = progress
+                        if (progress in 1..99) {
+                            progressBar.alpha = 1f
+                            progressBar.visibility = View.VISIBLE
+                        } else {
+                            progressBar.animate().alpha(0f).setDuration(200L).withEndAction {
+                                progressBar.visibility = View.INVISIBLE
+                            }.start()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun recoverKilledTab(tab: TabItem) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            try { tab.session?.close() } catch (_: Exception) {}
+            tab.session = null
+            if (tab.id == app.tabManager.activeTabId) {
+                val fresh = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
+                try {
+                    if (geckoView.session != null) geckoView.releaseSession()
+                    geckoView.setSession(fresh)
+                    fresh.setActive(true)
+                    if (!tab.isHome) fresh.loadUri(tab.url)
+                } catch (_: Exception) {}
+                updateChrome()
+            }
+        }
+    }
+
+    private fun enqueueDownload(url: String, contentDisposition: String?, mimeType: String?) {
+        try {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val req = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(fileName)
+                setDescription("Downloading with Botova")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            val id = dm.enqueue(req)
+            app.prefs.recordDownload(fileName, url, id)
+            SlideNotice.show(this, "Downloading $fileName", "download", onClick = { openControlCenter(3, "downloads") })
+        } catch (e: Exception) {
+            SlideNotice.show(this, "Download failed: ${e.message}", "close", UiKit.COLOR_DANGER)
+        }
+    }
+
+    private fun attachActiveTab(forceResume: Boolean = false, animateKind: String = "switch") {
+        val tab = app.tabManager.getActiveTab() ?: return
+        var needsReload = false
+        if (tab.session != null && !tab.session!!.isOpen) {
+            try { tab.session?.close() } catch (_: Exception) {}
+            tab.session = null
+            needsReload = !tab.isHome
+        }
+        val wasNull = tab.session == null
+        val session = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
+        val current = geckoView.session
+        if (current !== session) {
+            if (current != null) {
+                try { geckoView.releaseSession() } catch (_: Exception) {}
+            }
+            geckoView.setSession(session)
+            val targetView: View = if (tab.isHome) homeOverlay else geckoView
+            when (animateKind) {
+                "create" -> AnimKit.animateTabCreate(targetView)
+                "switch" -> AnimKit.animateTabSwitch(targetView, direction = 1)
+                else -> Unit
+            }
+        }
+        if (forceResume) {
+            try {
+                session.setActive(true)
+                if ((needsReload || wasNull) && !tab.isHome) {
+                    session.loadUri(tab.url)
+                }
+            } catch (_: Exception) {}
+        }
+        if (!isBarCompressed || !app.prefs.lockHiddenToolbar || tab.isHome) {
+            expandToolbar(animated = false)
+        }
+        updateChrome()
+    }
+
+    private fun goHome(tab: TabItem) {
+        tab.isHomePage = true
+        tab.isLoading = false
+        tab.url = ""
+        tab.title = if (tab.isPrivate) "Private tab" else "New tab"
+        tab.blockedOnTab = 0
+        tab.session?.loadUri("about:blank")
+        expandToolbar(animated = true)
+        homeManager.refresh(forceRebuild = true)
+        updateChrome()
+    }
+
+    private fun navigateInput(rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return
+        hideKeyboard()
+        if (homeManager.isEditing) homeManager.exitEditMode()
+
+        val rawTarget = when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("about:") -> trimmed
+            !trimmed.contains(" ") && trimmed.contains(".") -> "https://$trimmed"
+            else -> app.prefs.resolveSearchUrl(Uri.encode(trimmed))
+        }
+        val cleaned = if (app.prefs.stripTrackingParams && NativeCore.isLoaded) {
+            NativeCore.stripUrlParams(rawTarget)
+        } else rawTarget
+        val targetUrl = if (app.prefs.nsfwFilterEnabled) NsfwFilter.enforceSafeSearch(cleaned) else cleaned
+
+        val currentTab = app.tabManager.getActiveTab()
+        val tab = if (app.prefs.privateSearchMode && (currentTab == null || !currentTab.isPrivate)) {
+            app.tabManager.createTab(isPrivate = true, delegateBinder = ::bindSessionDelegates)
+        } else {
+            currentTab ?: app.tabManager.createTab(delegateBinder = ::bindSessionDelegates)
+        }
+        val session = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
+        val current = geckoView.session
+        if (current !== session) {
+            if (current != null) {
+                try { geckoView.releaseSession() } catch (_: Exception) {}
+            }
+            geckoView.setSession(session)
+        }
+        if (!session.isOpen) {
+            try { session.open(app.geckoRuntime) } catch (_: Exception) {}
+        }
+        tab.isHomePage = false
+        tab.isLoading = true
+        tab.url = targetUrl
+        tab.blockedOnTab = 0
+        geckoView.visibility = View.VISIBLE
+        AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
+        AnimKit.animateTabSwitch(geckoView, direction = 1)
+        session.setActive(true)
+        progressBar.progress = 15
+        progressBar.alpha = 1f
+        progressBar.visibility = View.VISIBLE
+
+        if (app.prefs.nsfwFilterEnabled && NsfwFilter.isBlockedUrl(targetUrl)) {
+            session.loadUri(NsfwFilter.buildBlockedPageDataUri(targetUrl))
+            SlideNotice.show(this, "Blocked by NSFW filter", "filter", UiKit.COLOR_DANGER)
+        } else {
+            session.loadUri(targetUrl)
+        }
+        expandToolbar(animated = true)
+        updateChrome()
+    }
+
+    private fun updateChrome() {
+        if (isFinishing || isDestroyed) return
+        val tab = app.tabManager.getActiveTab()
+        val accent = app.prefs.accent.hex
+        val isHome = tab == null || tab.isHome
+
+        if (isHome && isBarCompressed) {
+            expandToolbar(animated = false)
+        }
+
+        geckoView.visibility = View.VISIBLE
+        if (isHome) {
+            try { tab?.session?.setActive(false) } catch (_: Exception) {}
+            AnimKit.animateHomeVisibility(homeOverlay, showHome = true)
+        } else {
+            try { tab?.session?.setActive(true) } catch (_: Exception) {}
+            AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
+        }
+
+        if (!urlInput.isFocused) {
+            val desiredUrl = if (isHome) "" else tab?.url ?: ""
+            if (urlInput.text.toString() != desiredUrl) {
+                urlInput.setText(desiredUrl)
+            }
+        }
+
+        backBtn.visibility = if (app.prefs.showBarBackBtn) View.VISIBLE else View.GONE
+        reloadBtn.visibility = if (app.prefs.showBarReloadBtn) View.VISIBLE else View.GONE
+        homeBtn.visibility = if (app.prefs.showBarHomeBtn) View.VISIBLE else View.GONE
+        bookmarkBtn.visibility = if (app.prefs.showBarBookmarkBtn) View.VISIBLE else View.GONE
+        devToolsBtn.visibility = if (app.prefs.showBarDevToolsBtn) View.VISIBLE else View.GONE
+        newTabBtn.visibility = if (app.prefs.showBarNewTabBtn) View.VISIBLE else View.GONE
+
+        val isBookmarked = tab != null && tab.url.startsWith("http") && app.prefs.isBookmarked(tab.url)
+        val isDevOpen = devToolsSheet.root.visibility == View.VISIBLE
+        val isPriv = tab?.isPrivate == true
+        if (isPriv) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|${app.prefs.adBlockEnabled}|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv"
+        if (iconKey != lastChromeIconKey) {
+            lastChromeIconKey = iconKey
+            backBtn.setImageDrawable(UiKit.iconDrawable("back", UiKit.TEXT_SECONDARY))
+            reloadBtn.setImageDrawable(UiKit.iconDrawable("reload", UiKit.TEXT_PRIMARY))
+            homeBtn.setImageDrawable(UiKit.iconDrawable("home", UiKit.TEXT_PRIMARY))
+            newTabBtn.setImageDrawable(UiKit.iconDrawable("plus", UiKit.TEXT_PRIMARY))
+            menuBtn.setImageDrawable(UiKit.iconDrawable("menu", UiKit.TEXT_PRIMARY))
+            hideBarBtn.setImageDrawable(UiKit.iconDrawable(if (app.prefs.bottomOmnibar) "hide_down" else "hide_up", UiKit.TEXT_SECONDARY))
+            shieldIconView.setImageDrawable(
+                UiKit.iconDrawable(if (app.prefs.adBlockEnabled) "shield" else "shield_off", if (app.prefs.adBlockEnabled) accent else UiKit.TEXT_MUTED)
+            )
+            bookmarkBtn.setImageDrawable(
+                UiKit.iconDrawable(if (isBookmarked) "star_filled" else "star", if (isBookmarked) accent else UiKit.TEXT_PRIMARY)
+            )
+            val tabBorderColor = if (isPriv) UiKit.COLOR_WARN else UiKit.TEXT_PRIMARY
+            tabCountBtn.setTextColor(tabBorderColor)
+            tabCountBtn.background = UiKit.roundedBg(this, Color.TRANSPARENT, 6, tabBorderColor, 2)
+            devToolsBtn.setImageDrawable(
+                UiKit.iconDrawable("code", if (isDevOpen) accent else UiKit.TEXT_PRIMARY)
+            )
+            progressBar.progressDrawable?.setTint(accent)
+        }
+
+        val countStr = app.tabManager.tabs.size.toString()
+        if (tabCountBtn.text.toString() != countStr) {
+            tabCountBtn.text = countStr
+            AnimKit.animateBadgePulse(tabCountBtn)
+        }
+    }
+
+    private fun handleNsfwToggle(enabled: Boolean) {
+        app.prefs.nsfwFilterEnabled = enabled
+        app.nsfwGuardBridge.pushState()
+        app.shieldBridge.pushConfig()
+        val tab = app.tabManager.getActiveTab()
+        if (!enabled && tab != null && !tab.isHome) {
+            val curUrl = tab.url
+            if (curUrl.startsWith("moz-extension://") || curUrl.startsWith("data:text/html")) {
+                if (tab.canGoBack) tab.session?.goBack() else goHome(tab)
+            } else if (curUrl.startsWith("http")) {
+                val cleanUrl = NsfwFilter.stripSafeSearch(curUrl)
+                if (cleanUrl != curUrl) {
+                    tab.url = cleanUrl
+                    tab.session?.loadUri(cleanUrl)
+                } else {
+                    tab.session?.reload()
+                }
+            }
+        }
+        SlideNotice.show(
+            this,
+            if (enabled) "Adult filter & SafeSearch enabled" else "Adult filter & SafeSearch disabled",
+            "filter"
+        )
+    }
+
+    private fun applyForceDarkChange() {
+        app.applyRuntimePrivacySettings()
+        app.shieldBridge.pushConfig()
+        val tab = app.tabManager.getActiveTab()
+        if (tab != null && !tab.isHome) {
+            tab.session?.reload()
+        }
+        SlideNotice.show(
+            this,
+            if (app.prefs.forcedDark) "Dark web pages enabled" else "Dark web pages disabled",
+            "moon"
+        )
+    }
+
+    private fun openBrowserMenu() {
+        val tab = app.tabManager.getActiveTab()
+        BrowserMenuDialog(
+            context = this,
+            app = app,
+            activeTab = tab,
+            onBack = {
+                if (tab != null && tab.canGoBack) tab.session?.goBack()
+                else if (tab != null && !tab.isHome) goHome(tab)
+            },
+            onForward = { tab?.session?.goForward() },
+            onReload = { if (tab != null && !tab.isHome) tab.session?.reload() else homeManager.refresh(forceRebuild = true) },
+            onToggleBookmark = {
+                if (tab != null && tab.url.startsWith("http")) {
+                    val added = app.prefs.toggleBookmark(tab.title, tab.url)
+                    updateChrome()
+                    SlideNotice.show(this, if (added) "Bookmark saved" else "Bookmark removed", "bookmark")
+                }
+            },
+            onShare = {
+                val u = tab?.url ?: ""
+                if (u.startsWith("http")) {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, tab?.title ?: "Link")
+                        putExtra(Intent.EXTRA_TEXT, u)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Share page"))
+                }
+            },
+            onNewTab = { priv ->
+                captureActiveThumbnail()
+                app.tabManager.createTab(url = "", isPrivate = priv, select = true, delegateBinder = ::bindSessionDelegates)
+                attachActiveTab(forceResume = true, animateKind = "create")
+                homeManager.refresh(forceRebuild = true)
+            },
+            onOpenLibrary = { section -> openControlCenter(3, section) },
+            onFindInPage = {
+                findBar.visibility = View.VISIBLE
+                AnimKit.animateSheetEntry(findBar)
+                findInput.requestFocus()
+            },
+            onToggleDesktop = {
+                app.prefs.desktopMode = !app.prefs.desktopMode
+                app.tabManager.applySessionSettingsToActive()
+                tab?.session?.reload()
+                SlideNotice.show(this, if (app.prefs.desktopMode) "Desktop site enabled" else "Mobile site restored", "desktop")
+            },
+            onToggleForceDark = {
+                app.prefs.forcedDark = !app.prefs.forcedDark
+                applyForceDarkChange()
+            },
+            onToggleShield = {
+                app.prefs.adBlockEnabled = !app.prefs.adBlockEnabled
+                app.shieldBridge.pushConfig()
+                updateChrome()
+                SlideNotice.show(this, if (app.prefs.adBlockEnabled) "Shield enabled" else "Shield paused", "shield")
+            },
+            onToggleNsfw = { handleNsfwToggle(!app.prefs.nsfwFilterEnabled) },
+            onOpenDevTools = {
+                devToolsSheet.show()
+                updateChrome()
+            },
+            onOpenExtensions = { openControlCenter(1, scrollToExtensions = true) },
+            onEditHomeLayout = { enterHomeLayoutEditMode() },
+            onOpenSettings = { tabIdx -> openControlCenter(tabIdx) }
+        ).show()
+    }
+
+    private fun showShieldQuickMenu() {
+        val tab = app.tabManager.getActiveTab()
+        val url = tab?.url ?: ""
+        val host = extractHost(url)
+        val isPaused = host.isNotEmpty() && app.prefs.getPausedHosts().contains(host.lowercase())
+        val isBookmarked = url.startsWith("http") && app.prefs.isBookmarked(url)
+        val accent = app.prefs.accent.hex
+
+        val group = UiKit.groupCard(this)
+        var modal: android.app.Dialog? = null
+
+        fun addItem(icon: String, text: String, action: () -> Unit) {
+            if (group.childCount > 0) group.addView(UiKit.divider(this, 40))
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 11), UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 11))
+                setOnClickListener {
+                    modal?.dismiss()
+                    action()
+                }
+            }
+            row.addView(ImageView(this).apply {
+                setImageDrawable(UiKit.iconDrawable(icon, accent))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 17), UiKit.dp(this@MainActivity, 17)).apply {
+                    marginEnd = UiKit.dp(this@MainActivity, 10)
+                }
+            })
+            row.addView(UiKit.label(this, text, 13.5f, UiKit.TEXT_PRIMARY))
+            group.addView(row)
+        }
+
+        if (host.isNotEmpty()) {
+            addItem("shield", if (isPaused) "Resume shield on $host" else "Pause shield on $host") {
+                app.prefs.setHostPaused(host, !isPaused)
+                app.shieldBridge.pushConfig()
+                tab?.session?.reload()
+                updateChrome()
+                SlideNotice.show(this, if (isPaused) "Shield resumed on $host" else "Shield paused on $host", "shield")
+            }
+            addItem("bookmark", if (isBookmarked) "Remove bookmark" else "Bookmark page") {
+                val added = app.prefs.toggleBookmark(tab?.title ?: host, url)
+                updateChrome()
+                SlideNotice.show(this, if (added) "Bookmark saved" else "Bookmark removed", "bookmark")
+            }
+            addItem("home", "Go to home screen") {
+                if (tab != null) goHome(tab)
+            }
+        }
+        addItem("lock", "Google sign-in blocker: ${if (app.prefs.blockGoogleSso) "On" else "Off"}") {
+            app.prefs.blockGoogleSso = !app.prefs.blockGoogleSso
+            app.shieldBridge.pushConfig()
+            SlideNotice.show(this, if (app.prefs.blockGoogleSso) "Sign-in prompts blocked" else "Sign-in prompts allowed", "shield")
+        }
+        addItem("filter", "Adult filter: ${if (app.prefs.nsfwFilterEnabled) "On" else "Off"}") {
+            handleNsfwToggle(!app.prefs.nsfwFilterEnabled)
+        }
+        addItem("settings", "Privacy & filter settings") { openControlCenter(0) }
+
+        modal = UiKit.showModalDialog(
+            context = this,
+            title = "Shield (${tab?.blockedOnTab ?: 0} blocked)",
+            content = group,
+            positiveText = "Close",
+            accentColor = accent
+        )
+    }
+
+    private fun openTabSwitcher() {
+        TabSwitcherDialog(
+            context = this,
+            app = app,
+            onSelectTab = { id ->
+                app.tabManager.selectTab(id, ::bindSessionDelegates)
+                attachActiveTab(forceResume = true, animateKind = "switch")
+            },
+            onCloseTab = { id ->
+                app.tabManager.closeTab(id, ::bindSessionDelegates)
+                attachActiveTab(forceResume = true, animateKind = "switch")
+            },
+            onNewTab = { priv ->
+                app.tabManager.createTab(url = "", isPrivate = priv, select = true, delegateBinder = ::bindSessionDelegates)
+                attachActiveTab(forceResume = true, animateKind = "create")
+                homeManager.refresh(forceRebuild = true)
+            },
+            onBurnAll = {
+                app.tabManager.burnAllTabs(::bindSessionDelegates)
+                app.shieldBridge.clearLogs()
+                attachActiveTab(forceResume = true, animateKind = "create")
+                homeManager.refresh(forceRebuild = true)
+                SlideNotice.show(this, "Tabs, cookies, and history cleared", "trash")
+            }
+        ).show()
+    }
+
+    private fun openControlCenter(
+        initialTab: Int,
+        initialLibrarySection: String = "downloads",
+        scrollToExtensions: Boolean = false
+    ) {
+        settingsController.show(initialTab, initialLibrarySection, scrollToExtensions)
+    }
+
+    private fun extractHost(url: String): String {
+        return try {
+            Uri.parse(url).host ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun hideKeyboard() {
+        currentFocus?.let { v ->
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(v.windowToken, 0)
+            v.clearFocus()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (isVideoFullscreen) {
+            app.tabManager.getActiveTab()?.session?.exitFullScreen()
+            setVideoFullscreenUi(false)
+            return
+        }
+        if (homeManager.isEditing) {
+            homeManager.exitEditMode()
+            return
+        }
+        if (settingsController.isOpen()) {
+            settingsController.dismiss(animated = true)
+            return
+        }
+        if (findBar.visibility == View.VISIBLE) {
+            app.tabManager.getActiveTab()?.session?.finder?.clear()
+            AnimKit.animateSheetExit(findBar) { findBar.visibility = View.GONE }
+            return
+        }
+        if (devToolsSheet.root.visibility == View.VISIBLE) {
+            devToolsSheet.hide()
+            return
+        }
+        val tab = app.tabManager.getActiveTab()
+        if (tab != null && tab.canGoBack) {
+            AnimKit.animateTabSwitch(geckoView, direction = -1)
+            tab.session?.goBack()
+            return
+        }
+        if (tab != null && !tab.isHome) {
+            goHome(tab)
+            return
+        }
+        super.onBackPressed()
+    }
+
+    private fun showSavePasswordPrompt(url: String, title: String, username: String, password: String) {
+        if (isFinishing || isDestroyed || !app.prefs.passwordAutoSaveEnabled) return
+        val host = extractHost(url).ifBlank { url }
+        val existing = app.passwordManager.search(host).firstOrNull {
+            it.host.equals(host, ignoreCase = true) &&
+                it.username.equals(username, ignoreCase = true) &&
+                it.password == password
+        }
+        if (existing != null) return
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(UiKit.label(this, "Encrypted locally with AES-256-GCM. Zero plaintext logs or cache.", 11.5f, UiKit.TEXT_SECONDARY))
+        box.addView(UiKit.spacer(this, 10))
+        val userEt = UiKit.styledEditText(this, "Username or email", username)
+        box.addView(userEt)
+
+        UiKit.showModalDialog(
+            context = this,
+            title = "Save password for $host?",
+            content = box,
+            positiveText = "Save encrypted",
+            negativeText = "Not now",
+            accentColor = app.prefs.accent.hex,
+            onPositive = {
+                val finalUser = userEt.text.toString().trim()
+                val siteName = title.trim().ifBlank { host.substringBefore(".").replaceFirstChar { it.uppercase() } }
+                app.passwordManager.addOrUpdate(siteName, url, finalUser, password)
+                SlideNotice.show(this, "Login encrypted & saved", "check")
+            }
+        )
+    }
+}

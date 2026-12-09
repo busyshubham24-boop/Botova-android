@@ -1,0 +1,2721 @@
+package com.botova.browser
+
+import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class AddonCatalogItem(
+    val id: String,
+    val name: String,
+    val matchKeyword: String,
+    val desc: String,
+    val xpiUrl: String
+)
+
+data class SettingMeta(
+    val key: String,
+    val title: String,
+    val section: String
+)
+
+data class SettingsSectionMeta(
+    val key: String,
+    val defaultTitle: String,
+    val tabId: Int
+)
+
+/**
+ * Interactive Settings Controller hosted directly in MainActivity's overlay FrameLayout:
+ * - Floating, draggable, and corner-resizable window mode with 100% live browser interaction behind it.
+ * - One-tap toggle between Floating and Standard docked modes.
+ * - Directional horizontal sliding transitions (with optional GPU motion blur) between sections.
+ * - Remove unwanted settings into a dedicated Removed section with one-tap restore.
+ * - Multiple fully customizable UI Profiles with instant live switching.
+ *
+ * Tabs: 0 = Privacy, 1 = Design, 2 = Profiles, 3 = Library, 4 = Blocklists, 5 = Removed
+ */
+class ControlCenterDialog(
+    private val context: Context,
+    private val app: BotovaApp,
+    private val overlayHost: FrameLayout,
+    private val onThemeOrLayoutChanged: () -> Unit,
+    private val onForceDarkChanged: () -> Unit,
+    private val onNsfwChanged: (Boolean) -> Unit,
+    private val onEditHomeLayout: () -> Unit,
+    private val onPickCustomWallpaper: (onSaved: () -> Unit) -> Unit,
+    private val onOpenPresets: () -> Unit,
+    private val onOpenUrl: (String) -> Unit,
+    private val onImportPasswordsCsv: (onDone: () -> Unit) -> Unit = {},
+    private val onVisibilityChanged: (visible: Boolean) -> Unit = {}
+) {
+    private val installingExtIds = mutableSetOf<String>()
+    private var passwordSearchQuery: String = ""
+    private val revealedPasswordIds = mutableSetOf<String>()
+    private var selectedTab = 0
+    private var librarySubTab = "downloads"
+    private var pendingScrollToExtensions = false
+    private var extensionsAnchorView: View? = null
+    private var isCustomizeRemoveMode = false
+    private var isSettingsLayoutEditorOpen = false
+
+    private var scrimView: View? = null
+    private var panelContainer: FrameLayout? = null
+    private var isShowing = false
+
+    companion object {
+        val SETTING_REGISTRY = listOf(
+            SettingMeta("privacy.ad_block", "Block ads & trackers", "Privacy"),
+            SettingMeta("privacy.google_sso", "Hide sign-in popups", "Privacy"),
+            SettingMeta("privacy.clean_links", "Clean shared links", "Privacy"),
+            SettingMeta("privacy.https_only", "Always use HTTPS", "Privacy"),
+            SettingMeta("privacy.nsfw", "Block adult content", "Privacy"),
+            SettingMeta("privacy.new_tab_restart", "Start with a new tab", "Privacy"),
+            SettingMeta("privacy.sleep_tabs", "Sleep unused tabs", "Privacy"),
+            SettingMeta("privacy.forced_dark", "Dark mode for websites", "Privacy"),
+            SettingMeta("privacy.presets", "Quick setup presets", "Privacy"),
+            SettingMeta("design.descriptions", "Show setting descriptions", "Design"),
+            SettingMeta("design.motion_blur", "Motion blur", "Design"),
+            SettingMeta("design.notifications", "In-app notices", "Design"),
+            SettingMeta("design.home_placement", "Home screen customization", "Design"),
+            SettingMeta("design.theme", "Color theme", "Design"),
+            SettingMeta("design.density", "Control size", "Design"),
+            SettingMeta("design.icons_menu", "Icons & side menu", "Design"),
+            SettingMeta("design.wallpaper", "Home wallpaper", "Design"),
+            SettingMeta("design.accent", "Accent color", "Design"),
+            SettingMeta("design.app_icon", "App icon", "Design"),
+            SettingMeta("design.toolbar", "Toolbar buttons", "Design"),
+            SettingMeta("design.search_engine", "Search engine", "Design"),
+            SettingMeta("design.extensions", "Extensions", "Design"),
+            SettingMeta("blocklists.adaway", "AdAway hosts", "Blocklists"),
+            SettingMeta("blocklists.anudeep", "AnudeepND servers", "Blocklists"),
+            SettingMeta("blocklists.stevenblack", "StevenBlack unified", "Blocklists"),
+            SettingMeta("blocklists.custom_url", "Custom list URL", "Blocklists")
+        )
+
+        val DEFAULT_TAB_TITLES = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists", "Removed")
+
+        val SECTION_REGISTRY = listOf(
+            SettingsSectionMeta("privacy.protection", "Protection", 0),
+            SettingsSectionMeta("privacy.startup", "Startup & Tabs", 0),
+            SettingsSectionMeta("privacy.setup", "Setup", 0),
+            SettingsSectionMeta("design.motion", "Motion & Readability", 1),
+            SettingsSectionMeta("design.notifications", "Notifications", 1),
+            SettingsSectionMeta("design.home", "Home Screen", 1),
+            SettingsSectionMeta("design.theme", "Color Theme", 1),
+            SettingsSectionMeta("design.density", "Control Size", 1),
+            SettingsSectionMeta("design.icons_menu", "Icons & Side Menu", 1),
+            SettingsSectionMeta("design.wallpaper", "Home Wallpaper", 1),
+            SettingsSectionMeta("design.accent", "Accent Color", 1),
+            SettingsSectionMeta("design.app_icon", "App Icon", 1),
+            SettingsSectionMeta("design.toolbar", "Toolbar", 1),
+            SettingsSectionMeta("design.search_engine", "Search Engine", 1),
+            SettingsSectionMeta("design.extensions", "Extensions", 1),
+            SettingsSectionMeta("blocklists.lists", "Lists", 4),
+            SettingsSectionMeta("blocklists.custom_url", "Custom List URL", 4)
+        )
+    }
+
+    private val extensionCatalog = listOf(
+        AddonCatalogItem(
+            id = "uBlock0@rayhill.net",
+            name = "uBlock Origin",
+            matchKeyword = "ublock",
+            desc = "Advanced ad and cosmetic blocker",
+            xpiUrl = "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
+        ),
+        AddonCatalogItem(
+            id = "addon@darkreader.org",
+            name = "Dark Reader",
+            matchKeyword = "dark reader",
+            desc = "Custom dark themes for any site",
+            xpiUrl = "https://addons.mozilla.org/firefox/downloads/latest/darkreader/latest.xpi"
+        ),
+        AddonCatalogItem(
+            id = "jid1-MnnxcxisBPnSXQ@jetpack",
+            name = "Privacy Badger",
+            matchKeyword = "privacy badger",
+            desc = "Automatically learns to block trackers",
+            xpiUrl = "https://addons.mozilla.org/firefox/downloads/latest/privacy-badger17/latest.xpi"
+        ),
+        AddonCatalogItem(
+            id = "sponsorBlocker@ajay.app",
+            name = "SponsorBlock",
+            matchKeyword = "sponsorblock",
+            desc = "Skips sponsored parts in YouTube videos",
+            xpiUrl = "https://addons.mozilla.org/firefox/downloads/latest/sponsorblock/latest.xpi"
+        ),
+        AddonCatalogItem(
+            id = "{aecec67f-0d10-4fa7-b7c7-609a2db280cf}",
+            name = "Violentmonkey",
+            matchKeyword = "violentmonkey",
+            desc = "Run custom userscripts on web pages",
+            xpiUrl = "https://addons.mozilla.org/firefox/downloads/latest/violentmonkey/latest.xpi"
+        )
+    )
+
+    fun isOpen(): Boolean = isShowing
+
+    fun dismiss(animated: Boolean = true) {
+        if (!isShowing) return
+        isShowing = false
+        app.passwordManager.lockVault()
+        revealedPasswordIds.clear()
+        val panel = panelContainer
+        val scrim = scrimView
+        panelContainer = null
+        scrimView = null
+        onVisibilityChanged(false)
+        if (scrim != null) {
+            scrim.animate().alpha(0f).setDuration(140L).withEndAction {
+                overlayHost.removeView(scrim)
+            }.start()
+        }
+        if (panel != null) {
+            if (animated) {
+                AnimKit.animateSheetExit(panel) { overlayHost.removeView(panel) }
+            } else {
+                overlayHost.removeView(panel)
+            }
+        }
+    }
+
+    fun show(
+        initialTab: Int = 0,
+        initialLibrarySection: String = "downloads",
+        scrollToExtensions: Boolean = false
+    ) {
+        if (isShowing) {
+            dismiss(animated = false)
+        }
+        UiKit.syncTheme(context, app.prefs)
+        selectedTab = initialTab.coerceIn(0, 5)
+        librarySubTab = initialLibrarySection
+        pendingScrollToExtensions = scrollToExtensions
+        isCustomizeRemoveMode = false
+        isSettingsLayoutEditorOpen = false
+        isShowing = true
+
+        val dm = context.resources.displayMetrics
+        val hostW = overlayHost.width.takeIf { it > 0 } ?: dm.widthPixels
+        val hostH = overlayHost.height.takeIf { it > 0 } ?: dm.heightPixels
+
+        val scrim = View(context).apply {
+            setBackgroundColor(Color.parseColor("#7A06080D"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setOnClickListener { dismiss(animated = true) }
+        }
+        scrimView = scrim
+
+        val panelWrap = FrameLayout(context).apply {
+            isClickable = true
+            isFocusable = true
+            elevation = UiKit.dp(context, 16).toFloat()
+            clipToOutline = true
+        }
+        panelContainer = panelWrap
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setPadding(UiKit.sdp(context, 14), UiKit.sdp(context, 12), UiKit.sdp(context, 14), UiKit.sdp(context, 12))
+        }
+
+        // Header: Title + Declutter toggle + Floating/Standard mode toggle + Done
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, UiKit.dp(context, 2))
+        }
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val titleTv = UiKit.label(context, app.prefs.settingsWindowTitle, 17f, UiKit.TEXT_PRIMARY, bold = true)
+        val modeSubtitle = UiKit.label(context, "", 10.5f, UiKit.TEXT_MUTED)
+        titleCol.addView(titleTv)
+        titleCol.addView(modeSubtitle)
+
+        val customizeLayoutBtn = ImageView(context).apply {
+            contentDescription = "Customize settings titles and sections"
+            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32)).apply {
+                marginEnd = UiKit.dp(context, 6)
+            }
+        }
+
+        val declutterBtn = ImageView(context).apply {
+            contentDescription = "Hide unwanted settings"
+            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32)).apply {
+                marginEnd = UiKit.dp(context, 6)
+            }
+        }
+
+        val floatToggleBtn = ImageView(context).apply {
+            contentDescription = "Switch floating and standard mode"
+            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32)).apply {
+                marginEnd = UiKit.dp(context, 6)
+            }
+        }
+
+        val doneBtn = UiKit.pillButton(context, "Done", UiKit.BG_CARD, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+            dismiss(animated = true)
+        }
+
+        header.addView(titleCol)
+        header.addView(customizeLayoutBtn)
+        header.addView(declutterBtn)
+        header.addView(floatToggleBtn)
+        header.addView(doneBtn)
+        root.addView(header)
+        root.addView(UiKit.spacer(context, 8))
+
+        // Horizontally scrollable pill section bar
+        val tabScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val tabRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = UiKit.roundedBg(context, UiKit.BG_BASE, 11, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.dp(context, 3), UiKit.dp(context, 3), UiKit.dp(context, 3), UiKit.dp(context, 3))
+        }
+        tabScroll.addView(tabRow)
+
+        val bodyScroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, UiKit.sdp(context, 6), 0, UiKit.sdp(context, 22))
+        }
+        bodyScroll.addView(body)
+
+        // Corner Resize Handle (visible in Floating Mode)
+        val resizeHandle = ImageView(context).apply {
+            contentDescription = "Resize settings window"
+            setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
+            layoutParams = FrameLayout.LayoutParams(
+                UiKit.dp(context, 30),
+                UiKit.dp(context, 30),
+                Gravity.BOTTOM or Gravity.END
+            ).apply {
+                setMargins(0, 0, UiKit.dp(context, 4), UiKit.dp(context, 4))
+            }
+        }
+
+        val tabTitles = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists", "Removed")
+        val tabBtns = mutableListOf<TextView>()
+
+        fun applyWindowModeLayout(animateTransition: Boolean) {
+            val floating = app.prefs.settingsFloatingMode
+            val accent = app.prefs.accent.hex
+            val soft = app.prefs.accent.softHex
+
+            scrim.visibility = if (floating) View.GONE else View.VISIBLE
+            resizeHandle.visibility = if (floating) View.VISIBLE else View.GONE
+            modeSubtitle.text = if (floating) "Floating  •  Drag header or resize corner" else "Standard mode"
+            modeSubtitle.visibility = if (floating || UiKit.showDescriptions) View.VISIBLE else View.GONE
+
+            floatToggleBtn.setImageDrawable(
+                UiKit.iconDrawable(if (floating) "dock_window" else "float_window", if (floating) accent else UiKit.TEXT_SECONDARY)
+            )
+            floatToggleBtn.background = UiKit.roundedBg(
+                context,
+                if (floating) soft else UiKit.BG_CARD,
+                9,
+                if (floating) accent else UiKit.BORDER_LIGHT
+            )
+            resizeHandle.setImageDrawable(UiKit.iconDrawable("resize", accent))
+            resizeHandle.background = UiKit.roundedBg(context, soft, 9, accent, 1)
+
+            val curHostW = overlayHost.width.takeIf { it > 0 } ?: hostW
+            val curHostH = overlayHost.height.takeIf { it > 0 } ?: hostH
+
+            if (floating) {
+                val defaultW = (curHostW * 0.80f).toInt().coerceIn(UiKit.dp(context, 270), (curHostW * 0.94f).toInt())
+                val defaultH = (curHostH * 0.56f).toInt().coerceIn(UiKit.dp(context, 280), (curHostH * 0.82f).toInt())
+                val w = app.prefs.settingsFloatW.takeIf { it > 0 }
+                    ?.coerceIn(UiKit.dp(context, 260), (curHostW * 0.96f).toInt()) ?: defaultW
+                val h = app.prefs.settingsFloatH.takeIf { it > 0 }
+                    ?.coerceIn(UiKit.dp(context, 260), (curHostH * 0.86f).toInt()) ?: defaultH
+
+                panelWrap.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.START)
+                val maxX = (curHostW - w).coerceAtLeast(0).toFloat()
+                val maxY = (curHostH - h).coerceAtLeast(0).toFloat()
+                val tx = if (app.prefs.settingsFloatX >= 0f) app.prefs.settingsFloatX.coerceIn(0f, maxX) else (maxX * 0.5f)
+                val ty = if (app.prefs.settingsFloatY >= 0f) app.prefs.settingsFloatY.coerceIn(0f, maxY) else (curHostH * 0.14f).coerceIn(0f, maxY)
+                if (animateTransition) {
+                    AnimKit.applyTransientMotionBlur(panelWrap, 6f, 6f, 200L)
+                    panelWrap.animate().x(tx).y(ty).setDuration(220L).setInterpolator(AnimKit.EMPHASIZED_DECEL).start()
+                } else {
+                    panelWrap.x = tx
+                    panelWrap.y = ty
+                }
+            } else {
+                val w = (curHostW * 0.94f).toInt()
+                val h = (curHostH * 0.76f).toInt()
+                panelWrap.x = 0f
+                panelWrap.y = 0f
+                panelWrap.translationX = 0f
+                panelWrap.translationY = 0f
+                panelWrap.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    bottomMargin = UiKit.dp(context, 12)
+                }
+                if (animateTransition) {
+                    AnimKit.animateSheetEntry(panelWrap)
+                }
+            }
+        }
+
+        // Attach drag on header (only active in floating mode)
+        val dragSlop = ViewConfiguration.get(context).scaledTouchSlop
+        var dragDownX = 0f
+        var dragDownY = 0f
+        var dragStartX = 0f
+        var dragStartY = 0f
+        var isDragging = false
+        header.setOnTouchListener { _, ev ->
+            if (!app.prefs.settingsFloatingMode) return@setOnTouchListener false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragDownX = ev.rawX
+                    dragDownY = ev.rawY
+                    dragStartX = panelWrap.x
+                    dragStartY = panelWrap.y
+                    isDragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - dragDownX
+                    val dy = ev.rawY - dragDownY
+                    if (!isDragging && (kotlin.math.abs(dx) > dragSlop || kotlin.math.abs(dy) > dragSlop)) {
+                        isDragging = true
+                    }
+                    if (isDragging) {
+                        val maxX = (overlayHost.width - panelWrap.width).coerceAtLeast(0).toFloat()
+                        val maxY = (overlayHost.height - panelWrap.height).coerceAtLeast(0).toFloat()
+                        panelWrap.x = (dragStartX + dx).coerceIn(0f, maxX)
+                        panelWrap.y = (dragStartY + dy).coerceIn(0f, maxY)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (isDragging) {
+                        app.prefs.settingsFloatX = panelWrap.x
+                        app.prefs.settingsFloatY = panelWrap.y
+                    }
+                    isDragging
+                }
+                else -> false
+            }
+        }
+
+        // Attach corner resize on resizeHandle (Floating Mode)
+        var resDownX = 0f
+        var resDownY = 0f
+        var resStartW = 0
+        var resStartH = 0
+        resizeHandle.setOnTouchListener { _, ev ->
+            if (!app.prefs.settingsFloatingMode) return@setOnTouchListener false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    resDownX = ev.rawX
+                    resDownY = ev.rawY
+                    resStartW = panelWrap.width
+                    resStartH = panelWrap.height
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val minW = UiKit.dp(context, 260)
+                    val minH = UiKit.dp(context, 260)
+                    val maxW = (overlayHost.width - panelWrap.x.toInt()).coerceAtLeast(minW).coerceAtMost((overlayHost.width * 0.96f).toInt())
+                    val maxH = (overlayHost.height - panelWrap.y.toInt()).coerceAtLeast(minH).coerceAtMost((overlayHost.height * 0.88f).toInt())
+                    val nw = (resStartW + (ev.rawX - resDownX).toInt()).coerceIn(minW, maxW)
+                    val nh = (resStartH + (ev.rawY - resDownY).toInt()).coerceIn(minH, maxH)
+                    val lp = panelWrap.layoutParams
+                    lp.width = nw
+                    lp.height = nh
+                    panelWrap.layoutParams = lp
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    app.prefs.settingsFloatW = panelWrap.width
+                    app.prefs.settingsFloatH = panelWrap.height
+                    true
+                }
+                else -> false
+            }
+        }
+
+        lateinit var render: (slideDir: Int) -> Unit
+        render = { slideDir ->
+            UiKit.syncTheme(context, app.prefs)
+            val accent = app.prefs.accent.hex
+            val soft = app.prefs.accent.softHex
+
+            panelWrap.background = UiKit.roundedBg(
+                context,
+                UiKit.BG_SURFACE,
+                20,
+                if (app.prefs.settingsFloatingMode) accent else UiKit.BORDER_SUBTLE,
+                if (app.prefs.settingsFloatingMode) 1 else 1
+            )
+            titleTv.text = if (isSettingsLayoutEditorOpen) "Customize Settings" else app.prefs.settingsWindowTitle
+            titleTv.setTextColor(UiKit.TEXT_PRIMARY)
+            modeSubtitle.setTextColor(UiKit.TEXT_MUTED)
+            doneBtn.background = UiKit.roundedBg(context, UiKit.BG_CARD, 10, UiKit.BORDER_LIGHT)
+            doneBtn.setTextColor(UiKit.TEXT_SECONDARY)
+            tabRow.background = UiKit.roundedBg(context, UiKit.BG_BASE, 11, UiKit.BORDER_LIGHT)
+
+            customizeLayoutBtn.setImageDrawable(
+                UiKit.iconDrawable("edit", if (isSettingsLayoutEditorOpen) accent else UiKit.TEXT_SECONDARY)
+            )
+            customizeLayoutBtn.background = UiKit.roundedBg(
+                context,
+                if (isSettingsLayoutEditorOpen) soft else UiKit.BG_CARD,
+                9,
+                if (isSettingsLayoutEditorOpen) accent else UiKit.BORDER_LIGHT
+            )
+
+            declutterBtn.setImageDrawable(
+                UiKit.iconDrawable("eye_off", if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.TEXT_SECONDARY)
+            )
+            declutterBtn.background = UiKit.roundedBg(
+                context,
+                if (isCustomizeRemoveMode) Color.parseColor("#24E11D48") else UiKit.BG_CARD,
+                9,
+                if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.BORDER_LIGHT
+            )
+
+            val orderedTabs = app.prefs.getSettingsTabOrder()
+            val hiddenTabs = app.prefs.getHiddenSettingsTabs()
+            val visibleTabs = orderedTabs.filter { it !in hiddenTabs }.ifEmpty { listOf(0) }
+            if (selectedTab !in visibleTabs) {
+                selectedTab = visibleTabs.first()
+            }
+
+            tabScroll.visibility = if (isSettingsLayoutEditorOpen) View.GONE else View.VISIBLE
+            tabRow.removeAllViews()
+            tabBtns.clear()
+            val removedCount = app.prefs.getRemovedSettings().size
+            visibleTabs.forEach { tabId ->
+                val baseTitle = app.prefs.getCustomTabTitle(tabId, DEFAULT_TAB_TITLES[tabId])
+                val label = if (tabId == 5 && removedCount > 0) "$baseTitle ($removedCount)" else baseTitle
+                val btn = UiKit.label(context, label, 11.8f, if (tabId == selectedTab) accent else UiKit.TEXT_SECONDARY, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    setPadding(UiKit.dp(context, 11), UiKit.sdp(context, 7), UiKit.dp(context, 11), UiKit.sdp(context, 7))
+                    background = if (tabId == selectedTab) UiKit.roundedBg(context, soft, 8) else null
+                    setOnClickListener {
+                        if (selectedTab != tabId) {
+                            val curPos = visibleTabs.indexOf(selectedTab)
+                            val newPos = visibleTabs.indexOf(tabId)
+                            val dir = if (newPos > curPos) 1 else -1
+                            selectedTab = tabId
+                            bodyScroll.scrollTo(0, 0)
+                            render(dir)
+                        }
+                    }
+                }
+                tabBtns.add(btn)
+                tabRow.addView(btn)
+            }
+
+            extensionsAnchorView = null
+            body.removeAllViews()
+            if (isSettingsLayoutEditorOpen) {
+                renderSettingsCustomizer(body, accent) { render(0) }
+            } else {
+                when (selectedTab) {
+                    0 -> renderPrivacy(body, accent) { render(0) }
+                    1 -> renderDesign(body, bodyScroll, accent) { render(0) }
+                    2 -> renderProfiles(body, accent) { render(0) }
+                    3 -> renderLibrary(body, accent) { render(0) }
+                    4 -> renderBlocklists(body, accent) { render(0) }
+                    5 -> renderRemoved(body, accent) { render(0) }
+                }
+            }
+            if (slideDir != 0) {
+                AnimKit.animateSectionSlide(bodyScroll, slideDir)
+            }
+        }
+
+        customizeLayoutBtn.setOnClickListener {
+            AnimKit.animateTap(it) {
+                isSettingsLayoutEditorOpen = !isSettingsLayoutEditorOpen
+                if (isSettingsLayoutEditorOpen) isCustomizeRemoveMode = false
+                bodyScroll.scrollTo(0, 0)
+                render(0)
+            }
+        }
+
+        declutterBtn.setOnClickListener {
+            AnimKit.animateTap(it) {
+                isSettingsLayoutEditorOpen = false
+                isCustomizeRemoveMode = !isCustomizeRemoveMode
+                render(0)
+                if (isCustomizeRemoveMode) {
+                    SlideNotice.show(context, "Tap any X to move setting to Removed", "eye_off")
+                }
+            }
+        }
+
+        floatToggleBtn.setOnClickListener {
+            AnimKit.animateTap(it) {
+                app.prefs.settingsFloatingMode = !app.prefs.settingsFloatingMode
+                app.prefs.syncCurrentToActiveProfile()
+                applyWindowModeLayout(animateTransition = true)
+                render(0)
+                SlideNotice.show(
+                    context,
+                    if (app.prefs.settingsFloatingMode) "Floating window active — interact live behind" else "Switched to standard settings",
+                    if (app.prefs.settingsFloatingMode) "float_window" else "dock_window"
+                )
+            }
+        }
+
+        // Tab pills are rendered dynamically in render() based on custom order, titles, and visibility
+
+        root.addView(tabScroll)
+        root.addView(bodyScroll)
+        panelWrap.addView(root)
+        panelWrap.addView(resizeHandle)
+
+        overlayHost.addView(scrim)
+        overlayHost.addView(panelWrap)
+
+        applyWindowModeLayout(animateTransition = false)
+        render(0)
+        onVisibilityChanged(true)
+
+        if (!app.prefs.settingsFloatingMode) {
+            scrim.alpha = 0f
+            scrim.animate().alpha(1f).setDuration(180L).start()
+        }
+        AnimKit.animateSheetEntry(panelWrap)
+
+        if (pendingScrollToExtensions && selectedTab == 1) {
+            pendingScrollToExtensions = false
+            bodyScroll.postDelayed({
+                extensionsAnchorView?.let { anchor ->
+                    bodyScroll.smoothScrollTo(0, anchor.top)
+                } ?: bodyScroll.fullScroll(View.FOCUS_DOWN)
+            }, 240L)
+        }
+    }
+
+    /**
+     * Wraps any removable setting block so long-pressing it (or tapping X in Declutter mode)
+     * smoothly animates it out and moves it into the dedicated Removed section.
+     */
+    private fun addRemovableSetting(
+        parent: LinearLayout,
+        key: String,
+        content: View,
+        refresh: () -> Unit
+    ): Boolean {
+        if (app.prefs.isSettingRemoved(key)) return false
+        val meta = SETTING_REGISTRY.firstOrNull { it.key == key }
+        val wrapper = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        wrapper.addView(content)
+
+        fun triggerRemove() {
+            AnimKit.animateViewRemove(wrapper) {
+                app.prefs.removeSetting(key)
+                app.prefs.syncCurrentToActiveProfile()
+                refresh()
+                SlideNotice.show(context, "Moved \"${meta?.title ?: "Setting"}\" to Removed", "eye_off")
+            }
+        }
+
+        content.setOnLongClickListener {
+            triggerRemove()
+            true
+        }
+
+        if (isCustomizeRemoveMode) {
+            val removePill = ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("close", Color.WHITE))
+                background = UiKit.roundedBg(context, UiKit.COLOR_DANGER, 11)
+                setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
+                layoutParams = FrameLayout.LayoutParams(
+                    UiKit.dp(context, 22),
+                    UiKit.dp(context, 22),
+                    Gravity.TOP or Gravity.END
+                ).apply {
+                    setMargins(0, UiKit.dp(context, 4), UiKit.dp(context, 4), 0)
+                }
+                setOnClickListener { triggerRemove() }
+            }
+            wrapper.addView(removePill)
+        }
+        parent.addView(wrapper)
+        return true
+    }
+
+    private fun addRemovableGroupRow(
+        group: LinearLayout,
+        key: String,
+        row: View,
+        refresh: () -> Unit
+    ) {
+        if (app.prefs.isSettingRemoved(key)) return
+        if (group.childCount > 0) group.addView(UiKit.divider(context, 12))
+        addRemovableSetting(group, key, row, refresh)
+    }
+
+    // ==================== 0. PRIVACY ====================
+    private fun renderPrivacy(body: LinearLayout, accent: Int, refresh: () -> Unit) {
+        val shieldGroup = UiKit.groupCard(context)
+        addRemovableGroupRow(shieldGroup, "privacy.ad_block",
+            UiKit.toggleRow(context, "Block ads & trackers", "Stops ads and tracking scripts", app.prefs.adBlockEnabled, accent, grouped = true) {
+                app.prefs.adBlockEnabled = it
+                app.shieldBridge.pushConfig()
+                SlideNotice.show(context, if (it) "Ad blocker enabled" else "Ad blocker disabled", "shield")
+            }, refresh
+        )
+        addRemovableGroupRow(shieldGroup, "privacy.google_sso",
+            UiKit.toggleRow(context, "Hide sign-in popups", "Blocks Google One Tap and SSO boxes", app.prefs.blockGoogleSso, accent, grouped = true) {
+                app.prefs.blockGoogleSso = it
+                app.shieldBridge.pushConfig()
+                SlideNotice.show(context, if (it) "Sign-in popups blocked" else "Sign-in popups allowed", "shield")
+            }, refresh
+        )
+        addRemovableGroupRow(shieldGroup, "privacy.clean_links",
+            UiKit.toggleRow(context, "Clean shared links", "Removes tracking tags from URLs", app.prefs.stripTrackingParams, accent, grouped = true) {
+                app.prefs.stripTrackingParams = it
+                app.shieldBridge.pushConfig()
+                SlideNotice.show(context, if (it) "Link cleaning enabled" else "Link cleaning disabled", "shield")
+            }, refresh
+        )
+        addRemovableGroupRow(shieldGroup, "privacy.https_only",
+            UiKit.toggleRow(context, "Always use HTTPS", "Upgrades unencrypted sites automatically", app.prefs.httpsOnly, accent, grouped = true) {
+                app.prefs.httpsOnly = it
+                app.applyRuntimePrivacySettings()
+                SlideNotice.show(context, if (it) "HTTPS-only enabled" else "HTTPS-only disabled", "lock")
+            }, refresh
+        )
+        addRemovableGroupRow(shieldGroup, "privacy.nsfw",
+            UiKit.toggleRow(context, "Block adult content", "Filters NSFW sites and turns on SafeSearch", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
+                onNsfwChanged(it)
+            }, refresh
+        )
+        if (shieldGroup.childCount > 0 && !app.prefs.isSettingsSectionHidden("privacy.protection")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("privacy.protection", "Protection")))
+            body.addView(shieldGroup)
+        }
+
+        val startupGroup = UiKit.groupCard(context)
+        addRemovableGroupRow(startupGroup, "privacy.new_tab_restart",
+            UiKit.toggleRow(context, "Start with a new tab", "Opens a fresh tab after closing the app", app.prefs.newTabOnRestart, accent, grouped = true) {
+                app.prefs.newTabOnRestart = it
+                SlideNotice.show(context, if (it) "Starts on a new tab" else "Restores previous tabs", "tabs")
+            }, refresh
+        )
+        addRemovableGroupRow(startupGroup, "privacy.sleep_tabs",
+            UiKit.toggleRow(context, "Sleep unused tabs", "Pauses inactive tabs to save memory", app.prefs.autoHibernateTabs, accent, grouped = true) {
+                app.prefs.autoHibernateTabs = it
+                if (it) app.tabManager.hibernateBackgroundTabs()
+                SlideNotice.show(context, if (it) "Tab sleep enabled" else "Tab sleep disabled", "check")
+            }, refresh
+        )
+        addRemovableGroupRow(startupGroup, "privacy.forced_dark",
+            UiKit.toggleRow(context, "Dark mode for websites", "Turns light websites dark automatically", app.prefs.forcedDark, accent, grouped = true) {
+                app.prefs.forcedDark = it
+                onForceDarkChanged()
+            }, refresh
+        )
+        if (startupGroup.childCount > 0 && !app.prefs.isSettingsSectionHidden("privacy.startup")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("privacy.startup", "Startup & Tabs")))
+            body.addView(startupGroup)
+        }
+
+        if (!app.prefs.isSettingRemoved("privacy.presets") && !app.prefs.isSettingsSectionHidden("privacy.setup")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("privacy.setup", "Setup")))
+            val presetRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.roundedBg(context, UiKit.BG_CARD, 13, UiKit.BORDER_LIGHT)
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+                setOnClickListener {
+                    if (!app.prefs.settingsFloatingMode) dismiss()
+                    onOpenPresets()
+                }
+            }
+            val pCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val activePresetTitle = PrefsManager.BUILTIN_PRESETS.firstOrNull { it.id == app.prefs.selectedPresetId }?.title ?: "Everyday browsing"
+            pCol.addView(UiKit.label(context, "Quick setup presets", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+            if (UiKit.showDescriptions) {
+                pCol.addView(UiKit.label(context, "Current: $activePresetTitle", 11.5f, UiKit.TEXT_SECONDARY))
+            }
+            presetRow.addView(pCol)
+            presetRow.addView(UiKit.pillButton(context, "Choose", app.prefs.accent.softHex, accent) {
+                if (!app.prefs.settingsFloatingMode) dismiss()
+                onOpenPresets()
+            })
+            addRemovableSetting(body, "privacy.presets", presetRow, refresh)
+        }
+
+        if (UiKit.showDescriptions) {
+            body.addView(UiKit.spacer(context, 8))
+            body.addView(UiKit.label(context, "Long-press any setting or tap the eye icon above to move it into Removed.", 11f, UiKit.TEXT_MUTED))
+        }
+    }
+
+    // ==================== 1. DESIGN ====================
+    private fun renderDesign(body: LinearLayout, bodyScroll: ScrollView, accent: Int, refresh: () -> Unit) {
+        val soft = app.prefs.accent.softHex
+
+        // Animations & Motion Blur + Readability
+        val motionGroup = UiKit.groupCard(context)
+        addRemovableGroupRow(motionGroup, "design.motion_blur",
+            UiKit.toggleRow(
+                context,
+                "Motion blur",
+                "Optional directional GPU blur during fast transitions",
+                app.prefs.motionBlurEnabled,
+                accent,
+                grouped = true
+            ) {
+                app.prefs.motionBlurEnabled = it
+                AnimKit.motionBlurEnabled = it
+                app.prefs.syncCurrentToActiveProfile()
+                SlideNotice.show(context, if (it) "Motion blur enabled" else "Motion blur disabled", "blur")
+            }, refresh
+        )
+        addRemovableGroupRow(motionGroup, "design.descriptions",
+            UiKit.toggleRow(
+                context,
+                "Show setting descriptions",
+                "Display short explanations under each option",
+                app.prefs.showDescriptions,
+                accent,
+                grouped = true,
+                alwaysShowSubtitle = true
+            ) {
+                app.prefs.showDescriptions = it
+                app.prefs.syncCurrentToActiveProfile()
+                UiKit.syncTheme(context, app.prefs)
+                refresh()
+                SlideNotice.show(context, if (it) "Descriptions shown" else "Descriptions hidden", "sliders")
+            }, refresh
+        )
+        if (motionGroup.childCount > 0 && !app.prefs.isSettingsSectionHidden("design.motion")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.motion", "Motion & Readability")))
+            body.addView(motionGroup)
+        }
+
+        // In-App Notifications
+        if (!app.prefs.isSettingRemoved("design.notifications") && !app.prefs.isSettingsSectionHidden("design.notifications")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.notifications", "Notifications")))
+            val noticeGroup = UiKit.groupCard(context)
+            noticeGroup.addView(UiKit.toggleRow(
+                context,
+                "Show in-app notices",
+                "Slide-in alerts (click-through except downloads)",
+                app.prefs.notificationsEnabled,
+                accent,
+                grouped = true
+            ) {
+                app.prefs.notificationsEnabled = it
+                if (it) SlideNotice.show(context, "Notifications enabled", "check", forceShow = true)
+                else SlideNotice.clearImmediate()
+            })
+            noticeGroup.addView(UiKit.divider(context, 12))
+            val opBox = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 9), UiKit.sdp(context, 13), UiKit.sdp(context, 9))
+            }
+            val opLabel = UiKit.label(context, "Notice opacity: ${app.prefs.notificationOpacity}%", 12.5f, UiKit.TEXT_PRIMARY, bold = true)
+            val opSlider = SeekBar(context).apply {
+                max = 90
+                progress = (app.prefs.notificationOpacity - 10).coerceIn(0, 90)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        val pct = p + 10
+                        opLabel.text = "Notice opacity: $pct%"
+                        app.prefs.notificationOpacity = pct
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {
+                        SlideNotice.show(context, "Notice opacity: ${app.prefs.notificationOpacity}%", "sliders")
+                    }
+                })
+            }
+            opBox.addView(opLabel)
+            opBox.addView(UiKit.spacer(context, 4))
+            opBox.addView(opSlider)
+            noticeGroup.addView(opBox)
+            noticeGroup.addView(UiKit.divider(context, 12))
+            val posBox = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 13), UiKit.sdp(context, 10))
+            }
+            posBox.addView(UiKit.label(context, "Notification position", 12.5f, UiKit.TEXT_PRIMARY, bold = true))
+            posBox.addView(UiKit.spacer(context, 6))
+            val posGrid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val allPos = NotificationPosition.values().toList()
+            for (rowStart in allPos.indices step 3) {
+                val r = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+                for (c in 0 until 3) {
+                    val p = allPos.getOrNull(rowStart + c) ?: continue
+                    val sel = app.prefs.notificationPosition == p
+                    r.addView(UiKit.pillButton(
+                        context,
+                        p.label,
+                        if (sel) soft else UiKit.BG_SURFACE,
+                        if (sel) accent else UiKit.TEXT_SECONDARY,
+                        if (sel) accent else UiKit.BORDER_LIGHT
+                    ) {
+                        app.prefs.notificationPosition = p
+                        refresh()
+                        SlideNotice.show(context, "Position: ${p.label}", "check", forceShow = true)
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (c < 2) marginEnd = UiKit.dp(context, 5)
+                        }
+                    })
+                }
+                posGrid.addView(r)
+                if (rowStart + 3 < allPos.size) posGrid.addView(UiKit.spacer(context, 5))
+            }
+            posBox.addView(posGrid)
+            posBox.addView(UiKit.spacer(context, 10))
+            posBox.addView(UiKit.label(context, "Slide origin", 12.5f, UiKit.TEXT_PRIMARY, bold = true))
+            posBox.addView(UiKit.spacer(context, 6))
+            val origRow = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+            val origInner = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            NotificationOrigin.values().forEachIndexed { idx, o ->
+                val sel = app.prefs.notificationOrigin == o
+                origInner.addView(UiKit.pillButton(
+                    context,
+                    o.label,
+                    if (sel) soft else UiKit.BG_SURFACE,
+                    if (sel) accent else UiKit.TEXT_SECONDARY,
+                    if (sel) accent else UiKit.BORDER_LIGHT
+                ) {
+                    app.prefs.notificationOrigin = o
+                    refresh()
+                    SlideNotice.show(context, "Origin: ${o.label}", "check", forceShow = true)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        if (idx < NotificationOrigin.values().lastIndex) marginEnd = UiKit.dp(context, 6)
+                    }
+                })
+            }
+            origRow.addView(origInner)
+            posBox.addView(origRow)
+            noticeGroup.addView(posBox)
+
+            addRemovableSetting(body, "design.notifications", noticeGroup, refresh)
+        }
+
+        // Home Screen Editing Sidebar & Reset
+        if (!app.prefs.isSettingRemoved("design.home_placement") && !app.prefs.isSettingsSectionHidden("design.home")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.home", "Home Screen")))
+            val placeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            placeRow.addView(UiKit.pillButton(context, "Customize home", soft, accent) {
+                if (!app.prefs.settingsFloatingMode) dismiss()
+                onEditHomeLayout()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(context, 6)
+                }
+            })
+            placeRow.addView(UiKit.pillButton(context, "Reset layout", UiKit.BG_CARD, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                app.prefs.resetAllLayoutPositions()
+                app.prefs.syncCurrentToActiveProfile()
+                onThemeOrLayoutChanged()
+                SlideNotice.show(context, "All layouts & positions reset", "check")
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addRemovableSetting(body, "design.home_placement", placeRow, refresh)
+        }
+
+        // Theme Mode
+        if (!app.prefs.isSettingRemoved("design.theme") && !app.prefs.isSettingsSectionHidden("design.theme")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.theme", "Color Theme")))
+            val themeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            ThemeMode.values().forEachIndexed { idx, mode ->
+                val sel = app.prefs.themeMode == mode
+                themeRow.addView(UiKit.pillButton(
+                    context, mode.label,
+                    if (sel) soft else UiKit.BG_CARD,
+                    if (sel) accent else UiKit.TEXT_SECONDARY,
+                    if (sel) accent else UiKit.BORDER_LIGHT
+                ) {
+                    app.prefs.themeMode = mode
+                    if (mode == ThemeMode.LIGHT_ONLY && !app.prefs.wallpaper.isLightWallpaper && app.prefs.wallpaper != WallpaperOption.CUSTOM) {
+                        app.prefs.wallpaper = WallpaperOption.ALABASTER_PAPER
+                    } else if (mode == ThemeMode.DARK_ONLY && app.prefs.wallpaper.isLightWallpaper) {
+                        app.prefs.wallpaper = WallpaperOption.OBSIDIAN_DUSK
+                    }
+                    app.prefs.syncCurrentToActiveProfile()
+                    app.applyRuntimePrivacySettings()
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "Theme: ${mode.label}", if (mode == ThemeMode.LIGHT_ONLY) "sun" else "moon")
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < ThemeMode.values().lastIndex) marginEnd = UiKit.dp(context, 6)
+                    }
+                })
+            }
+            addRemovableSetting(body, "design.theme", themeRow, refresh)
+        }
+
+        // Control Size / Spacing
+        if (!app.prefs.isSettingRemoved("design.density") && !app.prefs.isSettingsSectionHidden("design.density")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.density", "Control Size")))
+            val densityRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            UiDensity.values().forEachIndexed { idx, d ->
+                val sel = app.prefs.uiDensity == d
+                densityRow.addView(UiKit.pillButton(
+                    context, d.label,
+                    if (sel) soft else UiKit.BG_CARD,
+                    if (sel) accent else UiKit.TEXT_SECONDARY,
+                    if (sel) accent else UiKit.BORDER_LIGHT
+                ) {
+                    app.prefs.uiDensity = d
+                    app.prefs.syncCurrentToActiveProfile()
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "Control size: ${d.label}", "sliders")
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < UiDensity.values().lastIndex) marginEnd = UiKit.dp(context, 6)
+                    }
+                })
+            }
+            addRemovableSetting(body, "design.density", densityRow, refresh)
+        }
+
+        // Icon Style & Side Menu
+        if (!app.prefs.isSettingRemoved("design.icons_menu") && !app.prefs.isSettingsSectionHidden("design.icons_menu")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.icons_menu", "Icons & Side Menu")))
+            val iconCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val iconThemeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            IconTheme.values().forEachIndexed { idx, itm ->
+                val sel = app.prefs.iconTheme == itm
+                iconThemeRow.addView(UiKit.pillButton(
+                    context, itm.label,
+                    if (sel) soft else UiKit.BG_CARD,
+                    if (sel) accent else UiKit.TEXT_SECONDARY,
+                    if (sel) accent else UiKit.BORDER_LIGHT
+                ) {
+                    app.prefs.iconTheme = itm
+                    app.prefs.syncCurrentToActiveProfile()
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "Icons: ${itm.label}", "star")
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < IconTheme.values().lastIndex) marginEnd = UiKit.dp(context, 6)
+                    }
+                })
+            }
+            iconCol.addView(iconThemeRow)
+            iconCol.addView(UiKit.spacer(context, 6))
+
+            val sideRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            MenuSide.values().forEachIndexed { idx, side ->
+                val sel = app.prefs.menuSide == side
+                sideRow.addView(UiKit.pillButton(
+                    context, "Menu: ${side.label}",
+                    if (sel) soft else UiKit.BG_CARD,
+                    if (sel) accent else UiKit.TEXT_SECONDARY,
+                    if (sel) accent else UiKit.BORDER_LIGHT
+                ) {
+                    app.prefs.menuSide = side
+                    app.prefs.syncCurrentToActiveProfile()
+                    refresh()
+                    SlideNotice.show(context, "Menu opens on ${side.label.lowercase()}", "menu")
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx == 0) marginEnd = UiKit.dp(context, 6)
+                    }
+                })
+            }
+            iconCol.addView(sideRow)
+            addRemovableSetting(body, "design.icons_menu", iconCol, refresh)
+        }
+
+        // Home Wallpaper
+        if (!app.prefs.isSettingRemoved("design.wallpaper") && !app.prefs.isSettingsSectionHidden("design.wallpaper")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.wallpaper", "Home Wallpaper")))
+            val wpScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+            val wpRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+
+            val hasCustom = app.prefs.hasCustomWallpaper()
+            val customSelected = app.prefs.wallpaper == WallpaperOption.CUSTOM && hasCustom
+            val thumbW = UiKit.dp(context, 66)
+            val thumbH = UiKit.dp(context, 92)
+
+            val uploadCard = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, if (customSelected) accent else UiKit.BORDER_LIGHT, if (customSelected) 2 else 1)
+                setPadding(UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 6))
+                setOnClickListener {
+                    onPickCustomWallpaper {
+                        app.prefs.wallpaper = WallpaperOption.CUSTOM
+                        app.prefs.syncCurrentToActiveProfile()
+                        onThemeOrLayoutChanged()
+                        refresh()
+                    }
+                }
+            }
+            if (hasCustom) {
+                val bmp = UiKit.getFileThumb(app.prefs.customWallpaperFile())
+                val thumb = ImageView(context).apply {
+                    if (bmp != null) setImageBitmap(bmp) else setImageDrawable(UiKit.iconDrawable("upload", accent))
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = LinearLayout.LayoutParams(thumbW, thumbH)
+                    clipToOutline = true
+                    background = UiKit.roundedBg(context, UiKit.BG_BASE, 9)
+                }
+                uploadCard.addView(thumb)
+            } else {
+                val box = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER
+                    orientation = LinearLayout.VERTICAL
+                    background = UiKit.roundedBg(context, UiKit.BG_BASE, 9, UiKit.BORDER_LIGHT)
+                    layoutParams = LinearLayout.LayoutParams(thumbW, thumbH)
+                }
+                box.addView(ImageView(context).apply {
+                    setImageDrawable(UiKit.iconDrawable("upload", accent))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 20), UiKit.dp(context, 20)).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                    }
+                })
+                box.addView(UiKit.label(context, "Upload", 10.5f, accent, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, UiKit.dp(context, 5), 0, 0)
+                })
+                uploadCard.addView(box)
+            }
+            uploadCard.addView(UiKit.label(context, if (hasCustom) "Custom" else "Add photo", 10f, if (customSelected) accent else UiKit.TEXT_SECONDARY, bold = customSelected).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, UiKit.dp(context, 4), 0, 0)
+                layoutParams = LinearLayout.LayoutParams(thumbW, LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            wpRow.addView(uploadCard)
+            wpRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 7), 1) })
+
+            WallpaperOption.values().filter { it != WallpaperOption.CUSTOM }.forEach { wp ->
+                val selected = app.prefs.wallpaper == wp
+                val card = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, if (selected) accent else UiKit.BORDER_LIGHT, if (selected) 2 else 1)
+                    setPadding(UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 6))
+                    setOnClickListener {
+                        app.prefs.wallpaper = wp
+                        app.prefs.syncCurrentToActiveProfile()
+                        onThemeOrLayoutChanged()
+                        refresh()
+                        SlideNotice.show(context, "Wallpaper: ${wp.label}", "wallpaper")
+                    }
+                }
+                val thumb = ImageView(context).apply {
+                    val bmp = UiKit.getWallpaperThumb(context, wp.drawableRes)
+                    if (bmp != null) setImageBitmap(bmp) else setImageResource(wp.drawableRes)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = LinearLayout.LayoutParams(thumbW, thumbH)
+                    clipToOutline = true
+                    background = UiKit.roundedBg(context, UiKit.BG_BASE, 9)
+                }
+                card.addView(thumb)
+                card.addView(UiKit.label(context, wp.label, 10f, if (selected) accent else UiKit.TEXT_SECONDARY, bold = selected).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, UiKit.dp(context, 4), 0, 0)
+                    layoutParams = LinearLayout.LayoutParams(thumbW, LinearLayout.LayoutParams.WRAP_CONTENT)
+                })
+                wpRow.addView(card)
+                wpRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 7), 1) })
+            }
+            wpScroll.addView(wpRow)
+            addRemovableSetting(body, "design.wallpaper", wpScroll, refresh)
+        }
+
+        // Accent Colors
+        if (!app.prefs.isSettingRemoved("design.accent") && !app.prefs.isSettingsSectionHidden("design.accent")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.accent", "Accent Color")))
+            val accScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+            val accRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            AccentOption.values().forEach { opt ->
+                val selected = app.prefs.accent == opt
+                val dot = View(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32)).apply {
+                        marginEnd = UiKit.dp(context, 9)
+                    }
+                    background = UiKit.roundedBg(
+                        context,
+                        opt.hex,
+                        16,
+                        if (selected) UiKit.TEXT_PRIMARY else Color.TRANSPARENT,
+                        2
+                    )
+                    setOnClickListener {
+                        app.prefs.accent = opt
+                        app.prefs.syncCurrentToActiveProfile()
+                        onThemeOrLayoutChanged()
+                        refresh()
+                        SlideNotice.show(context, "Accent: ${opt.label}", "check", opt.hex)
+                    }
+                }
+                accRow.addView(dot)
+            }
+            accScroll.addView(accRow)
+            addRemovableSetting(body, "design.accent", accScroll, refresh)
+        }
+
+        // App Launcher Icons
+        if (!app.prefs.isSettingRemoved("design.app_icon") && !app.prefs.isSettingsSectionHidden("design.app_icon")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.app_icon", "App Icon")))
+            val iconScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+            val iconRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            AppIconOption.values().forEach { ico ->
+                val selected = app.prefs.appIcon == ico
+                val card = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, if (selected) accent else UiKit.BORDER_LIGHT, if (selected) 2 else 1)
+                    setPadding(UiKit.dp(context, 8), UiKit.dp(context, 7), UiKit.dp(context, 8), UiKit.dp(context, 6))
+                    setOnClickListener {
+                        switchAppIcon(ico)
+                        refresh()
+                    }
+                }
+                card.addView(ImageView(context).apply {
+                    setImageResource(ico.mipmapRes)
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 40), UiKit.dp(context, 40))
+                })
+                card.addView(UiKit.label(context, ico.label, 10f, if (selected) accent else UiKit.TEXT_SECONDARY, bold = selected).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, UiKit.dp(context, 4), 0, 0)
+                })
+                iconRow.addView(card)
+                iconRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 7), 1) })
+            }
+            iconScroll.addView(iconRow)
+            addRemovableSetting(body, "design.app_icon", iconScroll, refresh)
+        }
+
+        // Toolbar Buttons
+        if (!app.prefs.isSettingRemoved("design.toolbar") && !app.prefs.isSettingsSectionHidden("design.toolbar")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.toolbar", "Toolbar")))
+            val barGroup = UiKit.groupCard(context)
+            fun addBarToggle(title: String, sub: String, cur: Boolean, onSet: (Boolean) -> Unit) {
+                if (barGroup.childCount > 0) barGroup.addView(UiKit.divider(context, 12))
+                barGroup.addView(UiKit.toggleRow(context, title, sub, cur, accent, grouped = true) {
+                    onSet(it)
+                    app.prefs.syncCurrentToActiveProfile()
+                    onThemeOrLayoutChanged()
+                    SlideNotice.show(context, "$title: ${if (it) "on" else "off"}", "sliders")
+                })
+            }
+            addBarToggle("Bottom address bar", "Move search bar to bottom of screen", app.prefs.bottomOmnibar) { app.prefs.bottomOmnibar = it }
+            addBarToggle("Keep hidden toolbar locked", "Stop swipes, touches, and page loads from reopening a hidden toolbar", app.prefs.lockHiddenToolbar) { app.prefs.lockHiddenToolbar = it }
+            addBarToggle("New tab button", "Show + button on the toolbar", app.prefs.showBarNewTabBtn) { app.prefs.showBarNewTabBtn = it }
+            addBarToggle("Back button", "Show back arrow on the toolbar", app.prefs.showBarBackBtn) { app.prefs.showBarBackBtn = it }
+            addBarToggle("Reload button", "Show refresh button on the toolbar", app.prefs.showBarReloadBtn) { app.prefs.showBarReloadBtn = it }
+            addBarToggle("Home button", "Show home icon on the toolbar", app.prefs.showBarHomeBtn) { app.prefs.showBarHomeBtn = it }
+            addBarToggle("Bookmark star", "Show star icon on the toolbar", app.prefs.showBarBookmarkBtn) { app.prefs.showBarBookmarkBtn = it }
+            addBarToggle("DevTools button", "Pin developer tools to the toolbar", app.prefs.showBarDevToolsBtn) { app.prefs.showBarDevToolsBtn = it }
+            addRemovableSetting(body, "design.toolbar", barGroup, refresh)
+        }
+
+        // Search Engine
+        if (!app.prefs.isSettingRemoved("design.search_engine") && !app.prefs.isSettingsSectionHidden("design.search_engine")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.search_engine", "Search Engine")))
+            val engWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val engScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+            val engRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            SearchEngine.values().forEach { eng ->
+                val sel = app.prefs.searchEngine == eng
+                engRow.addView(UiKit.pillButton(
+                    context, eng.label,
+                    if (sel) soft else UiKit.BG_CARD,
+                    if (sel) accent else UiKit.TEXT_SECONDARY,
+                    if (sel) accent else UiKit.BORDER_LIGHT
+                ) {
+                    app.prefs.searchEngine = eng
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "Search engine: ${eng.label}", "search")
+                })
+                engRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+            }
+            engScroll.addView(engRow)
+            engWrap.addView(engScroll)
+            if (app.prefs.searchEngine == SearchEngine.CUSTOM) {
+                engWrap.addView(UiKit.spacer(context, 8))
+                val customEng = UiKit.styledEditText(context, "https://searx.be/search?q=", app.prefs.customSearchUrl)
+                engWrap.addView(customEng)
+                engWrap.addView(UiKit.spacer(context, 6))
+                engWrap.addView(UiKit.pillButton(context, "Save search URL", soft, accent) {
+                    app.prefs.customSearchUrl = customEng.text.toString().trim()
+                    SlideNotice.show(context, "Custom search engine saved", "check")
+                    onThemeOrLayoutChanged()
+                })
+            }
+            addRemovableSetting(body, "design.search_engine", engWrap, refresh)
+        }
+
+        // Extensions
+        if (!app.prefs.isSettingRemoved("design.extensions") && !app.prefs.isSettingsSectionHidden("design.extensions")) {
+            val extHeader = UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.extensions", "Extensions"))
+            extensionsAnchorView = extHeader
+            body.addView(extHeader)
+            val extWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            extWrap.addView(UiKit.toggleRow(context, "Enable Firefox add-ons", "Install Firefox-compatible .xpi extensions", app.prefs.extensionsUnlocked, accent) { enabledNow ->
+                app.prefs.extensionsUnlocked = enabledNow
+                if (!enabledNow) {
+                    val ctrl = app.geckoRuntime.webExtensionController
+                    val seen = linkedMapOf<String, WebExtension>()
+                    app.installedExtensionsCache.values.forEach { seen[it.id.lowercase()] = it }
+                    ctrl.list().accept(
+                        { installedList ->
+                            installedList?.forEach { seen[it.id.lowercase()] = it }
+                            seen.values.forEach { ext ->
+                                try {
+                                    ctrl.disable(ext, WebExtensionController.EnableSource.USER).accept(
+                                        { updated ->
+                                            if (updated != null) app.installedExtensionsCache[updated.id.lowercase()] = updated
+                                        },
+                                        { }
+                                    )
+                                } catch (_: Exception) {}
+                            }
+                        },
+                        {
+                            seen.values.forEach { ext ->
+                                try {
+                                    ctrl.disable(ext, WebExtensionController.EnableSource.USER)
+                                } catch (_: Exception) {}
+                            }
+                        }
+                    )
+                    refresh()
+                    SlideNotice.show(context, "Turned off all extensions", "extensions")
+                } else {
+                    refresh()
+                    SlideNotice.show(context, "Firefox add-ons enabled", "extensions")
+                }
+            })
+
+            if (app.prefs.extensionsUnlocked) {
+                extWrap.addView(UiKit.spacer(context, 8))
+                val extContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                extWrap.addView(extContainer)
+
+                var lastRenderedSig = ""
+                fun mergedCachedExtensions(fresh: List<WebExtension>? = null): List<WebExtension> {
+                    val map = linkedMapOf<String, WebExtension>()
+                    app.installedExtensionsCache.values.forEach { map[it.id.lowercase()] = it }
+                    fresh?.forEach { ext ->
+                        app.installedExtensionsCache[ext.id.lowercase()] = ext
+                        map[ext.id.lowercase()] = ext
+                    }
+                    return map.values.toList()
+                }
+
+                fun sigOf(list: List<WebExtension>): String {
+                    return list.sortedBy { it.id.lowercase() }
+                        .joinToString("|") { "${it.id.lowercase()}:${it.metaData?.enabled == true}" } +
+                        "#${installingExtIds.sorted().joinToString(",")}"
+                }
+
+                lateinit var reloadExtensionsUi: (forceImmediate: Boolean) -> Unit
+                reloadExtensionsUi = { forceImmediate ->
+                    val cached = mergedCachedExtensions()
+                    val cachedSig = sigOf(cached)
+                    if (forceImmediate || extContainer.childCount == 0 || cachedSig != lastRenderedSig) {
+                        lastRenderedSig = cachedSig
+                        renderExtensionsList(extContainer, cached, accent) { reloadExtensionsUi(true) }
+                    }
+                    app.geckoRuntime.webExtensionController.list().accept(
+                        { installedList ->
+                            val merged = mergedCachedExtensions(installedList)
+                            val nextSig = sigOf(merged)
+                            extContainer.post {
+                                if (!extContainer.isAttachedToWindow) return@post
+                                if (nextSig != lastRenderedSig) {
+                                    lastRenderedSig = nextSig
+                                    renderExtensionsList(extContainer, merged, accent) { reloadExtensionsUi(true) }
+                                }
+                                if (pendingScrollToExtensions) {
+                                    pendingScrollToExtensions = false
+                                    bodyScroll.post {
+                                        extensionsAnchorView?.let { anchor ->
+                                            bodyScroll.smoothScrollTo(0, anchor.top)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        { }
+                    )
+                }
+                reloadExtensionsUi(true)
+            }
+            addRemovableSetting(body, "design.extensions", extWrap, refresh)
+        }
+    }
+
+    // ==================== 2. UI PROFILES ====================
+    private fun renderProfiles(body: LinearLayout, accent: Int, refresh: () -> Unit) {
+        val soft = app.prefs.accent.softHex
+        val profiles = app.prefs.getUiProfiles()
+        val activeId = app.prefs.getActiveUiProfileId()
+
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiKit.dp(context, 4), 0, UiKit.dp(context, 8))
+        }
+        val hdrCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hdrCol.addView(UiKit.label(context, "UI Profiles (${profiles.size})", 14.5f, UiKit.TEXT_PRIMARY, bold = true))
+        if (UiKit.showDescriptions) {
+            hdrCol.addView(UiKit.label(context, "Each profile saves theme, toolbar, home layout, motion & hidden settings.", 11f, UiKit.TEXT_SECONDARY))
+        }
+        topRow.addView(hdrCol)
+        topRow.addView(UiKit.pillButton(context, "New profile", accent, UiKit.ON_ACCENT) {
+            showCreateProfilePrompt(refresh)
+        })
+        body.addView(topRow)
+
+        profiles.forEach { prof ->
+            val isActive = prof.id == activeId
+            val profAccent = AccentOption.fromId(prof.accentId).hex
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiKit.roundedBg(
+                    context,
+                    if (isActive) soft else UiKit.BG_CARD,
+                    14,
+                    if (isActive) accent else UiKit.BORDER_LIGHT,
+                    if (isActive) 2 else 1
+                )
+                setPadding(UiKit.dp(context, 13), UiKit.dp(context, 11), UiKit.dp(context, 13), UiKit.dp(context, 11))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = UiKit.dp(context, 8)
+                }
+                setOnClickListener {
+                    if (!isActive) {
+                        AnimKit.animateTap(this) {
+                            app.prefs.switchToUiProfile(prof.id)
+                            app.applyRuntimePrivacySettings()
+                            onThemeOrLayoutChanged()
+                            refresh()
+                            SlideNotice.show(context, "Switched to ${prof.name} profile", "profile")
+                        }
+                    }
+                }
+            }
+
+            val head = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(View(context).apply {
+                background = UiKit.roundedBg(context, profAccent, 7)
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 14), UiKit.dp(context, 14)).apply {
+                    marginEnd = UiKit.dp(context, 9)
+                }
+            })
+            val nameCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            nameCol.addView(UiKit.label(context, prof.name, 14f, UiKit.TEXT_PRIMARY, bold = true))
+            val themeLbl = ThemeMode.fromId(prof.themeModeId).label
+            val densityLbl = UiDensity.fromId(prof.uiDensityId).label
+            val blurLbl = if (prof.motionBlurEnabled) "Blur on" else "Blur off"
+            nameCol.addView(UiKit.label(context, "$themeLbl  •  $densityLbl  •  $blurLbl", 11f, UiKit.TEXT_SECONDARY))
+            head.addView(nameCol)
+
+            if (isActive) {
+                head.addView(UiKit.label(context, "Active", 10.5f, accent, bold = true).apply {
+                    background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 8, accent, 1)
+                    setPadding(UiKit.dp(context, 8), UiKit.dp(context, 3), UiKit.dp(context, 8), UiKit.dp(context, 3))
+                })
+            } else {
+                head.addView(UiKit.pillButton(context, "Apply", soft, accent) {
+                    app.prefs.switchToUiProfile(prof.id)
+                    app.applyRuntimePrivacySettings()
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "Switched to ${prof.name} profile", "profile")
+                })
+            }
+            card.addView(head)
+            card.addView(UiKit.spacer(context, 8))
+
+            val actionsRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            actionsRow.addView(UiKit.pillButton(context, "Rename", UiKit.BG_SURFACE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                showRenameProfilePrompt(prof, refresh)
+            })
+            actionsRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+            actionsRow.addView(UiKit.pillButton(context, "Duplicate", UiKit.BG_SURFACE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                val prevId = app.prefs.getActiveUiProfileId()
+                app.prefs.switchToUiProfile(prof.id)
+                app.prefs.createUiProfile("${prof.name} Copy", cloneCurrent = true)
+                app.prefs.switchToUiProfile(prevId)
+                refresh()
+                SlideNotice.show(context, "Duplicated ${prof.name}", "profile")
+            })
+            if (profiles.size > 1) {
+                actionsRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+                actionsRow.addView(UiKit.pillButton(context, "Delete", Color.parseColor("#20E11D48"), UiKit.COLOR_DANGER) {
+                    app.prefs.deleteUiProfile(prof.id)
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "Deleted ${prof.name}", "trash")
+                })
+            }
+            card.addView(actionsRow)
+            body.addView(card)
+        }
+    }
+
+    private fun showCreateProfilePrompt(refresh: () -> Unit) {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val nameEt = UiKit.styledEditText(context, "Profile name (e.g. Night Work)")
+        box.addView(nameEt)
+        UiKit.showModalDialog(
+            context = context,
+            title = "Create UI profile",
+            content = box,
+            positiveText = "Clone current",
+            neutralText = "Blank profile",
+            negativeText = "Cancel",
+            accentColor = app.prefs.accent.hex,
+            onPositive = {
+                val created = app.prefs.createUiProfile(nameEt.text.toString().trim(), cloneCurrent = true)
+                app.prefs.switchToUiProfile(created.id)
+                onThemeOrLayoutChanged()
+                refresh()
+                SlideNotice.show(context, "Created ${created.name}", "profile")
+            },
+            onNeutral = {
+                val created = app.prefs.createUiProfile(nameEt.text.toString().trim(), cloneCurrent = false)
+                app.prefs.switchToUiProfile(created.id)
+                onThemeOrLayoutChanged()
+                refresh()
+                SlideNotice.show(context, "Created ${created.name}", "profile")
+            }
+        )
+    }
+
+    private fun showRenameProfilePrompt(prof: UiProfile, refresh: () -> Unit) {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val nameEt = UiKit.styledEditText(context, "Profile name", prof.name)
+        box.addView(nameEt)
+        UiKit.showModalDialog(
+            context = context,
+            title = "Rename profile",
+            content = box,
+            positiveText = "Save",
+            negativeText = "Cancel",
+            accentColor = app.prefs.accent.hex,
+            onPositive = {
+                val n = nameEt.text.toString().trim()
+                if (n.isNotEmpty()) {
+                    app.prefs.renameUiProfile(prof.id, n)
+                    refresh()
+                    SlideNotice.show(context, "Renamed to $n", "check")
+                }
+            }
+        )
+    }
+
+    // ==================== 5. REMOVED SETTINGS ====================
+    private fun renderRemoved(body: LinearLayout, accent: Int, refresh: () -> Unit) {
+        val soft = app.prefs.accent.softHex
+        val removedKeys = app.prefs.getRemovedSettings()
+
+        val hdr = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiKit.dp(context, 4), 0, UiKit.dp(context, 10))
+        }
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(UiKit.label(context, "Removed settings (${removedKeys.size})", 14.5f, UiKit.TEXT_PRIMARY, bold = true))
+        col.addView(UiKit.label(context, "Restore any hidden setting back to its original section.", 11f, UiKit.TEXT_SECONDARY))
+        hdr.addView(col)
+        if (removedKeys.isNotEmpty()) {
+            hdr.addView(UiKit.pillButton(context, "Restore all", soft, accent) {
+                app.prefs.restoreAllSettings()
+                app.prefs.syncCurrentToActiveProfile()
+                refresh()
+                SlideNotice.show(context, "All settings restored", "restore")
+            })
+        }
+        body.addView(hdr)
+
+        if (removedKeys.isEmpty()) {
+            val emptyCard = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = UiKit.roundedBg(context, UiKit.BG_CARD, 14, UiKit.BORDER_LIGHT)
+                setPadding(UiKit.dp(context, 18), UiKit.dp(context, 24), UiKit.dp(context, 18), UiKit.dp(context, 24))
+            }
+            emptyCard.addView(ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("eye_off", UiKit.TEXT_MUTED))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
+            })
+            emptyCard.addView(UiKit.spacer(context, 8))
+            emptyCard.addView(UiKit.label(context, "No removed settings", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+            emptyCard.addView(UiKit.label(context, "Long-press any setting or tap the eye icon in the header to remove options you never use.", 11.5f, UiKit.TEXT_SECONDARY).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, UiKit.dp(context, 4), 0, 0)
+            })
+            body.addView(emptyCard)
+            return
+        }
+
+        val group = UiKit.groupCard(context)
+        val matched = SETTING_REGISTRY.filter { removedKeys.contains(it.key) }
+        matched.forEachIndexed { idx, meta ->
+            if (idx > 0) group.addView(UiKit.divider(context, 12))
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+            }
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val info = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(context, 8)
+                }
+            }
+            info.addView(UiKit.label(context, meta.title, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+            info.addView(UiKit.label(context, "From ${meta.section} · Adjustable here", 11f, UiKit.TEXT_MUTED))
+            row.addView(info)
+            row.addView(UiKit.pillButton(context, "Restore", soft, accent) {
+                app.prefs.restoreSetting(meta.key)
+                app.prefs.syncCurrentToActiveProfile()
+                refresh()
+                SlideNotice.show(context, "Restored ${meta.title}", "restore")
+            })
+            card.addView(row)
+
+            // Inline live adjustment even while the setting remains in Removed
+            buildRemovedInlineControl(meta.key, accent, soft, refresh)?.let { ctrl ->
+                card.addView(UiKit.spacer(context, 6))
+                card.addView(ctrl)
+            }
+            group.addView(card)
+        }
+        body.addView(group)
+    }
+
+    private fun findMatchingExtension(item: AddonCatalogItem, installedList: List<WebExtension>): WebExtension? {
+        installedList.firstOrNull { it.id.equals(item.id, ignoreCase = true) }?.let { return it }
+        installedList.firstOrNull { ext ->
+            val n = ext.metaData?.name?.lowercase() ?: ""
+            n.contains(item.matchKeyword) || ext.id.lowercase().contains(item.matchKeyword)
+        }?.let { return it }
+        return app.installedExtensionsCache[item.id.lowercase()]
+    }
+
+    private fun renderExtensionsList(
+        container: LinearLayout,
+        installedList: List<WebExtension>,
+        accent: Int,
+        reloadExtensions: () -> Unit
+    ) {
+        container.removeAllViews()
+        val soft = app.prefs.accent.softHex
+        val group = UiKit.groupCard(context)
+
+        extensionCatalog.forEachIndexed { idx, item ->
+            if (idx > 0) group.addView(UiKit.divider(context, 12))
+            val installed = findMatchingExtension(item, installedList)
+            val enabled = installed?.metaData?.enabled == true
+
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+            }
+            val info = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(context, 8)
+                }
+            }
+            val titleRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            titleRow.addView(UiKit.label(context, item.name, 13f, UiKit.TEXT_PRIMARY, bold = true))
+            if (installed != null) {
+                titleRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+                titleRow.addView(UiKit.label(
+                    context,
+                    if (enabled) "Active" else "Off",
+                    10f,
+                    if (enabled) UiKit.COLOR_SUCCESS else UiKit.TEXT_MUTED,
+                    bold = true
+                ).apply {
+                    background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 6, UiKit.BORDER_LIGHT)
+                    setPadding(UiKit.dp(context, 6), UiKit.dp(context, 1), UiKit.dp(context, 6), UiKit.dp(context, 1))
+                })
+            }
+            info.addView(titleRow)
+            if (UiKit.showDescriptions) {
+                info.addView(UiKit.label(context, item.desc, 11.5f, UiKit.TEXT_SECONDARY))
+            }
+            card.addView(info)
+
+            if (installed == null) {
+                val isInstalling = installingExtIds.contains(item.id.lowercase())
+                val btn = UiKit.pillButton(context, if (isInstalling) "Installing..." else "Install", soft, accent) {}
+                btn.isEnabled = !isInstalling
+                btn.setOnClickListener {
+                    val keyId = item.id.lowercase()
+                    if (installingExtIds.contains(keyId)) return@setOnClickListener
+                    installingExtIds.add(keyId)
+                    btn.isEnabled = false
+                    btn.text = "Installing..."
+                    SlideNotice.show(context, "Installing ${item.name}...", "extensions")
+                    app.geckoRuntime.webExtensionController.install(item.xpiUrl).accept(
+                        { ext ->
+                            if (ext != null) {
+                                app.installedExtensionsCache[keyId] = ext
+                                app.installedExtensionsCache[ext.id.lowercase()] = ext
+                                app.geckoRuntime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
+                                app.geckoRuntime.webExtensionController.enable(ext, WebExtensionController.EnableSource.USER)
+                                    .accept(
+                                        { enabledExt ->
+                                            val finalExt = enabledExt ?: ext
+                                            app.installedExtensionsCache[keyId] = finalExt
+                                            app.installedExtensionsCache[finalExt.id.lowercase()] = finalExt
+                                            installingExtIds.remove(keyId)
+                                            container.post {
+                                                SlideNotice.show(context, "${item.name} installed", "check")
+                                                reloadExtensions()
+                                            }
+                                        },
+                                        {
+                                            installingExtIds.remove(keyId)
+                                            container.post {
+                                                SlideNotice.show(context, "${item.name} installed", "check")
+                                                reloadExtensions()
+                                            }
+                                        }
+                                    )
+                            } else {
+                                installingExtIds.remove(keyId)
+                                container.post { reloadExtensions() }
+                            }
+                        },
+                        { err ->
+                            installingExtIds.remove(keyId)
+                            container.post {
+                                btn.isEnabled = true
+                                btn.text = "Install"
+                                SlideNotice.show(context, "Install failed: ${err?.message ?: "network error"}", "close", UiKit.COLOR_DANGER)
+                            }
+                        }
+                    )
+                }
+                card.addView(btn)
+            } else {
+                card.addView(UiKit.pillButton(
+                    context,
+                    if (enabled) "Disable" else "Enable",
+                    if (enabled) Color.parseColor("#24E11D48") else soft,
+                    if (enabled) UiKit.COLOR_DANGER else accent
+                ) {
+                    val ctrl = app.geckoRuntime.webExtensionController
+                    val res = if (enabled) {
+                        ctrl.disable(installed, WebExtensionController.EnableSource.USER)
+                    } else {
+                        ctrl.enable(installed, WebExtensionController.EnableSource.USER)
+                    }
+                    res.accept(
+                        { updated ->
+                            if (updated != null) {
+                                app.installedExtensionsCache[item.id.lowercase()] = updated
+                                app.installedExtensionsCache[updated.id.lowercase()] = updated
+                            }
+                            container.post {
+                                SlideNotice.show(context, "${item.name} ${if (enabled) "disabled" else "enabled"}", "extensions")
+                                reloadExtensions()
+                            }
+                        },
+                        { container.post { reloadExtensions() } }
+                    )
+                })
+            }
+            group.addView(card)
+        }
+        container.addView(group)
+        container.addView(UiKit.spacer(context, 8))
+
+        val xpiInput = UiKit.styledEditText(context, "Custom .xpi URL (https://...)")
+        container.addView(xpiInput)
+        container.addView(UiKit.spacer(context, 6))
+        container.addView(UiKit.pillButton(context, "Install from URL", soft, accent) {
+            val u = xpiInput.text.toString().trim()
+            if (u.startsWith("https://")) {
+                SlideNotice.show(context, "Installing extension...", "extensions")
+                app.geckoRuntime.webExtensionController.install(u).accept(
+                    { ext ->
+                        if (ext != null) app.installedExtensionsCache[ext.id.lowercase()] = ext
+                        container.post {
+                            SlideNotice.show(context, "Extension installed", "check")
+                            reloadExtensions()
+                        }
+                    },
+                    { e -> container.post { SlideNotice.show(context, "Failed: ${e?.message}", "close", UiKit.COLOR_DANGER) } }
+                )
+            } else {
+                SlideNotice.show(context, "Enter a valid https:// .xpi URL", "close", UiKit.COLOR_WARN)
+            }
+        })
+    }
+
+    private fun switchAppIcon(chosen: AppIconOption) {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        AppIconOption.values().forEach { opt ->
+            val state = if (opt == chosen) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            try {
+                pm.setComponentEnabledSetting(
+                    ComponentName(pkg, opt.aliasName),
+                    state,
+                    PackageManager.DONT_KILL_APP
+                )
+            } catch (_: Exception) {}
+        }
+        app.prefs.appIcon = chosen
+        SlideNotice.show(context, "App icon: ${chosen.label}", "check")
+    }
+
+    // ==================== 3. LIBRARY ====================
+    private fun renderLibrary(body: LinearLayout, accent: Int, refresh: () -> Unit) {
+        val soft = app.prefs.accent.softHex
+        val subBar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val items = listOf("passwords" to "Passwords", "downloads" to "Downloads", "bookmarks" to "Bookmarks", "history" to "History")
+        items.forEachIndexed { idx, (key, label) ->
+            val sel = librarySubTab == key
+            subBar.addView(UiKit.pillButton(
+                context, label,
+                if (sel) soft else UiKit.BG_CARD,
+                if (sel) accent else UiKit.TEXT_SECONDARY,
+                if (sel) accent else UiKit.BORDER_LIGHT
+            ) {
+                librarySubTab = key
+                refresh()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < items.lastIndex) marginEnd = UiKit.dp(context, 6)
+                }
+            })
+        }
+        body.addView(subBar)
+        body.addView(UiKit.spacer(context, 10))
+
+        when (librarySubTab) {
+            "passwords" -> {
+                renderPasswordsSubTab(body, accent, soft, refresh)
+            }
+            "downloads" -> {
+                val downloads = app.prefs.getDownloads()
+                val hdr = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                hdr.addView(UiKit.label(context, "Downloads (${downloads.size})", 13f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                hdr.addView(UiKit.pillButton(context, "Open folder", soft, accent) {
+                    try {
+                        context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                    } catch (_: Exception) {
+                        SlideNotice.show(context, "Saved in Android Downloads folder", "download")
+                    }
+                })
+                if (downloads.isNotEmpty()) {
+                    hdr.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+                    hdr.addView(UiKit.pillButton(context, "Clear", UiKit.BG_CARD, UiKit.COLOR_DANGER, UiKit.BORDER_LIGHT) {
+                        app.prefs.clearDownloads()
+                        refresh()
+                        SlideNotice.show(context, "Download list cleared", "trash")
+                    })
+                }
+                body.addView(hdr)
+                body.addView(UiKit.spacer(context, 8))
+                if (downloads.isEmpty()) {
+                    body.addView(UiKit.label(context, "No downloads yet.", 12f, UiKit.TEXT_MUTED))
+                } else {
+                    val group = UiKit.groupCard(context)
+                    downloads.forEachIndexed { i, dl ->
+                        if (i > 0) group.addView(UiKit.divider(context, 12))
+                        val row = LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 9), UiKit.sdp(context, 12), UiKit.sdp(context, 9))
+                            setOnClickListener {
+                                try { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) {}
+                            }
+                        }
+                        row.addView(UiKit.label(context, dl.fileName, 13f, UiKit.TEXT_PRIMARY, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                        row.addView(UiKit.label(context, dl.url, 11f, UiKit.TEXT_SECONDARY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+                        group.addView(row)
+                    }
+                    body.addView(group)
+                }
+            }
+            "bookmarks" -> {
+                val bookmarks = app.prefs.getBookmarks()
+                body.addView(UiKit.label(context, "Bookmarks (${bookmarks.size})", 13f, UiKit.TEXT_PRIMARY, bold = true))
+                body.addView(UiKit.spacer(context, 8))
+                if (bookmarks.isEmpty()) {
+                    body.addView(UiKit.label(context, "No bookmarks saved yet.", 12f, UiKit.TEXT_MUTED))
+                } else {
+                    val group = UiKit.groupCard(context)
+                    bookmarks.forEachIndexed { i, bm ->
+                        if (i > 0) group.addView(UiKit.divider(context, 12))
+                        val row = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 9), UiKit.sdp(context, 8), UiKit.sdp(context, 9))
+                            setOnClickListener {
+                                if (!app.prefs.settingsFloatingMode) dismiss()
+                                onOpenUrl(bm.url)
+                            }
+                        }
+                        val col = LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        col.addView(UiKit.label(context, bm.title, 13f, UiKit.TEXT_PRIMARY, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                        col.addView(UiKit.label(context, bm.url, 11f, UiKit.TEXT_SECONDARY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+                        val del = ImageView(context).apply {
+                            setImageDrawable(UiKit.iconDrawable("close", UiKit.TEXT_SECONDARY))
+                            setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
+                            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
+                            setOnClickListener {
+                                app.prefs.toggleBookmark(bm.title, bm.url)
+                                refresh()
+                                SlideNotice.show(context, "Bookmark removed", "bookmark")
+                            }
+                        }
+                        row.addView(col)
+                        row.addView(del)
+                        group.addView(row)
+                    }
+                    body.addView(group)
+                }
+            }
+            else -> {
+                val history = app.prefs.getHistory()
+                val hdr = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                hdr.addView(UiKit.label(context, "History (${history.size})", 13f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                if (history.isNotEmpty()) {
+                    hdr.addView(UiKit.pillButton(context, "Clear", UiKit.BG_CARD, UiKit.COLOR_DANGER, UiKit.BORDER_LIGHT) {
+                        app.prefs.clearHistory()
+                        refresh()
+                        SlideNotice.show(context, "History cleared", "trash")
+                    })
+                }
+                body.addView(hdr)
+                body.addView(UiKit.spacer(context, 8))
+                if (history.isEmpty()) {
+                    body.addView(UiKit.label(context, "No browsing history.", 12f, UiKit.TEXT_MUTED))
+                } else {
+                    val group = UiKit.groupCard(context)
+                    history.take(40).forEachIndexed { i, h ->
+                        if (i > 0) group.addView(UiKit.divider(context, 12))
+                        val row = LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 8), UiKit.sdp(context, 12), UiKit.sdp(context, 8))
+                            setOnClickListener {
+                                if (!app.prefs.settingsFloatingMode) dismiss()
+                                onOpenUrl(h.url)
+                            }
+                        }
+                        row.addView(UiKit.label(context, h.title, 12.5f, UiKit.TEXT_PRIMARY, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                        row.addView(UiKit.label(context, h.url, 11f, UiKit.TEXT_SECONDARY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+                        group.addView(row)
+                    }
+                    body.addView(group)
+                }
+            }
+        }
+    }
+
+    // ==================== 4. BLOCKLISTS ====================
+    private fun renderBlocklists(body: LinearLayout, accent: Int, refresh: () -> Unit) {
+        val st = app.adBlockSync.getStatus()
+        val ram = app.tabManager.getRamSnapshot()
+        val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        val lastStr = if (st.lastSyncMs > 0) fmt.format(Date(st.lastSyncMs)) else "Not synced yet"
+
+        val statusCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.roundedBg(context, UiKit.BG_CARD, 13, accent)
+            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 11), UiKit.sdp(context, 13), UiKit.sdp(context, 11))
+        }
+        statusCard.addView(UiKit.label(context, "Active blocklists", 14f, UiKit.TEXT_PRIMARY, bold = true))
+        statusCard.addView(UiKit.label(context, "${st.domainCount} rules active  |  Updated $lastStr", 12f, accent, bold = true))
+        if (UiKit.showDescriptions) {
+            statusCard.addView(UiKit.label(context, "${st.summary}. Updates automatically every 10 minutes while open.", 11.5f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(0, UiKit.dp(context, 3), 0, 0)
+            })
+        }
+        body.addView(statusCard)
+
+        val repoGroup = UiKit.groupCard(context)
+        addRemovableGroupRow(repoGroup, "blocklists.adaway",
+            UiKit.toggleRow(context, "AdAway hosts", "Core ad server blocklist", app.prefs.repoAdAwayEnabled, accent, grouped = true) {
+                app.prefs.repoAdAwayEnabled = it
+                SlideNotice.show(context, "AdAway list ${if (it) "enabled" else "disabled"}", "shield")
+            }, refresh
+        )
+        addRemovableGroupRow(repoGroup, "blocklists.anudeep",
+            UiKit.toggleRow(context, "AnudeepND servers", "Extended tracker and ad hosts", app.prefs.repoAnudeepEnabled, accent, grouped = true) {
+                app.prefs.repoAnudeepEnabled = it
+                SlideNotice.show(context, "AnudeepND list ${if (it) "enabled" else "disabled"}", "shield")
+            }, refresh
+        )
+        addRemovableGroupRow(repoGroup, "blocklists.stevenblack",
+            UiKit.toggleRow(context, "StevenBlack unified", "Strict ad and malware hosts", app.prefs.repoStevenBlackEnabled, accent, grouped = true) {
+                app.prefs.repoStevenBlackEnabled = it
+                SlideNotice.show(context, "StevenBlack list ${if (it) "enabled" else "disabled"}", "shield")
+            }, refresh
+        )
+        if (repoGroup.childCount > 0 && !app.prefs.isSettingsSectionHidden("blocklists.lists")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("blocklists.lists", "Lists")))
+            body.addView(repoGroup)
+        }
+
+        var customInput: android.widget.EditText? = null
+        if (!app.prefs.isSettingRemoved("blocklists.custom_url") && !app.prefs.isSettingsSectionHidden("blocklists.custom_url")) {
+            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("blocklists.custom_url", "Custom List URL")))
+            customInput = UiKit.styledEditText(context, "https://raw.githubusercontent.com/...", app.prefs.customRepoUrl)
+            addRemovableSetting(body, "blocklists.custom_url", customInput, refresh)
+        }
+        body.addView(UiKit.spacer(context, 10))
+
+        val btnRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        btnRow.addView(UiKit.pillButton(context, "Sync now", accent, UiKit.ON_ACCENT) {
+            customInput?.let { app.prefs.customRepoUrl = it.text.toString().trim() }
+            app.adBlockSync.syncIfDue(force = true)
+            SlideNotice.show(context, "Syncing blocklists...", "reload")
+            body.postDelayed({ refresh() }, 1800)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        btnRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 8), 1) })
+
+        val freeMemBtn = UiKit.pillButton(context, "Free memory (${ram.jvmUsedMb + ram.nativeUsedMb} MB)", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_SUBTLE) {}
+        freeMemBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        freeMemBtn.setOnClickListener {
+            freeMemBtn.isEnabled = false
+            freeMemBtn.text = "Clearing..."
+            app.tabManager.trimMemory { _, finalMb ->
+                freeMemBtn.isEnabled = true
+                freeMemBtn.text = "Free memory ($finalMb MB)"
+                SlideNotice.show(context, "Memory cleared ($finalMb MB)", "check")
+            }
+        }
+        btnRow.addView(freeMemBtn)
+        body.addView(btnRow)
+    }
+
+    private fun renderPasswordsSubTab(body: LinearLayout, accent: Int, soft: Int, refresh: () -> Unit) {
+        if (!app.passwordManager.isAccessAllowed()) {
+            val lockCard = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = UiKit.roundedBg(context, UiKit.BG_CARD, 16, UiKit.BORDER_SUBTLE, 1)
+                setPadding(UiKit.dp(context, 18), UiKit.dp(context, 22), UiKit.dp(context, 18), UiKit.dp(context, 20))
+            }
+            lockCard.addView(ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("lock", accent))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32))
+            })
+            lockCard.addView(UiKit.spacer(context, 10))
+            lockCard.addView(UiKit.label(context, "Vault locked", 15.5f, UiKit.TEXT_PRIMARY, bold = true))
+            lockCard.addView(UiKit.label(context, "Enter your Master Key to view or manage encrypted passwords.", 12f, UiKit.TEXT_SECONDARY).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, UiKit.dp(context, 4), 0, UiKit.dp(context, 12))
+            })
+            val keyEt = UiKit.styledEditText(context, "Enter Master Key").apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+            lockCard.addView(keyEt)
+            lockCard.addView(UiKit.spacer(context, 10))
+            lockCard.addView(UiKit.pillButton(context, "Unlock vault", accent, UiKit.ON_ACCENT) {
+                val entered = keyEt.text.toString()
+                if (app.passwordManager.unlockVault(entered)) {
+                    refresh()
+                    SlideNotice.show(context, "Vault unlocked", "check")
+                } else {
+                    SlideNotice.show(context, "Incorrect Master Key", "close", UiKit.COLOR_DANGER)
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            body.addView(lockCard)
+            return
+        }
+
+        val allCount = app.passwordManager.count()
+        val hdr = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val hdrCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hdrCol.addView(UiKit.label(context, "Passwords ($allCount)", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+        hdrCol.addView(UiKit.label(context, "Encrypted locally · AES-256-GCM", 10.5f, UiKit.COLOR_SUCCESS, bold = true))
+        hdr.addView(hdrCol)
+        if (app.passwordManager.hasMasterKey()) {
+            hdr.addView(UiKit.pillButton(context, "Lock", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) {
+                app.passwordManager.lockVault()
+                revealedPasswordIds.clear()
+                refresh()
+                SlideNotice.show(context, "Vault locked", "lock")
+            })
+            hdr.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 5), 1) })
+            hdr.addView(UiKit.pillButton(context, "Master key", soft, accent) {
+                showManageMasterKeyDialog(refresh)
+            })
+        } else {
+            hdr.addView(UiKit.pillButton(context, "Set Master Key", soft, accent, accent) {
+                showSetMasterKeyDialog(refresh)
+            })
+        }
+        body.addView(hdr)
+        body.addView(UiKit.spacer(context, 8))
+        body.addView(UiKit.toggleRow(
+            context,
+            "Auto-detect & save passwords",
+            "Prompt to encrypt logins locally with zero breadcrumbs",
+            app.prefs.passwordAutoSaveEnabled,
+            accent
+        ) { enabled ->
+            app.prefs.passwordAutoSaveEnabled = enabled
+            SlideNotice.show(context, if (enabled) "Password detection enabled" else "Password detection off", "lock")
+        })
+        body.addView(UiKit.spacer(context, 8))
+
+        val actionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actionRow.addView(UiKit.pillButton(context, "+ Add login", accent, UiKit.ON_ACCENT) {
+            showAddPasswordDialog(refresh)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        actionRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+        actionRow.addView(UiKit.pillButton(context, "Import .csv", soft, accent, accent) {
+            onImportPasswordsCsv {
+                refresh()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (allCount > 0) {
+            actionRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+            actionRow.addView(UiKit.pillButton(context, "Clear", Color.parseColor("#20E11D48"), UiKit.COLOR_DANGER) {
+                UiKit.showModalDialog(
+                    context = context,
+                    title = "Clear all passwords?",
+                    content = UiKit.label(context, "This permanently deletes all $allCount encrypted logins from this device.", 12.5f, UiKit.TEXT_SECONDARY),
+                    positiveText = "Delete all",
+                    negativeText = "Cancel",
+                    accentColor = UiKit.COLOR_DANGER,
+                    onPositive = {
+                        app.passwordManager.clearAll()
+                        revealedPasswordIds.clear()
+                        refresh()
+                        SlideNotice.show(context, "Password vault cleared", "trash")
+                    }
+                )
+            })
+        }
+        body.addView(actionRow)
+        body.addView(UiKit.spacer(context, 8))
+
+        val searchRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val searchEt = UiKit.styledEditText(context, "Search sites or usernames...", passwordSearchQuery).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        searchRow.addView(searchEt)
+        searchRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+        searchRow.addView(UiKit.pillButton(context, "Find", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) {
+            passwordSearchQuery = searchEt.text.toString().trim()
+            refresh()
+        })
+        body.addView(searchRow)
+        body.addView(UiKit.spacer(context, 10))
+
+        val creds = app.passwordManager.search(passwordSearchQuery)
+        if (creds.isEmpty()) {
+            val emptyMsg = if (allCount == 0) {
+                "No saved passwords yet. Add one manually or import a .csv export from Chrome, Firefox, Edge, Brave, or Bitwarden."
+            } else {
+                "No passwords match \"$passwordSearchQuery\"."
+            }
+            body.addView(UiKit.label(context, emptyMsg, 12f, UiKit.TEXT_MUTED))
+            return
+        }
+
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val group = UiKit.groupCard(context)
+        creds.forEachIndexed { idx, cred ->
+            if (idx > 0) group.addView(UiKit.divider(context, 12))
+            val isRevealed = revealedPasswordIds.contains(cred.id)
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+            }
+            val top = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val info = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            info.addView(UiKit.label(context, cred.siteName, 13.5f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            if (cred.url.isNotBlank()) {
+                info.addView(UiKit.label(context, cred.host.ifBlank { cred.url }, 11f, UiKit.TEXT_MUTED).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.MIDDLE
+                })
+            }
+            info.addView(UiKit.label(context, cred.username.ifBlank { "(no username)" }, 12f, UiKit.TEXT_SECONDARY).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, UiKit.dp(context, 2), 0, 0)
+            })
+            info.addView(UiKit.label(
+                context,
+                if (isRevealed) cred.password else "••••••••••••",
+                12f,
+                if (isRevealed) accent else UiKit.TEXT_MUTED,
+                bold = isRevealed
+            ).apply {
+                setPadding(0, UiKit.dp(context, 2), 0, 0)
+            })
+            top.addView(info)
+
+            val delBtn = ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("close", UiKit.COLOR_DANGER))
+                setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
+                setOnClickListener {
+                    app.passwordManager.delete(cred.id)
+                    revealedPasswordIds.remove(cred.id)
+                    refresh()
+                    SlideNotice.show(context, "Removed ${cred.siteName}", "trash")
+                }
+            }
+            top.addView(delBtn)
+            card.addView(top)
+            card.addView(UiKit.spacer(context, 7))
+
+            val btnRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            btnRow.addView(UiKit.pillButton(context, if (isRevealed) "Hide" else "Show", UiKit.BG_SURFACE, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) {
+                if (isRevealed) revealedPasswordIds.remove(cred.id) else revealedPasswordIds.add(cred.id)
+                refresh()
+            })
+            btnRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+            btnRow.addView(UiKit.pillButton(context, "Copy user", UiKit.BG_SURFACE, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) {
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Username", cred.username))
+                SlideNotice.show(context, "Username copied", "check")
+            })
+            btnRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+            btnRow.addView(UiKit.pillButton(context, "Copy pass", soft, accent) {
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Password", cred.password))
+                SlideNotice.show(context, "Password copied", "check")
+            })
+            if (cred.url.isNotBlank()) {
+                btnRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+                btnRow.addView(UiKit.pillButton(context, "Open", UiKit.BG_SURFACE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                    if (!app.prefs.settingsFloatingMode) dismiss()
+                    onOpenUrl(cred.url)
+                })
+            }
+            card.addView(btnRow)
+            group.addView(card)
+        }
+        body.addView(group)
+    }
+
+    private fun showAddPasswordDialog(refresh: () -> Unit) {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val siteEt = UiKit.styledEditText(context, "Site name (e.g. GitHub)")
+        val urlEt = UiKit.styledEditText(context, "URL (e.g. https://github.com)")
+        val userEt = UiKit.styledEditText(context, "Username or email")
+        val passEt = UiKit.styledEditText(context, "Password")
+        box.addView(siteEt)
+        box.addView(UiKit.spacer(context, 7))
+        box.addView(urlEt)
+        box.addView(UiKit.spacer(context, 7))
+        box.addView(userEt)
+        box.addView(UiKit.spacer(context, 7))
+        box.addView(passEt)
+
+        UiKit.showModalDialog(
+            context = context,
+            title = "Add encrypted login",
+            content = box,
+            positiveText = "Save",
+            negativeText = "Cancel",
+            accentColor = app.prefs.accent.hex,
+            onPositive = {
+                val u = userEt.text.toString().trim()
+                val p = passEt.text.toString()
+                val url = urlEt.text.toString().trim()
+                val name = siteEt.text.toString().trim()
+                if (u.isNotEmpty() || p.isNotEmpty()) {
+                    app.passwordManager.addOrUpdate(name, url, u, p)
+                    refresh()
+                    SlideNotice.show(context, "Password encrypted & saved", "check")
+                } else {
+                    SlideNotice.show(context, "Enter a username or password", "close", UiKit.COLOR_WARN)
+                }
+            }
+        )
+    }
+
+    private fun buildRemovedInlineControl(key: String, accent: Int, soft: Int, refresh: () -> Unit): View? {
+        return when (key) {
+            "privacy.adblock" -> UiKit.toggleRow(context, "Ad & tracker shield", "", app.prefs.adBlockEnabled, accent, grouped = true) {
+                app.prefs.adBlockEnabled = it; app.shieldBridge.pushConfig(); refresh()
+            }
+            "privacy.https" -> UiKit.toggleRow(context, "HTTPS-Only mode", "", app.prefs.httpsOnly, accent, grouped = true) {
+                app.prefs.httpsOnly = it; app.applyRuntimePrivacySettings(); refresh()
+            }
+            "privacy.sso" -> UiKit.toggleRow(context, "Block Google sign-in prompts", "", app.prefs.blockGoogleSso, accent, grouped = true) {
+                app.prefs.blockGoogleSso = it; app.shieldBridge.pushConfig(); refresh()
+            }
+            "privacy.tracking" -> UiKit.toggleRow(context, "Strip tracking parameters", "", app.prefs.stripTrackingParams, accent, grouped = true) {
+                app.prefs.stripTrackingParams = it; refresh()
+            }
+            "privacy.nsfw" -> UiKit.toggleRow(context, "NSFW & SafeSearch filter", "", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
+                onNsfwChanged(it); refresh()
+            }
+            "privacy.js" -> UiKit.toggleRow(context, "JavaScript", "", app.prefs.jsEnabled, accent, grouped = true) {
+                app.prefs.jsEnabled = it; app.applyRuntimePrivacySettings(); refresh()
+            }
+            "privacy.hibernate" -> UiKit.toggleRow(context, "Auto-hibernate background tabs", "", app.prefs.autoHibernateTabs, accent, grouped = true) {
+                app.prefs.autoHibernateTabs = it; refresh()
+            }
+            "design.motion_blur" -> UiKit.toggleRow(context, "Motion blur", "", app.prefs.motionBlurEnabled, accent, grouped = true) {
+                app.prefs.motionBlurEnabled = it; AnimKit.motionBlurEnabled = it; app.prefs.syncCurrentToActiveProfile(); refresh()
+            }
+            "design.notifications" -> UiKit.toggleRow(context, "Show in-app notices", "", app.prefs.notificationsEnabled, accent, grouped = true) {
+                app.prefs.notificationsEnabled = it; refresh()
+            }
+            "design.forced_dark" -> UiKit.toggleRow(context, "Force dark pages", "", app.prefs.forcedDark, accent, grouped = true) {
+                app.prefs.forcedDark = it; onForceDarkChanged(); refresh()
+            }
+            "design.extensions" -> UiKit.toggleRow(context, "Enable Firefox add-ons", "", app.prefs.extensionsUnlocked, accent, grouped = true) {
+                app.prefs.extensionsUnlocked = it; refresh()
+            }
+            "design.toolbar" -> UiKit.toggleRow(context, "Bottom address bar", "", app.prefs.bottomOmnibar, accent, grouped = true) {
+                app.prefs.bottomOmnibar = it; onThemeOrLayoutChanged(); refresh()
+            }
+            else -> null
+        }
+    }
+
+    private fun showSetMasterKeyDialog(refresh: () -> Unit) {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(UiKit.label(context, "Create a private Master Key (at least 4 characters). Only someone who knows this key can view your passwords.", 12f, UiKit.TEXT_SECONDARY))
+        box.addView(UiKit.spacer(context, 10))
+        val k1 = UiKit.styledEditText(context, "New Master Key").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val k2 = UiKit.styledEditText(context, "Confirm Master Key").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        box.addView(k1)
+        box.addView(UiKit.spacer(context, 8))
+        box.addView(k2)
+
+        UiKit.showModalDialog(
+            context = context,
+            title = "Set Master Key",
+            content = box,
+            positiveText = "Save key",
+            negativeText = "Cancel",
+            accentColor = app.prefs.accent.hex,
+            onPositive = {
+                val a = k1.text.toString().trim()
+                val b = k2.text.toString().trim()
+                when {
+                    a.length < 4 -> SlideNotice.show(context, "Key must be at least 4 characters", "close", UiKit.COLOR_WARN)
+                    a != b -> SlideNotice.show(context, "Keys do not match", "close", UiKit.COLOR_DANGER)
+                    app.passwordManager.setMasterKey(a) -> {
+                        refresh()
+                        SlideNotice.show(context, "Master Key enabled", "lock")
+                    }
+                }
+            }
+        )
+    }
+
+    private fun showManageMasterKeyDialog(refresh: () -> Unit) {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(UiKit.label(context, "Enter your current Master Key to change or remove vault lock.", 12f, UiKit.TEXT_SECONDARY))
+        box.addView(UiKit.spacer(context, 10))
+        val curEt = UiKit.styledEditText(context, "Current Master Key").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val newEt = UiKit.styledEditText(context, "New Master Key (leave blank to remove)").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        box.addView(curEt)
+        box.addView(UiKit.spacer(context, 8))
+        box.addView(newEt)
+
+        UiKit.showModalDialog(
+            context = context,
+            title = "Manage Master Key",
+            content = box,
+            positiveText = "Update",
+            neutralText = "Remove lock",
+            negativeText = "Cancel",
+            accentColor = app.prefs.accent.hex,
+            onPositive = {
+                val cur = curEt.text.toString().trim()
+                val next = newEt.text.toString().trim()
+                if (!app.passwordManager.verifyMasterKey(cur)) {
+                    SlideNotice.show(context, "Current key is incorrect", "close", UiKit.COLOR_DANGER)
+                } else if (next.length < 4) {
+                    SlideNotice.show(context, "New key must be at least 4 characters", "close", UiKit.COLOR_WARN)
+                } else {
+                    app.passwordManager.setMasterKey(next)
+                    refresh()
+                    SlideNotice.show(context, "Master Key updated", "check")
+                }
+            },
+            onNeutral = {
+                val cur = curEt.text.toString().trim()
+                if (app.passwordManager.removeMasterKey(cur)) {
+                    refresh()
+                    SlideNotice.show(context, "Master Key removed", "check")
+                } else {
+                    SlideNotice.show(context, "Current key is incorrect", "close", UiKit.COLOR_DANGER)
+                }
+            }
+        )
+    }
+
+    // ==================== FULL SETTINGS CUSTOMIZER (TITLES, TABS & SECTIONS) ====================
+    private fun renderSettingsCustomizer(body: LinearLayout, accent: Int, refresh: () -> Unit) {
+        val soft = app.prefs.accent.softHex
+
+        // Top info banner + Back button
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.roundedBg(context, UiKit.BG_CARD, 13, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+        }
+        val infoCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        infoCol.addView(UiKit.label(context, "Tailor Settings to your workflow", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+        infoCol.addView(UiKit.label(context, "Rename window, tab, or section titles, reorder tabs, and hide sections you don't use.", 11.2f, UiKit.TEXT_SECONDARY))
+        topRow.addView(infoCol)
+        topRow.addView(UiKit.pillButton(context, "Back", soft, accent) {
+            isSettingsLayoutEditorOpen = false
+            refresh()
+        })
+        body.addView(topRow)
+
+        // 1. Settings Window Title
+        body.addView(UiKit.sectionHeader(context, "Window Title"))
+        val winCard = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.roundedBg(context, UiKit.BG_CARD, 13, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.sdp(context, 10), UiKit.sdp(context, 8), UiKit.sdp(context, 10), UiKit.sdp(context, 8))
+        }
+        val winInput = UiKit.styledEditText(context, "Settings", app.prefs.settingsWindowTitle).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiKit.dp(context, 8)
+            }
+        }
+        winCard.addView(winInput)
+        winCard.addView(UiKit.pillButton(context, "Save", soft, accent) {
+            app.prefs.settingsWindowTitle = winInput.text?.toString() ?: "Settings"
+            SlideNotice.show(context, "Window title saved", "check")
+            refresh()
+        })
+        body.addView(winCard)
+
+        // 2. Top-Level Tabs: Reorder, Rename, Show/Hide
+        body.addView(UiKit.sectionHeader(context, "Tabs (Order, Title & Visibility)"))
+        val tabOrder = app.prefs.getSettingsTabOrder().toMutableList()
+        val tabsCard = UiKit.groupCard(context)
+        tabOrder.forEachIndexed { pos, tabId ->
+            if (pos > 0) tabsCard.addView(UiKit.divider(context, 10))
+            val defaultName = DEFAULT_TAB_TITLES[tabId]
+            val curName = app.prefs.getCustomTabTitle(tabId, defaultName)
+            val isHidden = app.prefs.isSettingsTabHidden(tabId)
+
+            val rowWrap = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 9), UiKit.sdp(context, 12), UiKit.sdp(context, 9))
+            }
+
+            val controlsRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val metaTv = UiKit.label(
+                context,
+                "Default: $defaultName",
+                11f,
+                if (isHidden) UiKit.TEXT_MUTED else UiKit.TEXT_SECONDARY,
+                bold = true
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            controlsRow.addView(metaTv)
+
+            // Reorder up
+            if (pos > 0) {
+                val upBtn = UiKit.pillButton(context, "↑", UiKit.BG_BASE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                    val tmp = tabOrder[pos - 1]
+                    tabOrder[pos - 1] = tabOrder[pos]
+                    tabOrder[pos] = tmp
+                    app.prefs.setSettingsTabOrder(tabOrder)
+                    refresh()
+                }.apply {
+                    (layoutParams as? LinearLayout.LayoutParams)?.marginEnd = UiKit.dp(context, 4)
+                }
+                controlsRow.addView(upBtn)
+            }
+            // Reorder down
+            if (pos < tabOrder.size - 1) {
+                val downBtn = UiKit.pillButton(context, "↓", UiKit.BG_BASE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                    val tmp = tabOrder[pos + 1]
+                    tabOrder[pos + 1] = tabOrder[pos]
+                    tabOrder[pos] = tmp
+                    app.prefs.setSettingsTabOrder(tabOrder)
+                    refresh()
+                }.apply {
+                    (layoutParams as? LinearLayout.LayoutParams)?.marginEnd = UiKit.dp(context, 6)
+                }
+                controlsRow.addView(downBtn)
+            }
+
+            controlsRow.addView(
+                UiKit.pillButton(
+                    context,
+                    if (isHidden) "Hidden" else "Shown",
+                    if (isHidden) Color.parseColor("#24E11D48") else soft,
+                    if (isHidden) UiKit.COLOR_DANGER else accent
+                ) {
+                    val ok = app.prefs.setSettingsTabHidden(tabId, !isHidden)
+                    if (!ok) {
+                        SlideNotice.show(context, "Keep at least one tab visible", "shield")
+                    } else {
+                        refresh()
+                    }
+                }
+            )
+            rowWrap.addView(controlsRow)
+            rowWrap.addView(UiKit.spacer(context, 6))
+
+            val editRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val input = UiKit.styledEditText(context, defaultName, curName).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(context, 8)
+                }
+            }
+            editRow.addView(input)
+            editRow.addView(UiKit.pillButton(context, "Rename", UiKit.BG_BASE, accent, UiKit.BORDER_LIGHT) {
+                app.prefs.setCustomTabTitle(tabId, input.text?.toString() ?: "")
+                SlideNotice.show(context, "Tab title updated", "check")
+                refresh()
+            })
+            rowWrap.addView(editRow)
+            tabsCard.addView(rowWrap)
+        }
+        body.addView(tabsCard)
+
+        // 3. Sub-Sections: Rename & Show/Hide grouped by parent tab
+        body.addView(UiKit.sectionHeader(context, "Section Headers & Visibility"))
+        val sectionsCard = UiKit.groupCard(context)
+        SECTION_REGISTRY.forEachIndexed { idx, sec ->
+            if (idx > 0) sectionsCard.addView(UiKit.divider(context, 10))
+            val curTitle = app.prefs.getCustomSectionTitle(sec.key, sec.defaultTitle)
+            val isHidden = app.prefs.isSettingsSectionHidden(sec.key)
+            val parentTabTitle = app.prefs.getCustomTabTitle(sec.tabId, DEFAULT_TAB_TITLES[sec.tabId])
+
+            val wrap = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 8), UiKit.sdp(context, 12), UiKit.sdp(context, 8))
+            }
+            val headRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            headRow.addView(
+                UiKit.label(
+                    context,
+                    "$parentTabTitle  •  ${sec.defaultTitle}",
+                    11f,
+                    if (isHidden) UiKit.TEXT_MUTED else UiKit.TEXT_SECONDARY,
+                    bold = true
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+            )
+            headRow.addView(
+                UiKit.pillButton(
+                    context,
+                    if (isHidden) "Hidden" else "Shown",
+                    if (isHidden) Color.parseColor("#24E11D48") else soft,
+                    if (isHidden) UiKit.COLOR_DANGER else accent
+                ) {
+                    app.prefs.setSettingsSectionHidden(sec.key, !isHidden)
+                    refresh()
+                }
+            )
+            wrap.addView(headRow)
+            wrap.addView(UiKit.spacer(context, 6))
+
+            val editRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val input = UiKit.styledEditText(context, sec.defaultTitle, curTitle).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(context, 8)
+                }
+            }
+            editRow.addView(input)
+            editRow.addView(UiKit.pillButton(context, "Rename", UiKit.BG_BASE, accent, UiKit.BORDER_LIGHT) {
+                app.prefs.setCustomSectionTitle(sec.key, input.text?.toString() ?: "")
+                SlideNotice.show(context, "Section title updated", "check")
+                refresh()
+            })
+            wrap.addView(editRow)
+            sectionsCard.addView(wrap)
+        }
+        body.addView(sectionsCard)
+
+        // 4. Reset All Customizations
+        body.addView(UiKit.spacer(context, 14))
+        val resetRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        resetRow.addView(
+            UiKit.pillButton(context, "Reset All Settings Titles & Layout", Color.parseColor("#24E11D48"), UiKit.COLOR_DANGER, UiKit.COLOR_DANGER) {
+                app.prefs.resetSettingsCustomization()
+                SlideNotice.show(context, "Settings layout restored to defaults", "check")
+                refresh()
+            }
+        )
+        body.addView(resetRow)
+    }
+}
