@@ -1789,24 +1789,63 @@ class MainActivity : Activity() {
                         return GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
                 }
-                if (uri.startsWith("http://") || uri.startsWith("https://") ||
-                    uri.startsWith("about:") || uri.startsWith("blob:") || uri.startsWith("data:")
-                ) {
-                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
-                }
-                runOnUiThread {
-                    try {
-                        val intent = if (uri.startsWith("intent://")) {
-                            Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
-                        } else {
-                            Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                when (ExternalProtocolPolicy.classify(uri)) {
+                    ExternalProtocolPolicy.Action.ALLOW_INTERNAL -> {
+                        return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                    }
+                    ExternalProtocolPolicy.Action.BLOCK -> {
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                    ExternalProtocolPolicy.Action.CONFIRM_EXTERNAL -> {
+                        val scheme = ExternalProtocolPolicy.extractScheme(uri) ?: "external"
+                        val pageHost = extractHost(tab.url).ifBlank { "This page" }
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            try {
+                                val intent = if (uri.startsWith("intent://", ignoreCase = true)) {
+                                    Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
+                                        addCategory(Intent.CATEGORY_BROWSABLE)
+                                        component = null
+                                        selector = null
+                                    }
+                                } else {
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
+                                        addCategory(Intent.CATEGORY_BROWSABLE)
+                                    }
+                                }
+                                if (intent.resolveActivity(packageManager) == null) {
+                                    SlideNotice.show(this@MainActivity, "No app installed for $scheme links", "close")
+                                    return@runOnUiThread
+                                }
+                                val targetPreview = ExternalProtocolPolicy.formatConfirmationTarget(uri)
+                                val msgView = UiKit.label(
+                                    this@MainActivity,
+                                    "$pageHost wants to open an external app ($scheme):\n\n$targetPreview",
+                                    13f,
+                                    UiKit.TEXT_SECONDARY
+                                )
+                                UiKit.showModalDialog(
+                                    context = this@MainActivity,
+                                    title = "Open external app?",
+                                    content = msgView,
+                                    positiveText = "Open app",
+                                    negativeText = "Cancel",
+                                    accentColor = app.prefs.accent.hex,
+                                    onPositive = {
+                                        try {
+                                            startActivity(intent)
+                                        } catch (_: Exception) {
+                                            SlideNotice.show(this@MainActivity, "Could not open external app", "close", UiKit.COLOR_DANGER)
+                                        }
+                                    }
+                                )
+                            } catch (_: Exception) {
+                                SlideNotice.show(this@MainActivity, "Blocked invalid external link", "close")
+                            }
                         }
-                        if (intent.resolveActivity(packageManager) != null) {
-                            startActivity(intent)
-                        }
-                    } catch (_: Exception) {}
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
                 }
-                return GeckoResult.fromValue(AllowOrDeny.DENY)
             }
 
             override fun onLoadError(
@@ -2416,8 +2455,26 @@ class MainActivity : Activity() {
                 attachActiveTab(forceResume = true, animateKind = "switch")
             },
             onCloseTab = { id ->
+                val closing = app.tabManager.tabs.firstOrNull { it.id == id }
+                val eligibleUndo = closing != null && TabUndoPolicy.captureIfEligible(
+                    url = closing.url,
+                    title = closing.title,
+                    isPrivate = closing.isPrivate,
+                    isHomePage = closing.isHomePage
+                ) != null
                 app.tabManager.closeTab(id, ::bindSessionDelegates)
                 attachActiveTab(forceResume = true, animateKind = "switch")
+                if (eligibleUndo) {
+                    val snap = app.tabManager.lastClosedTab
+                    val shortTitle = (snap?.title ?: "tab").take(26)
+                    SlideNotice.show(this, "Closed $shortTitle · Tap to undo", "tabs", onClick = {
+                        val restored = app.tabManager.restoreLastClosedTab(::bindSessionDelegates)
+                        if (restored != null) {
+                            attachActiveTab(forceResume = true, animateKind = "create")
+                            SlideNotice.show(this, "Tab restored", "check")
+                        }
+                    })
+                }
             },
             onNewTab = { priv ->
                 app.tabManager.createTab(url = "", isPrivate = priv, select = true, delegateBinder = ::bindSessionDelegates)
@@ -2425,11 +2482,27 @@ class MainActivity : Activity() {
                 homeManager.refresh(forceRebuild = true)
             },
             onBurnAll = {
-                app.tabManager.burnAllTabs(::bindSessionDelegates)
-                app.shieldBridge.clearLogs()
-                attachActiveTab(forceResume = true, animateKind = "create")
-                homeManager.refresh(forceRebuild = true)
-                SlideNotice.show(this, "Tabs, cookies, and history cleared", "trash")
+                val warn = UiKit.label(
+                    this,
+                    "This closes all open tabs (normal and private) and clears cookies, site storage, and browsing history.",
+                    13f,
+                    UiKit.TEXT_SECONDARY
+                )
+                UiKit.showModalDialog(
+                    context = this,
+                    title = "Clear all tabs & data?",
+                    content = warn,
+                    positiveText = "Clear all",
+                    negativeText = "Cancel",
+                    accentColor = UiKit.COLOR_DANGER,
+                    onPositive = {
+                        app.tabManager.burnAllTabs(::bindSessionDelegates)
+                        app.shieldBridge.clearLogs()
+                        attachActiveTab(forceResume = true, animateKind = "create")
+                        homeManager.refresh(forceRebuild = true)
+                        SlideNotice.show(this, "Tabs, cookies, and history cleared", "trash")
+                    }
+                )
             }
         ).show()
     }

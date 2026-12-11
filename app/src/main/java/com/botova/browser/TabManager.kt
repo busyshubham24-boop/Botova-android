@@ -186,10 +186,30 @@ class TabManager(
         return count
     }
 
+    var lastClosedTab: ClosedTabSnapshot? = null
+        private set
+
+    fun restoreLastClosedTab(delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem? {
+        val snap = lastClosedTab ?: return null
+        lastClosedTab = null
+        return createTab(url = snap.url, isPrivate = false, select = true, delegateBinder = delegateBinder).also {
+            it.title = snap.title
+        }
+    }
+
     fun closeTab(tabId: String, delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem {
         val idx = tabs.indexOfFirst { it.id == tabId }
         if (idx >= 0) {
             val removed = tabs.removeAt(idx)
+            val snap = TabUndoPolicy.captureIfEligible(
+                url = removed.url,
+                title = removed.title,
+                isPrivate = removed.isPrivate,
+                isHomePage = removed.isHomePage
+            )
+            if (snap != null) {
+                lastClosedTab = snap
+            }
             try { removed.session?.close() } catch (_: Exception) {}
             removed.session = null
             removed.thumbnail?.recycle()
@@ -210,6 +230,7 @@ class TabManager(
     }
 
     fun burnAllTabs(delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem {
+        lastClosedTab = null
         for (tab in tabs) {
             try { tab.session?.close() } catch (_: Exception) {}
             tab.session = null
