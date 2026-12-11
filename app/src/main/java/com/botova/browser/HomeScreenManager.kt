@@ -124,6 +124,9 @@ class HomeScreenManager(
 
     private var customWallpaperBitmap: Bitmap? = null
     private var customWallpaperLoadedTs: Long = -1L
+    private var presetWallpaperBitmap: Bitmap? = null
+    private var presetWallpaperLoadedRes: Int = 0
+    private var hasCompletedInitialBuild: Boolean = false
     private val wallpaperExecutor = Executors.newSingleThreadExecutor()
     private var statBlockedTv: TextView? = null
     private var statRulesTv: TextView? = null
@@ -256,6 +259,9 @@ class HomeScreenManager(
     fun destroy() {
         customWallpaperBitmap?.recycle()
         customWallpaperBitmap = null
+        presetWallpaperBitmap?.recycle()
+        presetWallpaperBitmap = null
+        presetWallpaperLoadedRes = 0
     }
 
     fun focusSearchInput() {
@@ -383,7 +389,38 @@ class HomeScreenManager(
                 }
             }
         } else {
-            homeWallpaper.setImageResource(wp.drawableRes)
+            val targetRes = wp.drawableRes
+            val cachedPreset = presetWallpaperBitmap
+            if (cachedPreset != null && !cachedPreset.isRecycled && presetWallpaperLoadedRes == targetRes) {
+                homeWallpaper.setImageBitmap(cachedPreset)
+            } else {
+                // Instant zero-decode base color on Frame 1; decode JPEG off main thread in RGB_565
+                homeWallpaper.setImageDrawable(null)
+                homeWallpaper.setBackgroundColor(if (wp.isLightWallpaper) Color.parseColor("#ECEFF5") else UiKit.BG_BASE)
+                wallpaperExecutor.execute {
+                    val decoded = try {
+                        val opts = BitmapFactory.Options().apply {
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                        }
+                        BitmapFactory.decodeResource(context.resources, targetRes, opts)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (decoded != null) {
+                        mediaPollHandler.post {
+                            if (app.prefs.wallpaper.drawableRes == targetRes && homeOverlay.isAttachedToWindow) {
+                                val old = presetWallpaperBitmap
+                                presetWallpaperBitmap = decoded
+                                presetWallpaperLoadedRes = targetRes
+                                homeWallpaper.setImageBitmap(decoded)
+                                if (old != null && old !== decoded && !old.isRecycled) old.recycle()
+                            } else {
+                                decoded.recycle()
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         val isLightWp = wp.isLightWallpaper && wp != WallpaperOption.CUSTOM
@@ -462,7 +499,7 @@ class HomeScreenManager(
                 }
             )
             homeCanvas.addView(wrapped)
-            if (!isEditing) AnimKit.animateStagger(wrapped, animIdx++)
+            if (!isEditing && hasCompletedInitialBuild) AnimKit.animateStagger(wrapped, animIdx++)
         }
 
         // Render each individual freely-positioned shortcut in the active ShortcutStyle mode
@@ -497,7 +534,7 @@ class HomeScreenManager(
             }
             attachFreePlacement(emptyAddPill, 0.50f, 0.65f) { _, _ -> }
             homeCanvas.addView(emptyAddPill)
-            AnimKit.animateStagger(emptyAddPill, animIdx++)
+            if (hasCompletedInitialBuild) AnimKit.animateStagger(emptyAddPill, animIdx++)
         } else {
             shortcuts.forEach { sc ->
                 val tile = buildShortcutTile(sc, shortcutStyle, accent, soft, tileSize)
@@ -523,10 +560,11 @@ class HomeScreenManager(
                     }
                 )
                 homeCanvas.addView(wrapped)
-                if (!isEditing) AnimKit.animateStagger(wrapped, animIdx++)
+                if (!isEditing && hasCompletedInitialBuild) AnimKit.animateStagger(wrapped, animIdx++)
             }
         }
 
+        hasCompletedInitialBuild = true
         homeCanvas.requestLayout()
         if (isEditing) showEditTopBar()
         if (isSidebarOpen) rebuildSidebarContent()

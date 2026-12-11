@@ -220,6 +220,57 @@ object GoogleSsoIsolationPolicy {
         // site like GitHub after OAuth, or navigating to google.com search).
         return !isGoogleAuthUrl(newUrl)
     }
+
+    /**
+     * Settled post-OAuth purge check: returns true only once the tab has finished landing on a
+     * non-Google destination website (after visiting accounts.google.com), so the third-party
+     * site keeps its own first-party session cookie while Google's own auth cookies are cleared.
+     */
+    fun shouldSchedulePostOAuthPurge(
+        isolateGoogleAuth: Boolean,
+        tabVisitedGoogleAuth: Boolean,
+        settledUrl: String?
+    ): Boolean {
+        if (!isolateGoogleAuth || !tabVisitedGoogleAuth) return false
+        val host = extractHost(settledUrl)
+        if (host.isEmpty()) return false
+        return !isGoogleAuthUrl(settledUrl) && !isGoogleSearchOrPortal(settledUrl)
+    }
+}
+
+data class MenuDragSlot(
+    val sectionId: String,
+    val index: Int,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+object MenuDragLayoutPolicy {
+    /**
+     * Resolves the closest (sectionId, index) drop target for a dragged menu item center
+     * across both 2-column Quick Action tiles and full-width section rows.
+     */
+    fun resolveTargetSlot(
+        dragCenterX: Float,
+        dragCenterY: Float,
+        slots: List<MenuDragSlot>
+    ): Pair<String, Int>? {
+        if (slots.isEmpty()) return null
+        slots.firstOrNull { s ->
+            dragCenterX in s.left..s.right && dragCenterY in s.top..s.bottom
+        }?.let { return it.sectionId to it.index }
+
+        val best = slots.minByOrNull { s ->
+            val cx = (s.left + s.right) * 0.5f
+            val cy = (s.top + s.bottom) * 0.5f
+            val dx = dragCenterX - cx
+            val dy = (dragCenterY - cy) * 1.25f
+            dx * dx + dy * dy
+        } ?: return null
+        return best.sectionId to best.index
+    }
 }
 
 /**
@@ -623,6 +674,11 @@ class PrefsManager(private val appContext: Context) {
     var blockGoogleSso: Boolean
         get() = prefs.getBoolean("block_google_sso", true)
         set(v) = prefs.edit().putBoolean("block_google_sso", v).apply()
+
+    /** Keep user logged into 3rd-party sites signed into with Google, while purging Google's own session cookies afterward. */
+    var isolateGoogleAuthToSite: Boolean
+        get() = prefs.getBoolean("isolate_google_auth_to_site", true)
+        set(v) = prefs.edit().putBoolean("isolate_google_auth_to_site", v).apply()
 
     var stripTrackingParams: Boolean
         get() = prefs.getBoolean("strip_params", true)

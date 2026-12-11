@@ -61,6 +61,7 @@ class MainActivity : Activity() {
         private const val REQ_WEB_FILE_UPLOAD = 4016
         private const val REQ_IMPORT_PASSWORDS_CSV = 4017
         private const val REQ_GECKO_ANDROID_PERMS = 4018
+        private const val REQ_POST_NOTIFICATIONS = 4019
     }
 
     private lateinit var app: BotovaApp
@@ -89,7 +90,32 @@ class MainActivity : Activity() {
     private lateinit var restoreDotInner: View
     private lateinit var homeOverlay: FrameLayout
     private lateinit var homeManager: HomeScreenManager
-    private lateinit var settingsController: ControlCenterDialog
+    private var _settingsController: ControlCenterDialog? = null
+    private val settingsController: ControlCenterDialog
+        get() = _settingsController ?: ControlCenterDialog(
+            context = this,
+            app = app,
+            overlayHost = overlayHost,
+            onThemeOrLayoutChanged = { applyFullThemeRefresh() },
+            onForceDarkChanged = { applyForceDarkChange() },
+            onNsfwChanged = { enabled -> handleNsfwToggle(enabled) },
+            onEditHomeLayout = { enterHomeLayoutEditMode() },
+            onPickCustomWallpaper = { onSaved -> launchWallpaperPicker(onSaved) },
+            onOpenPresets = { showOnboarding(isFirstRun = false) },
+            onOpenUrl = { url -> navigateInput(url) },
+            onImportPasswordsCsv = { onDone -> launchPasswordCsvImporter(onDone) },
+            onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) },
+            onVisibilityChanged = { visible ->
+                if (!app.prefs.settingsFloatingMode) {
+                    AnimKit.setBackdropBlur(rootLayout, visible, 12f)
+                } else {
+                    AnimKit.setBackdropBlur(rootLayout, false)
+                }
+            }
+        ).also { _settingsController = it }
+    private val backNavTracker = BackNavigationTracker()
+    private lateinit var downloadManager: BrowserDownloadManager
+    private var pendingGoogleAuthPurge: Runnable? = null
     private lateinit var omnibarContainer: LinearLayout
     private lateinit var addressPill: LinearLayout
     private lateinit var shieldIconView: ImageView
@@ -110,7 +136,23 @@ class MainActivity : Activity() {
     private lateinit var newTabBtn: ImageView
     private lateinit var tabCountBtn: TextView
     private lateinit var menuBtn: ImageView
-    private lateinit var devToolsSheet: DevToolsSheet
+    private lateinit var devToolsHost: FrameLayout
+    private var _devToolsSheet: DevToolsSheet? = null
+    private val devToolsSheet: DevToolsSheet
+        get() = _devToolsSheet ?: DevToolsSheet(
+            context = this,
+            app = app,
+            onClose = { updateChrome() },
+            onSettingChanged = {
+                app.tabManager.getActiveTab()?.session?.reload()
+                updateChrome()
+            },
+            getCurrentHost = { extractHost(app.tabManager.getActiveTab()?.url ?: "") }
+        ).also { sheet ->
+            _devToolsSheet = sheet
+            devToolsHost.removeAllViews()
+            devToolsHost.addView(sheet.root)
+        }
 
     private var lastScrollY: Int = 0
     private var skipFirstResumeRefresh: Boolean = true
@@ -134,6 +176,7 @@ class MainActivity : Activity() {
         }
         super.onCreate(savedInstanceState)
         app = BotovaApp.instance
+        downloadManager = BrowserDownloadManager(this, app)
         UiKit.syncTheme(this, app.prefs)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(UiKit.BG_BASE))
         SlideNotice.bindActivityWindow(window)
@@ -262,7 +305,9 @@ class MainActivity : Activity() {
         val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         applyImmersiveMode(landscapeOverride = landscape)
         if (landscape) {
-            SlideNotice.clearImmediate()
+            pendingGoogleAuthPurge?.let { rootLayout.removeCallbacks(it) }
+        pendingGoogleAuthPurge = null
+        SlideNotice.clearImmediate()
             val tab = app.tabManager.getActiveTab()
             if (!isVideoFullscreen && tab != null && !tab.isHome && !urlInput.isFocused) {
                 if (!isBarCompressed) {
@@ -661,7 +706,7 @@ class MainActivity : Activity() {
         findInput.background = UiKit.roundedBg(this, UiKit.BG_CARD, 11, UiKit.BORDER_LIGHT)
         restoreBarBtn.background = UiKit.roundedBg(this, UiKit.BG_GLASS, 21, UiKit.BORDER_SUBTLE, 1)
         lastChromeIconKey = ""
-        devToolsSheet.applyTheme()
+        _devToolsSheet?.applyTheme()
         assembleLayoutOrder()
         homeManager.refresh(forceRebuild = true)
         updateNativeSearchWidgets()
@@ -814,16 +859,12 @@ class MainActivity : Activity() {
             visibility = View.INVISIBLE
         }
 
-        devToolsSheet = DevToolsSheet(
-            context = this,
-            app = app,
-            onClose = { updateChrome() },
-            onSettingChanged = {
-                app.tabManager.getActiveTab()?.session?.reload()
-                updateChrome()
-            },
-            getCurrentHost = { extractHost(app.tabManager.getActiveTab()?.url ?: "") }
-        )
+        devToolsHost = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
 
         omnibarContainer = buildOmnibar()
         suggestionsPanel = buildSuggestionsPanel()
@@ -836,27 +877,7 @@ class MainActivity : Activity() {
             )
         }
 
-        settingsController = ControlCenterDialog(
-            context = this,
-            app = app,
-            overlayHost = overlayHost,
-            onThemeOrLayoutChanged = { applyFullThemeRefresh() },
-            onForceDarkChanged = { applyForceDarkChange() },
-            onNsfwChanged = { enabled -> handleNsfwToggle(enabled) },
-            onEditHomeLayout = { enterHomeLayoutEditMode() },
-            onPickCustomWallpaper = { onSaved -> launchWallpaperPicker(onSaved) },
-            onOpenPresets = { showOnboarding(isFirstRun = false) },
-            onOpenUrl = { url -> navigateInput(url) },
-            onImportPasswordsCsv = { onDone -> launchPasswordCsvImporter(onDone) },
-            onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) },
-            onVisibilityChanged = { visible ->
-                if (!app.prefs.settingsFloatingMode) {
-                    AnimKit.setBackdropBlur(rootLayout, visible, 12f)
-                } else {
-                    AnimKit.setBackdropBlur(rootLayout, false)
-                }
-            }
-        )
+        // ControlCenterDialog & DevToolsSheet are created lazily on first open for instant cold start.
 
         activityRoot.addView(rootLayout)
         activityRoot.addView(overlayHost)
@@ -1057,7 +1078,7 @@ class MainActivity : Activity() {
         if (app.prefs.bottomOmnibar) {
             rootLayout.addView(findBar)
             rootLayout.addView(viewportContainer)
-            rootLayout.addView(devToolsSheet.root)
+            rootLayout.addView(devToolsHost)
             rootLayout.addView(progressBar)
             rootLayout.addView(suggestionsPanel)
             rootLayout.addView(omnibarContainer)
@@ -1067,7 +1088,7 @@ class MainActivity : Activity() {
             rootLayout.addView(suggestionsPanel)
             rootLayout.addView(findBar)
             rootLayout.addView(viewportContainer)
-            rootLayout.addView(devToolsSheet.root)
+            rootLayout.addView(devToolsHost)
         }
     }
 
@@ -1083,12 +1104,7 @@ class MainActivity : Activity() {
         backBtn = barIconButton("back", UiKit.TEXT_SECONDARY,
             onClick = {
                 val tab = app.tabManager.getActiveTab() ?: return@barIconButton
-                if (tab.canGoBack) {
-                    AnimKit.animateTabSwitch(geckoView, direction = -1)
-                    tab.session?.goBack()
-                } else if (!tab.isHome) {
-                    goHome(tab)
-                }
+                handleSmartBack(tab)
             },
             onLongRemove = {
                 app.prefs.showBarBackBtn = false
@@ -1353,6 +1369,67 @@ class MainActivity : Activity() {
             app.geckoRuntime.storageController.clearDataFromHost("accounts.google.com", flags)
             app.geckoRuntime.storageController.clearDataFromHost("google.com", flags)
         } catch (_: Exception) {}
+    }
+
+    private fun cancelPendingGoogleAuthPurge() {
+        pendingGoogleAuthPurge?.let { rootLayout.removeCallbacks(it) }
+        pendingGoogleAuthPurge = null
+    }
+
+    private fun scheduleSettledGoogleAuthPurge(tab: TabItem) {
+        cancelPendingGoogleAuthPurge()
+        val task = Runnable {
+            pendingGoogleAuthPurge = null
+            if (isFinishing || isDestroyed) return@Runnable
+            val isolateGoogle = app.prefs.isolateGoogleAuthToSite || app.prefs.blockGoogleSso
+            if (GoogleSsoIsolationPolicy.shouldSchedulePostOAuthPurge(isolateGoogle, tab.visitedGoogleAuth, tab.url)) {
+                tab.visitedGoogleAuth = false
+                googleAuthSessionDirty = false
+                purgeGoogleAuthCookies()
+            }
+        }
+        pendingGoogleAuthPurge = task
+        rootLayout.postDelayed(task, 1500L)
+    }
+
+    private fun handleSmartBack(tab: TabItem) {
+        if (tab.isHome) return
+        val action = backNavTracker.onBackRequested(
+            nowMs = android.os.SystemClock.uptimeMillis(),
+            currentUrl = tab.url,
+            canGoBack = tab.canGoBack
+        )
+        when (action) {
+            BackNavigationAction.IGNORE_BOUNCE -> return
+            BackNavigationAction.GO_BACK -> {
+                _geckoView?.let { AnimKit.animateTabSwitch(it, direction = -1) }
+                tab.session?.goBack()
+            }
+            BackNavigationAction.STOP_AND_GO_BACK -> {
+                tab.session?.stop()
+                tab.session?.goBack()
+            }
+            BackNavigationAction.ESCAPE_TO_HOME -> {
+                tab.session?.stop()
+                goHome(tab)
+            }
+        }
+    }
+
+    private fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+                    }
+                }
+            }
+        }
     }
 
     private fun wireShieldCallbacks() {
@@ -1730,7 +1807,9 @@ class MainActivity : Activity() {
                 session: GeckoSession,
                 perm: GeckoSession.PermissionDelegate.ContentPermission
             ): GeckoResult<Int> {
-                if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE) {
+                if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ||
+                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE
+                ) {
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
                 }
                 val label = SitePermissionStore.permissionLabel(perm.permission)
@@ -2001,20 +2080,25 @@ class MainActivity : Activity() {
                     session.settings.useTrackingProtection = !app.prefs.isCookieCompatHost(u)
                     if (!tab.isPrivate) app.prefs.recordHistory(tab.title, u)
 
-                    // Isolate Google OAuth/SSO: when Google SSO blocking is active, signing into
-                    // a third-party site via accounts.google.com immediately purges Google's
-                    // first-party auth cookies once the redirect lands so Google Search & other
-                    // tabs remain completely signed out.
-                    if (app.prefs.blockGoogleSso) {
+                    if (tab.id == app.tabManager.activeTabId) {
+                        backNavTracker.onLocationChanged(u)
+                    }
+                    // Per-site Google Auth isolation: allow multi-hop accounts.google.com OAuth
+                    // flows to finish uninterrupted, then purge Google's own session cookies after
+                    // onPageStop settles on the destination 3rd-party site (which keeps its own cookie).
+                    val isolateGoogle = app.prefs.isolateGoogleAuthToSite || app.prefs.blockGoogleSso
+                    if (isolateGoogle) {
                         if (GoogleSsoIsolationPolicy.isGoogleAuthUrl(u)) {
                             tab.visitedGoogleAuth = true
                             googleAuthSessionDirty = true
-                        } else if (GoogleSsoIsolationPolicy.shouldPurgeGoogleAuthCookies(true, tab.visitedGoogleAuth, u) ||
-                            (googleAuthSessionDirty && GoogleSsoIsolationPolicy.isGoogleSearchOrPortal(u))
-                        ) {
+                            runOnUiThread { cancelPendingGoogleAuthPurge() }
+                        } else if (googleAuthSessionDirty && GoogleSsoIsolationPolicy.isGoogleSearchOrPortal(u)) {
                             tab.visitedGoogleAuth = false
                             googleAuthSessionDirty = false
-                            purgeGoogleAuthCookies()
+                            runOnUiThread {
+                                cancelPendingGoogleAuthPurge()
+                                purgeGoogleAuthCookies()
+                            }
                         }
                     }
                 }
@@ -2113,7 +2197,10 @@ class MainActivity : Activity() {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 val uri = response.uri
                 if (uri.startsWith("http://") || uri.startsWith("https://")) {
-                    runOnUiThread { enqueueDownload(uri, response.headers["Content-Disposition"], response.headers["Content-Type"]) }
+                    ensureNotificationPermissionIfNeeded()
+                    downloadManager.startFromWebResponse(response) {
+                        openControlCenter(3, "downloads")
+                    }
                 }
             }
 
@@ -2145,7 +2232,11 @@ class MainActivity : Activity() {
                             progressBar.visibility = View.INVISIBLE
                         }.start()
                         if (success && !tab.isHome) {
-                            geckoView.postDelayed({
+                            val isolateGoogle = app.prefs.isolateGoogleAuthToSite || app.prefs.blockGoogleSso
+                            if (GoogleSsoIsolationPolicy.shouldSchedulePostOAuthPurge(isolateGoogle, tab.visitedGoogleAuth, tab.url)) {
+                                scheduleSettledGoogleAuthPurge(tab)
+                            }
+                            _geckoView?.postDelayed({
                                 if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
                                     captureActiveThumbnail()
                                 }
@@ -2394,7 +2485,7 @@ class MainActivity : Activity() {
         newTabBtn.visibility = if (app.prefs.showBarNewTabBtn) View.VISIBLE else View.GONE
 
         val isBookmarked = tab != null && tab.url.startsWith("http") && app.prefs.isBookmarked(tab.url)
-        val isDevOpen = devToolsSheet.root.visibility == View.VISIBLE
+        val isDevOpen = _devToolsSheet?.root?.visibility == View.VISIBLE
         val isPriv = tab?.isPrivate == true
         val isLoadingNow = tab?.isLoading == true && !isHome
         urlInput.hint = BrowserUiLabels.addressBarHint(app.prefs.activeSearchProvider.displayName, isPriv)
@@ -2486,8 +2577,7 @@ class MainActivity : Activity() {
             app = app,
             activeTab = tab,
             onBack = {
-                if (tab != null && tab.canGoBack) tab.session?.goBack()
-                else if (tab != null && !tab.isHome) goHome(tab)
+                if (tab != null) handleSmartBack(tab)
             },
             onForward = { tab?.session?.goForward() },
             onReload = { if (tab != null && !tab.isHome) tab.session?.reload() else homeManager.refresh(forceRebuild = true) },
@@ -2764,8 +2854,8 @@ class MainActivity : Activity() {
             homeManager.exitEditMode()
             return
         }
-        if (settingsController.isOpen()) {
-            settingsController.dismiss(animated = true)
+        if (_settingsController?.isOpen() == true) {
+            _settingsController?.dismiss(animated = true)
             return
         }
         if (findBar.visibility == View.VISIBLE) {
@@ -2773,18 +2863,13 @@ class MainActivity : Activity() {
             AnimKit.animateSheetExit(findBar) { findBar.visibility = View.GONE }
             return
         }
-        if (devToolsSheet.root.visibility == View.VISIBLE) {
-            devToolsSheet.hide()
+        if (_devToolsSheet?.root?.visibility == View.VISIBLE) {
+            _devToolsSheet?.hide()
             return
         }
         val tab = app.tabManager.getActiveTab()
-        if (tab != null && tab.canGoBack) {
-            AnimKit.animateTabSwitch(geckoView, direction = -1)
-            tab.session?.goBack()
-            return
-        }
         if (tab != null && !tab.isHome) {
-            goHome(tab)
+            handleSmartBack(tab)
             return
         }
         super.onBackPressed()
