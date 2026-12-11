@@ -1,8 +1,8 @@
-# Botova Browser Privacy Policy
+# Botova Browser V2 Privacy Policy
 
-*Last updated: 11 December 2026*
+*Last updated: 12 December 2026*
 
-Botova Browser is an open-source Android browser designed to keep your browsing data on your device. This document describes what data Botova stores locally, what network connections it makes, and what it does not collect.
+Botova Browser **V2** is an open-source Android browser designed to keep your browsing data on your device. This document describes what data Botova stores locally, what network connections it makes, and what it does not collect.
 
 ---
 
@@ -18,8 +18,9 @@ Botova Browser is an open-source Android browser designed to keep your browsing 
 
 All user data stays in private app storage on your Android device, and Android cloud/ADB backup is disabled (`android:allowBackup="false"`, `android:fullBackupContent="false"`):
 
-- **Browsing preferences, bookmarks, non-private history, download list, saved non-private tab URLs/titles, and UI customization**: Stored locally in `SharedPreferences`.
+- **Browsing preferences, bookmarks, non-private history, download list, saved non-private tab URLs/titles, and UI/menu customization**: Stored locally in `SharedPreferences`.
 - **Site permissions**: Per-origin Allow/Deny decisions (never saved for Private tabs) are stored locally in `SitePermissionStore` and can be reset individually or per site from the Shield menu.
+- **Per-site Google Auth isolation**: When enabled (default in **V2**), Botova clears `accounts.google.com` and `google.com` session cookies once a Google OAuth redirect settles on a third-party website, keeping that site's own session intact while preventing cross-site Google SSO.
 - **Local Password Vault**: Encrypted on-device using Android Keystore (`AES-256-GCM`) with an optional user-defined Master Key (`PBKDF2-HMAC-SHA256`, 210,000 iterations, minimum 8 characters). Credentials are never synced to any cloud service.
 - **Cached blocklists**: Downloaded ad/tracker host lists are cached locally in app storage for offline blocking.
 
@@ -38,7 +39,7 @@ Note: Private browsing hides activity from local device history in Botova; it do
 
 ## 4. Network Connections Initiated by Botova
 
-Botova connects to the internet only to perform browser functions you use or enable:
+Botova enforces `cleartextTrafficPermitted="false"` globally via `network_security_config.xml` (permitting cleartext only for `localhost` / `127.0.0.1`) and connects to the internet only to perform browser functions you use or enable:
 
 - **Websites you visit**: Direct connections to the domains you load, governed by your chosen privacy preset, HTTPS-Only setting, and GeckoView content-blocking rules.
 - **Selected search engine**: Queries typed into the address bar or home search box are sent to your chosen search provider under that provider's own privacy policy.
@@ -58,6 +59,6 @@ Botova connects to the internet only to perform browser functions you use or ena
 
 ## 6. Contact & Source Verification
 
-Botova Browser is open source under the MIT License. You can audit the full source code or report privacy and security concerns at:
+Botova Browser **V2** is open source under the MIT License. You can audit the full source code or report privacy and security concerns at:
 - Repository: https://github.com/busyshubham24-boop/Botova-android
 - Security policy: [SECURITY.md](SECURITY.md)

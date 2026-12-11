@@ -1,4 +1,4 @@
-# Botova Browser for Android
+# Botova Browser for Android — V2
 
 **A fast, privacy-first, developer-friendly Android web browser powered by Mozilla GeckoView — built with instant cold-start UI, zero telemetry, built-in ad & tracker blocking, per-site Google Auth isolation, on-device DevTools, and a completely customizable interface.**
 
@@ -16,7 +16,7 @@
 
 Most mobile browsers force a trade-off between **privacy**, **speed**, **customization**, and **developer tooling**. **Botova Browser** combines the independent **Mozilla GeckoView** rendering engine (zero Google WebView or Chromium dependencies, zero Mozilla telemetry) with an instant-launch native Kotlin/Rust UI, per-site Google Auth isolation, hardware-backed local password storage, and deep UI/Settings customization tailored to power users and developers on Android.
 
-**[Download the latest Botova Android APK (V2 / v2.8.0) →](https://github.com/busyshubham24-boop/Botova-android/releases/latest)**
+**[Download Botova V2 (`Botova V2.apk`) →](https://github.com/busyshubham24-boop/Botova-android/releases/tag/V2)**
 
 ---
 
