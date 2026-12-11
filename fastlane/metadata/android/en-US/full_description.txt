@@ -1,11 +1,13 @@
-Botova Browser is an open-source, privacy-first Android web browser powered by Mozilla GeckoView (arm64-v8a) with zero telemetry and zero Google WebView dependencies.
+Botova Browser V2 is a fast, open-source, privacy-first Android web browser powered by Mozilla GeckoView (arm64-v8a) with zero telemetry and zero Google WebView or Chromium dependencies.
 
-Key Features:
-- Independent Mozilla GeckoView engine with Total Cookie Protection, Resist Fingerprinting, DNS-over-HTTPS, and HTTPS-Only mode
-- Built-in botova_shield WebExtension for network-level ad & tracker blocking, Google One Tap removal, and URL tracking-parameter stripping
-- Custom & curated blocklist syncing (AdAway, AnudeepND, StevenBlack, or custom URLs)
+Key Features in V2:
+- Instant cold-start UI with deferred GeckoRuntime warmup and zero blocking splash icons
+- Independent Mozilla GeckoView 162 engine with Total Cookie Protection, Resist Fingerprinting, DNS-over-HTTPS, and HTTPS-Only mode
+- Per-site Google Auth isolation: sign into third-party websites with Google while automatically clearing Google session cookies afterward to prevent cross-site Google SSO
+- Built-in botova_shield WebExtension for network-level ad & tracker blocking, Google One Tap removal, and URL tracking-parameter stripping, plus custom blocklist sync (AdAway, AnudeepND, StevenBlack)
+- Firefox WebExtension support (uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, Violentmonkey)
 - On-device Mobile DevTools drawer: JS Console & REPL, Network Inspector, tap-to-inspect DOM/Elements, and Storage/Cookies viewer
+- Hold-to-drag customizable menu with smooth animated reflow, freeform Home screen widgets, and draggable/resizable floating Settings
+- Authenticated downloads with Android progress/completion notifications and smart back navigation
 - Hardware-backed local Password Vault encrypted with Android Keystore (AES-256-GCM) and optional PBKDF2-HMAC-SHA256 Master Key
-- Built-in offline NSFW Guard synced with SafeSearch
-- Freeform brand-free Home screen canvas with live Clock & Date widget, Privacy Stats, Quick Actions, and shortcuts
-- Fully customizable Settings (rename window title, rename/reorder/hide tabs and sections) plus draggable, resizable floating Settings mode
+- Strict network_security_config.xml (cleartext disabled globally), offline NSFW Guard, and FLAG_SECURE Private tabs
