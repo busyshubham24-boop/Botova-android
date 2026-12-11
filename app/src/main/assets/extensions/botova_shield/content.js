@@ -2,7 +2,23 @@
 
 (function () {
   const CHANNEL = "__botova_bridge__";
-  let blockGoogleSso = true;
+  const ALLOWED_PAGE_CONSOLE_LEVELS = new Set(["log", "info", "warn", "error", "result"]);
+  const MAX_CONSOLE_TEXT_LEN = 2048;
+
+  // Cryptographically random per-document nonce to prevent untrusted page scripts
+  // from forging or replaying bridge messages.
+  const BRIDGE_NONCE = (function generateNonce() {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  })();
+
+  const TARGET_ORIGIN = (window.location && window.location.origin && window.location.origin !== "null")
+    ? window.location.origin
+    : "*";
+
+  let blockGoogleSso = false;
+  let passwordAutoSaveEnabled = false;
   let forcedDark = false;
   let devToolsOpen = false;
   let inspectorActive = false;
@@ -17,15 +33,36 @@
   fastClickCss.textContent = "html, body, a, button, [role='button'], input { touch-action: manipulation; }";
   if (document.documentElement) document.documentElement.appendChild(fastClickCss);
 
-  function injectPageHook() {
+  function postToPage(payload) {
+    try {
+      window.postMessage(
+        Object.assign({ __ch: CHANNEL + "_in", __nonce: BRIDGE_NONCE }, payload),
+        TARGET_ORIGIN
+      );
+    } catch (_) {}
+  }
+
+  function injectPageHook(nonce) {
     const code = `
-      (function() {
+      (function(NONCE) {
         if (window.__botovaHooked) return;
         window.__botovaHooked = true;
         const CH = "${CHANNEL}";
-        window.__botovaDevToolsOpen = false;
-        function send(payload) {
-          try { window.postMessage(Object.assign({ __ch: CH }, payload), "*"); } catch (e) {}
+        const ORIGIN = (window.location && window.location.origin && window.location.origin !== "null")
+          ? window.location.origin
+          : "*";
+        let dtOpen = false;
+        let forceDark = false;
+        let blockSso = false;
+
+        function sendConsole(level, text) {
+          if (!dtOpen) return;
+          try {
+            window.postMessage(
+              { __ch: CH, __nonce: NONCE, type: "console", level: String(level || "log"), text: String(text || "").slice(0, 2000) },
+              ORIGIN
+            );
+          } catch (e) {}
         }
         function fmt(arg) {
           if (arg === null) return "null";
@@ -37,29 +74,28 @@
         ["log", "info", "warn", "error"].forEach(function(lvl) {
           const orig = console[lvl];
           console[lvl] = function() {
-            if (window.__botovaDevToolsOpen) {
+            if (dtOpen) {
               const parts = [];
               for (let i = 0; i < arguments.length; i++) parts.push(fmt(arguments[i]));
-              send({ type: "console", level: lvl, text: parts.join(" ").slice(0, 1200) });
+              sendConsole(lvl, parts.join(" ").slice(0, 1200));
             }
             if (orig) return orig.apply(console, arguments);
           };
         });
         window.addEventListener("error", function(e) {
-          if (!window.__botovaDevToolsOpen) return;
-          send({ type: "console", level: "error", text: (e.message || "Script error") + (e.lineno ? " (line " + e.lineno + ")" : "") });
+          if (!dtOpen) return;
+          sendConsole("error", (e.message || "Script error") + (e.lineno ? " (line " + e.lineno + ")" : ""));
         });
         window.addEventListener("unhandledrejection", function(e) {
-          if (!window.__botovaDevToolsOpen) return;
-          send({ type: "console", level: "error", text: "Unhandled Promise: " + fmt(e.reason) });
+          if (!dtOpen) return;
+          sendConsole("error", "Unhandled Promise: " + fmt(e.reason));
         });
 
-        window.__botovaForceDark = false;
         if (window.matchMedia) {
           const origMatchMedia = window.matchMedia.bind(window);
           window.matchMedia = function(query) {
             const mql = origMatchMedia(query);
-            if (!window.__botovaForceDark || typeof query !== "string") return mql;
+            if (!forceDark || typeof query !== "string") return mql;
             const q = query.toLowerCase();
             if (q.includes("prefers-color-scheme") && q.includes("dark")) {
               return new Proxy(mql, {
@@ -83,14 +119,11 @@
           };
         }
 
-        window.__botovaBlockSso = true;
         if (navigator.credentials && navigator.credentials.get) {
           const origGet = navigator.credentials.get.bind(navigator.credentials);
           navigator.credentials.get = function(opts) {
-            if (window.__botovaBlockSso && opts && (opts.identity || opts.federated)) {
-              if (window.__botovaDevToolsOpen) {
-                send({ type: "console", level: "info", text: "[Shield] Blocked FedCM / Google SSO prompt" });
-              }
+            if (blockSso && opts && (opts.identity || opts.federated)) {
+              sendConsole("info", "[Shield] Blocked FedCM / Google SSO prompt");
               return Promise.reject(new DOMException("Blocked by Botova", "NotAllowedError"));
             }
             return origGet(opts);
@@ -98,23 +131,26 @@
         }
 
         window.addEventListener("message", function(ev) {
-          if (!ev.data || ev.data.__ch !== CH + "_in") return;
+          if (ev.source !== window) return;
+          if (ORIGIN !== "*" && ev.origin !== ORIGIN) return;
+          if (!ev.data || typeof ev.data !== "object") return;
+          if (ev.data.__ch !== CH + "_in" || ev.data.__nonce !== NONCE) return;
           if (ev.data.cmd === "setSsoFlag") {
-            window.__botovaBlockSso = !!ev.data.enabled;
+            blockSso = !!ev.data.enabled;
           } else if (ev.data.cmd === "setDarkFlag") {
-            window.__botovaForceDark = !!ev.data.enabled;
+            forceDark = !!ev.data.enabled;
           } else if (ev.data.cmd === "setDevToolsFlag") {
-            window.__botovaDevToolsOpen = !!ev.data.enabled;
-          } else if (ev.data.cmd === "eval") {
+            dtOpen = !!ev.data.enabled;
+          } else if (ev.data.cmd === "eval" && dtOpen && typeof ev.data.code === "string") {
             try {
               const res = (0, eval)(ev.data.code);
-              send({ type: "console", level: "result", text: fmt(res).slice(0, 2000) });
+              sendConsole("result", fmt(res).slice(0, 2000));
             } catch (err) {
-              send({ type: "console", level: "error", text: fmt(err).slice(0, 1200) });
+              sendConsole("error", fmt(err).slice(0, 1200));
             }
           }
         });
-      })();
+      })(${JSON.stringify(nonce)});
     `;
     const s = document.createElement("script");
     s.textContent = code;
@@ -122,7 +158,7 @@
     s.remove();
   }
 
-  injectPageHook();
+  injectPageHook(BRIDGE_NONCE);
 
   const ssoStyle = document.createElement("style");
   ssoStyle.id = "__botova_sso_css";
@@ -140,7 +176,7 @@
 
   function applySsoCss(enabled) {
     blockGoogleSso = enabled;
-    window.postMessage({ __ch: CHANNEL + "_in", cmd: "setSsoFlag", enabled: enabled }, "*");
+    postToPage({ cmd: "setSsoFlag", enabled: enabled });
     if (enabled) {
       if (!ssoStyle.parentNode && (document.head || document.documentElement)) {
         (document.head || document.documentElement).appendChild(ssoStyle);
@@ -174,10 +210,6 @@
     return false;
   }
 
-  /**
-   * Accurately detects if a page is ALREADY rendered in dark mode so forced dark
-   * NEVER inverts an already-dark site.
-   */
   function pageAlreadyNativeDark() {
     try {
       const root = document.documentElement;
@@ -185,7 +217,6 @@
 
       if (hasDarkAttributeOrClass(root) || hasDarkAttributeOrClass(body)) return true;
 
-      // Check <meta name="color-scheme"> authored by the website (excluding our own injected tag)
       const metas = document.querySelectorAll('meta[name="color-scheme"]');
       for (let i = 0; i < metas.length; i++) {
         if (metas[i] === darkMetaEl) continue;
@@ -193,7 +224,6 @@
         if (c.includes("dark")) return true;
       }
 
-      // Check computed background across primary containers
       const candidates = [
         body,
         root,
@@ -213,7 +243,6 @@
         }
       }
 
-      // Fallback: if foreground text on body is bright (>0.55), page is already dark-themed
       if (body) {
         const fgLum = parseLuminance(getComputedStyle(body).color);
         if (fgLum > 0.55) return true;
@@ -246,7 +275,7 @@
 
   function applyForcedDark(enabled) {
     forcedDark = enabled;
-    window.postMessage({ __ch: CHANNEL + "_in", cmd: "setDarkFlag", enabled: enabled }, "*");
+    postToPage({ cmd: "setDarkFlag", enabled: enabled });
 
     if (enabled) {
       if (!darkMetaEl) {
@@ -283,21 +312,34 @@
 
   function applyDevToolsFlag(open) {
     devToolsOpen = !!open;
-    window.postMessage({ __ch: CHANNEL + "_in", cmd: "setDevToolsFlag", enabled: devToolsOpen }, "*");
+    postToPage({ cmd: "setDevToolsFlag", enabled: devToolsOpen });
   }
 
   browser.runtime.sendMessage({ type: "getConfig" }).then((cfg) => {
     if (!cfg) return;
-    applySsoCss(cfg.blockGoogleSso !== false);
+    applySsoCss(cfg.blockGoogleSso === true);
+    passwordAutoSaveEnabled = cfg.passwordAutoSaveEnabled === true;
     applyDevToolsFlag(!!cfg.devToolsOpen);
     if (cfg.forcedDark) applyForcedDark(true);
   }).catch(() => {
-    applySsoCss(true);
+    applySsoCss(false);
+    passwordAutoSaveEnabled = false;
   });
 
+  // Strictly validated page-to-content bridge:
+  // Only console output from the matching window, origin, and per-document nonce is accepted,
+  // and only while DevTools is open. Untrusted pages cannot spoof any other message type.
   window.addEventListener("message", (ev) => {
-    if (!ev.data || ev.data.__ch !== CHANNEL) return;
-    browser.runtime.sendMessage(ev.data).catch(() => {});
+    if (!devToolsOpen) return;
+    if (ev.source !== window) return;
+    if (TARGET_ORIGIN !== "*" && ev.origin !== TARGET_ORIGIN) return;
+    const data = ev.data;
+    if (!data || typeof data !== "object") return;
+    if (data.__ch !== CHANNEL || data.__nonce !== BRIDGE_NONCE) return;
+    if (data.type !== "console") return;
+    const level = ALLOWED_PAGE_CONSOLE_LEVELS.has(data.level) ? data.level : "log";
+    const text = typeof data.text === "string" ? data.text.slice(0, MAX_CONSOLE_TEXT_LEN) : "";
+    browser.runtime.sendMessage({ type: "console", level, text }).catch(() => {});
   });
 
   function ensureHighlightBox() {
@@ -311,7 +353,7 @@
   }
 
   function sendElementInfo(el) {
-    if (!el) return;
+    if (!el || !devToolsOpen) return;
     const rect = el.getBoundingClientRect();
     const cs = window.getComputedStyle(el);
     const info = {
@@ -369,6 +411,7 @@
   }
 
   function sendStorageAndAuth() {
+    if (!devToolsOpen) return;
     const ls = [];
     const ss = [];
     const authTokens = [];
@@ -423,6 +466,7 @@
   }
 
   function sendAudit() {
+    if (!devToolsOpen) return;
     browser.runtime.sendMessage({
       type: "audit",
       title: document.title || "",
@@ -479,7 +523,8 @@
     if (!msg || !msg.cmd) return;
     switch (msg.cmd) {
       case "syncFlags":
-        applySsoCss(msg.blockGoogleSso !== false);
+        applySsoCss(msg.blockGoogleSso === true);
+        passwordAutoSaveEnabled = msg.passwordAutoSaveEnabled === true;
         applyDevToolsFlag(!!msg.devToolsOpen);
         applyForcedDark(!!msg.forcedDark);
         break;
@@ -487,7 +532,9 @@
         applyForcedDark(!!msg.enabled);
         break;
       case "evalJs":
-        window.postMessage({ __ch: CHANNEL + "_in", cmd: "eval", code: msg.code || "" }, "*");
+        if (devToolsOpen) {
+          postToPage({ cmd: "eval", code: typeof msg.code === "string" ? msg.code : "" });
+        }
         break;
       case "toggleInspector":
         setInspector(!!msg.enabled);
@@ -548,10 +595,12 @@
         sendStorageAndAuth();
         break;
       case "getSource":
-        browser.runtime.sendMessage({
-          type: "source",
-          html: (document.documentElement ? document.documentElement.outerHTML : "").slice(0, 18000)
-        }).catch(() => {});
+        if (devToolsOpen) {
+          browser.runtime.sendMessage({
+            type: "source",
+            html: (document.documentElement ? document.documentElement.outerHTML : "").slice(0, 18000)
+          }).catch(() => {});
+        }
         break;
       case "getAudit":
         sendAudit();
@@ -566,6 +615,7 @@
   (function initZeroBreadcrumbPasswordDetector() {
     let lastSentKey = "";
     function extractFromRoot(root) {
+      if (!passwordAutoSaveEnabled) return;
       try {
         const pwInputs = Array.from((root || document).querySelectorAll('input[type="password"]'))
           .filter((el) => el && typeof el.value === "string" && el.value.length >= 2);
@@ -577,16 +627,16 @@
         )).filter((el) => el && el.type !== "password" && el.type !== "hidden" && typeof el.value === "string" && el.value.trim().length > 0);
         const username = userCandidates.length ? userCandidates[0].value.trim() : "";
         const url = location.href || "";
-        if (!url.startsWith("http")) return;
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return;
         const dedup = location.hostname + "|" + username + "|" + pw.length;
         if (dedup === lastSentKey) return;
         lastSentKey = dedup;
         browser.runtime.sendMessage({
           type: "credential_detected",
-          url: url,
-          title: document.title || "",
-          username: username,
-          password: pw
+          url: url.slice(0, 2048),
+          title: (document.title || "").slice(0, 512),
+          username: username.slice(0, 512),
+          password: pw.slice(0, 1024)
         }).catch(() => {});
       } catch (_) {}
     }

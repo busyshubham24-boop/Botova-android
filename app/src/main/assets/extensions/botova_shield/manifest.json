@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "Botova Shield & DevTools",
   "version": "1.0.0",
-  "description": "Built-in ad/tracker blocker, Google SSO remover, and on-device DevTools bridge for Botova browser.",
+  "description": "Built-in content blocker, optional sign-in prompt controls, and on-device DevTools bridge for Botova browser.",
   "browser_specific_settings": {
     "gecko": {
       "id": "botova-shield@botova.browser"
@@ -14,7 +14,6 @@
     "<all_urls>",
     "geckoViewAddons",
     "nativeMessaging",
-    "nativeMessagingFromContent",
     "tabs"
   ],
   "background": {

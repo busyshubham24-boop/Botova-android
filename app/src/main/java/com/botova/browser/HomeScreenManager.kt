@@ -1,18 +1,11 @@
 package com.botova.browser
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.AudioManager
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.text.TextUtils
-import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -29,7 +22,6 @@ import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 
 /**
  * Fully customizable, brand-free Home Screen Canvas + Collapsible Right-Side Editing Sidebar:
@@ -93,19 +85,6 @@ class HomeScreenManager(
     private var statRamTv: TextView? = null
     private var clockTimeTv: TextView? = null
     private var clockDateTv: TextView? = null
-    private val clockHandler = Handler(Looper.getMainLooper())
-    private var clockTickerActive = false
-    private var timeReceiverRegistered = false
-    private val clockTickRunnable = Runnable {
-        updateClockOnly()
-        if (clockTickerActive) scheduleNextClockTick()
-    }
-    private val timeTickReceiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context?, intent: Intent?) {
-            updateClockOnly()
-            if (clockTickerActive) scheduleNextClockTick()
-        }
-    }
     private var homeSearchInput: EditText? = null
     private var builtKey: String = ""
 
@@ -169,73 +148,9 @@ class HomeScreenManager(
         homeOverlay.addView(homeCanvas)
         homeOverlay.addView(editTopBarHost)
         homeOverlay.addView(sidebarHost)
-        startClockUpdates()
-    }
-
-    fun startClockUpdates() {
-        if (!timeReceiverRegistered) {
-            val filter = IntentFilter().apply {
-                addAction(Intent.ACTION_TIME_TICK)
-                addAction(Intent.ACTION_TIME_CHANGED)
-                addAction(Intent.ACTION_TIMEZONE_CHANGED)
-            }
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    context.registerReceiver(timeTickReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.registerReceiver(timeTickReceiver, filter)
-                }
-                timeReceiverRegistered = true
-            } catch (_: Exception) {
-            }
-        }
-        clockTickerActive = true
-        updateClockOnly()
-        scheduleNextClockTick()
-    }
-
-    fun stopClockUpdates() {
-        clockTickerActive = false
-        clockHandler.removeCallbacks(clockTickRunnable)
-        if (timeReceiverRegistered) {
-            try {
-                context.unregisterReceiver(timeTickReceiver)
-            } catch (_: Exception) {
-            }
-            timeReceiverRegistered = false
-        }
-    }
-
-    private fun scheduleNextClockTick() {
-        clockHandler.removeCallbacks(clockTickRunnable)
-        if (!clockTickerActive) return
-        val nowMs = System.currentTimeMillis()
-        val delayMs = (60_000L - (nowMs % 60_000L)) + 50L
-        clockHandler.postDelayed(clockTickRunnable, delayMs)
-    }
-
-    private fun formatClockTime(now: Date): String {
-        val pattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
-        return SimpleDateFormat(pattern, Locale.getDefault()).apply {
-            timeZone = TimeZone.getDefault()
-        }.format(now)
-    }
-
-    private fun formatClockDate(now: Date): String {
-        return SimpleDateFormat("EEE, MMM d", Locale.getDefault()).apply {
-            timeZone = TimeZone.getDefault()
-        }.format(now)
-    }
-
-    private fun updateClockOnly() {
-        val now = Date()
-        clockTimeTv?.text = formatClockTime(now)
-        clockDateTv?.text = formatClockDate(now)
     }
 
     fun destroy() {
-        stopClockUpdates()
         customWallpaperBitmap?.recycle()
         customWallpaperBitmap = null
     }
@@ -286,7 +201,9 @@ class HomeScreenManager(
         statRulesTv?.text = "$rules"
         statRamTv?.text = "${ram.jvmUsedMb + ram.nativeUsedMb} MB"
 
-        updateClockOnly()
+        val now = Date()
+        clockTimeTv?.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+        clockDateTv?.text = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now)
     }
 
     fun refresh(forceRebuild: Boolean = false) {
@@ -458,16 +375,15 @@ class HomeScreenManager(
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(UiKit.dp(context, 14), UiKit.dp(context, 6), UiKit.dp(context, 14), UiKit.dp(context, 6))
         }
-        val timeTv = UiKit.label(context, formatClockTime(now), 38f, textColor, bold = true).apply {
+        val timeTv = UiKit.label(context, SimpleDateFormat("HH:mm", Locale.getDefault()).format(now), 38f, textColor, bold = true).apply {
             letterSpacing = -0.03f
             gravity = Gravity.CENTER
         }
-        val dateTv = UiKit.label(context, formatClockDate(now), 12.5f, accent, bold = true).apply {
+        val dateTv = UiKit.label(context, SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now), 12.5f, accent, bold = true).apply {
             gravity = Gravity.CENTER
         }
         clockTimeTv = timeTv
         clockDateTv = dateTv
-        if (clockTickerActive) scheduleNextClockTick()
         col.addView(timeTv)
         col.addView(dateTv)
         return col

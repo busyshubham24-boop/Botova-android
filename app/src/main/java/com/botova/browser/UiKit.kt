@@ -57,6 +57,24 @@ object UiKit {
         showDescriptions = prefs.showDescriptions
         currentIconTheme = prefs.iconTheme
         AnimKit.motionBlurEnabled = prefs.motionBlurEnabled
+        AnimKit.syncReducedMotion(context)
+    }
+
+    // Design System spacing, radii, and accessibility tokens
+    const val SPACE_XS = 4
+    const val SPACE_SM = 8
+    const val SPACE_MD = 12
+    const val SPACE_LG = 16
+    const val SPACE_XL = 24
+    const val RADIUS_SM = 8
+    const val RADIUS_MD = 12
+    const val RADIUS_LG = 16
+    const val RADIUS_PILL = 20
+    const val MIN_TOUCH_TARGET_DP = 48
+
+    fun setA11yLabel(view: View, description: String) {
+        view.contentDescription = description
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
     fun getWallpaperThumb(context: Context, resId: Int): Bitmap? {
@@ -322,6 +340,7 @@ object UiKit {
         neutralText: String? = null,
         accentColor: Int,
         onPositive: (() -> Unit)? = null,
+        onNegative: (() -> Unit)? = null,
         onNeutral: (() -> Unit)? = null
     ): Dialog {
         val dialog = Dialog(context, R.style.BotovaSheetDialog)
@@ -351,6 +370,7 @@ object UiKit {
         }
         if (negativeText != null) {
             btnRow.addView(pillButton(context, negativeText, BG_CARD, TEXT_SECONDARY, BORDER_LIGHT) {
+                onNegative?.invoke()
                 dialog.dismiss()
             })
             btnRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(dp(context, 8), 1) })

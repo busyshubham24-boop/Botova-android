@@ -4,7 +4,8 @@ const port = browser.runtime.connectNative("botova");
 
 let config = {
   adBlockEnabled: true,
-  blockGoogleSso: true,
+  blockGoogleSso: false,
+  passwordAutoSaveEnabled: false,
   stripTrackingParams: true,
   forcedDark: false,
   devToolsOpen: false,
@@ -14,6 +15,8 @@ let config = {
 let blockedDomains = new Set();
 const reqMeta = new Map();
 
+const DEVTOOLS_MESSAGE_TYPES = new Set(["console", "element", "storage", "source", "audit"]);
+
 const TRACKING_PARAMS = new Set([
   "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
   "fbclid", "gclid", "gclsrc", "dclid", "msclkid", "yclid", "igshid", "si",
@@ -22,13 +25,10 @@ const TRACKING_PARAMS = new Set([
   "wickedid", "twclid", "ttclid", "scid", "epik", "cmpid", "ncid"
 ]);
 
-const SSO_PATTERNS = [
+const GOOGLE_SIGN_IN_PATTERNS = [
   "accounts.google.com/gsi/",
-  "apis.google.com/js/platform.js",
   "accounts.google.com/o/oauth2/iframe",
-  "accounts.google.com/o/fedcm/",
-  "appleid.cdn-apple.com/",
-  "connect.facebook.net/"
+  "accounts.google.com/o/fedcm/"
 ];
 
 function safePost(msg) {
@@ -70,15 +70,7 @@ function isHostPaused(originUrl, docUrl, reqHost) {
 
 function isGoogleSsoRequest(urlStr) {
   const lower = urlStr.toLowerCase();
-  for (let i = 0; i < SSO_PATTERNS.length; i++) {
-    if (lower.indexOf(SSO_PATTERNS[i]) !== -1) {
-      if (SSO_PATTERNS[i] === "connect.facebook.net/") {
-        return lower.indexOf("sdk.js") !== -1 || lower.indexOf("fbevents.js") !== -1;
-      }
-      return true;
-    }
-  }
-  return false;
+  return GOOGLE_SIGN_IN_PATTERNS.some((pattern) => lower.includes(pattern));
 }
 
 function stripParams(urlStr) {
@@ -273,16 +265,37 @@ browser.webRequest.onErrorOccurred.addListener(
   { urls: ["<all_urls>"] }
 );
 
-browser.runtime.onMessage.addListener((msg) => {
-  if (!msg) return;
+browser.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+  if (!sender || sender.id !== browser.runtime.id) return;
+
   if (msg.type === "getConfig") {
     return Promise.resolve({
       blockGoogleSso: config.blockGoogleSso,
+      passwordAutoSaveEnabled: config.passwordAutoSaveEnabled,
       forcedDark: config.forcedDark,
       devToolsOpen: config.devToolsOpen
     });
   }
-  safePost(msg);
+
+  if (msg.type === "credential_detected") {
+    if (!config.passwordAutoSaveEnabled || !sender.tab) return;
+    const url = typeof msg.url === "string" ? msg.url.slice(0, 2048) : "";
+    if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+    safePost({
+      type: "credential_detected",
+      url,
+      title: typeof msg.title === "string" ? msg.title.slice(0, 512) : "",
+      username: typeof msg.username === "string" ? msg.username.slice(0, 512) : "",
+      password: typeof msg.password === "string" ? msg.password.slice(0, 1024) : ""
+    });
+    return;
+  }
+
+  if (DEVTOOLS_MESSAGE_TYPES.has(msg.type)) {
+    if (!config.devToolsOpen) return;
+    safePost(msg);
+  }
 });
 
 async function sendToActiveTab(payload) {
@@ -305,6 +318,7 @@ port.onMessage.addListener((msg) => {
     case "config":
       if (typeof msg.adBlockEnabled === "boolean") config.adBlockEnabled = msg.adBlockEnabled;
       if (typeof msg.blockGoogleSso === "boolean") config.blockGoogleSso = msg.blockGoogleSso;
+      if (typeof msg.passwordAutoSaveEnabled === "boolean") config.passwordAutoSaveEnabled = msg.passwordAutoSaveEnabled;
       if (typeof msg.stripTrackingParams === "boolean") config.stripTrackingParams = msg.stripTrackingParams;
       if (typeof msg.devToolsOpen === "boolean") {
         config.devToolsOpen = msg.devToolsOpen;
@@ -320,6 +334,7 @@ port.onMessage.addListener((msg) => {
       sendToActiveTab({
         cmd: "syncFlags",
         blockGoogleSso: config.blockGoogleSso,
+        passwordAutoSaveEnabled: config.passwordAutoSaveEnabled,
         forcedDark: config.forcedDark,
         devToolsOpen: config.devToolsOpen
       });

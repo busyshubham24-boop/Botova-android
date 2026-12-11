@@ -67,6 +67,9 @@ class ShieldBridge(
     companion object {
         private const val MAX_LOG_ITEMS = 160
         private const val CHUNK_SIZE = 1500
+        private const val MAX_TEXT_LEN = 2048
+        private const val MAX_SOURCE_LEN = 18000
+        private val ALLOWED_CONSOLE_LEVELS = setOf("log", "info", "warn", "error", "result", "input")
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -141,16 +144,17 @@ class ShieldBridge(
                     pendingDomains?.let { pushDomains(it) }
                 }
                 "domainsReady" -> {
-                    loadedRuleCount = obj.optInt("count", 0)
+                    loadedRuleCount = obj.optInt("count", 0).coerceAtLeast(0)
                     mainHandler.post { onRulesSyncedToEngine?.invoke(loadedRuleCount) }
                 }
                 "credential_detected" -> {
                     if (prefs.passwordAutoSaveEnabled) {
-                        val url = obj.optString("url", "")
-                        val title = obj.optString("title", "")
-                        val user = obj.optString("username", "")
-                        val pass = obj.optString("password", "")
-                        if (url.startsWith("http") && pass.isNotEmpty()) {
+                        val url = obj.optString("url", "").take(2048)
+                        val title = obj.optString("title", "").take(512)
+                        val user = obj.optString("username", "").take(512)
+                        val pass = obj.optString("password", "").take(1024)
+                        val validScheme = url.startsWith("https://") || url.startsWith("http://")
+                        if (validScheme && pass.isNotEmpty()) {
                             mainHandler.post {
                                 onCredentialDetected?.invoke(url, title, user, pass)
                             }
@@ -158,21 +162,27 @@ class ShieldBridge(
                     }
                 }
                 "blockedBatch" -> {
-                    val c = obj.optInt("count", 1).coerceAtLeast(1)
+                    val c = obj.optInt("count", 1).coerceIn(1, 500)
                     prefs.totalBlockedCount = prefs.totalBlockedCount + c.toLong()
                     mainHandler.post { onBlockedHit?.invoke(c) }
                 }
                 "net" -> {
+                    val blocked = obj.optBoolean("blocked", false)
+                    if (blocked) {
+                        prefs.incrementBlocked()
+                        mainHandler.post { onBlockedHit?.invoke(1) }
+                    }
+                    if (!devToolsOpen) return
                     val entry = NetEntry(
-                        url = obj.optString("url"),
-                        method = obj.optString("method", "GET"),
-                        resType = obj.optString("resType", "other"),
+                        url = obj.optString("url").take(2048),
+                        method = obj.optString("method", "GET").take(16),
+                        resType = obj.optString("resType", "other").take(32),
                         status = obj.optInt("status", 0),
-                        blocked = obj.optBoolean("blocked", false),
-                        reason = obj.optString("reason", ""),
-                        durationMs = obj.optInt("durationMs", 0),
-                        reqHeaders = obj.optString("reqHeaders", ""),
-                        resHeaders = obj.optString("resHeaders", ""),
+                        blocked = blocked,
+                        reason = obj.optString("reason", "").take(128),
+                        durationMs = obj.optInt("durationMs", 0).coerceAtLeast(0),
+                        reqHeaders = obj.optString("reqHeaders", "").take(4096),
+                        resHeaders = obj.optString("resHeaders", "").take(4096),
                         hasAuth = obj.optBoolean("hasAuth", false),
                         timestamp = System.currentTimeMillis()
                     )
@@ -180,39 +190,40 @@ class ShieldBridge(
                         if (networkLogs.size >= MAX_LOG_ITEMS) networkLogs.removeFirst()
                         networkLogs.addLast(entry)
                     }
-                    if (entry.blocked) {
-                        prefs.incrementBlocked()
-                        mainHandler.post { onBlockedHit?.invoke(1) }
-                    }
-                    if (devToolsOpen) {
-                        mainHandler.post { onNetworkUpdate?.invoke() }
-                    }
+                    mainHandler.post { onNetworkUpdate?.invoke() }
                 }
                 "console" -> {
-                    appendConsole(obj.optString("level", "log"), obj.optString("text", ""))
+                    if (!devToolsOpen) return
+                    val lvl = obj.optString("level", "log").let {
+                        if (it in ALLOWED_CONSOLE_LEVELS) it else "log"
+                    }
+                    appendConsole(lvl, obj.optString("text", "").take(MAX_TEXT_LEN))
                 }
                 "element" -> {
+                    if (!devToolsOpen) return
                     val info = ElementInfo(
-                        tag = obj.optString("tag"),
-                        id = obj.optString("id"),
-                        classes = obj.optString("classes"),
-                        size = obj.optString("size"),
-                        display = obj.optString("display"),
-                        color = obj.optString("color"),
-                        bg = obj.optString("bg"),
-                        font = obj.optString("font"),
-                        html = obj.optString("html")
+                        tag = obj.optString("tag").take(64),
+                        id = obj.optString("id").take(128),
+                        classes = obj.optString("classes").take(256),
+                        size = obj.optString("size").take(64),
+                        display = obj.optString("display").take(64),
+                        color = obj.optString("color").take(64),
+                        bg = obj.optString("bg").take(64),
+                        font = obj.optString("font").take(128),
+                        html = obj.optString("html").take(1200)
                     )
                     lastElement = info
                     mainHandler.post { onElementInspected?.invoke(info) }
                 }
                 "storage" -> {
+                    if (!devToolsOpen) return
                     fun parsePairs(arr: JSONArray?): List<Pair<String, String>> {
                         val out = mutableListOf<Pair<String, String>>()
                         if (arr != null) {
-                            for (i in 0 until arr.length()) {
+                            val limit = minOf(arr.length(), 80)
+                            for (i in 0 until limit) {
                                 val item = arr.optJSONObject(i) ?: continue
-                                out.add(item.optString("k") to item.optString("v"))
+                                out.add(item.optString("k").take(128) to item.optString("v").take(300))
                             }
                         }
                         return out
@@ -220,21 +231,22 @@ class ShieldBridge(
                     val tokens = mutableListOf<AuthTokenItem>()
                     val ta = obj.optJSONArray("authTokens")
                     if (ta != null) {
-                        for (i in 0 until ta.length()) {
+                        val limit = minOf(ta.length(), 30)
+                        for (i in 0 until limit) {
                             val item = ta.optJSONObject(i) ?: continue
                             tokens.add(
                                 AuthTokenItem(
-                                    source = item.optString("src"),
-                                    key = item.optString("k"),
-                                    value = item.optString("v"),
-                                    decodedJwt = item.optString("jwt")
+                                    source = item.optString("src").take(32),
+                                    key = item.optString("k").take(128),
+                                    value = item.optString("v").take(260),
+                                    decodedJwt = item.optString("jwt").take(400)
                                 )
                             )
                         }
                     }
                     val snap = StorageSnapshot(
-                        origin = obj.optString("origin"),
-                        cookies = obj.optString("cookies"),
+                        origin = obj.optString("origin").take(256),
+                        cookies = obj.optString("cookies").take(MAX_TEXT_LEN),
                         cookiePairs = parsePairs(obj.optJSONArray("cookiePairs")),
                         local = parsePairs(obj.optJSONArray("local")),
                         session = parsePairs(obj.optJSONArray("session")),
@@ -244,21 +256,23 @@ class ShieldBridge(
                     mainHandler.post { onStorageLoaded?.invoke(snap) }
                 }
                 "source" -> {
-                    lastSourceHtml = obj.optString("html")
+                    if (!devToolsOpen) return
+                    lastSourceHtml = obj.optString("html").take(MAX_SOURCE_LEN)
                     mainHandler.post { onSourceLoaded?.invoke(lastSourceHtml) }
                 }
                 "audit" -> {
+                    if (!devToolsOpen) return
                     val audit = PageAuditInfo(
-                        title = obj.optString("title"),
-                        url = obj.optString("url"),
-                        protocol = obj.optString("protocol"),
-                        viewport = obj.optString("viewport"),
-                        scripts = obj.optInt("scripts"),
-                        iframes = obj.optInt("iframes"),
-                        forms = obj.optInt("forms"),
-                        links = obj.optInt("links"),
-                        images = obj.optInt("images"),
-                        cookiesCount = obj.optInt("cookiesCount")
+                        title = obj.optString("title").take(256),
+                        url = obj.optString("url").take(2048),
+                        protocol = obj.optString("protocol").take(16),
+                        viewport = obj.optString("viewport").take(64),
+                        scripts = obj.optInt("scripts").coerceAtLeast(0),
+                        iframes = obj.optInt("iframes").coerceAtLeast(0),
+                        forms = obj.optInt("forms").coerceAtLeast(0),
+                        links = obj.optInt("links").coerceAtLeast(0),
+                        images = obj.optInt("images").coerceAtLeast(0),
+                        cookiesCount = obj.optInt("cookiesCount").coerceAtLeast(0)
                     )
                     lastAudit = audit
                     mainHandler.post { onAuditLoaded?.invoke(audit) }
@@ -290,6 +304,7 @@ class ShieldBridge(
             .put("cmd", "config")
             .put("adBlockEnabled", prefs.adBlockEnabled)
             .put("blockGoogleSso", prefs.blockGoogleSso)
+            .put("passwordAutoSaveEnabled", prefs.passwordAutoSaveEnabled)
             .put("stripTrackingParams", prefs.stripTrackingParams)
             .put("forcedDark", prefs.forcedDark)
             .put("devToolsOpen", devToolsOpen)

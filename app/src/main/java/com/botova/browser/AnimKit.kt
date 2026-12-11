@@ -24,6 +24,21 @@ object AnimKit {
     @Volatile
     var motionBlurEnabled: Boolean = false
 
+    @Volatile
+    var reducedMotionEnabled: Boolean = false
+
+    fun syncReducedMotion(context: android.content.Context) {
+        reducedMotionEnabled = try {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) == 0f
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // Material 3 Expressive Motion Physics curves
     val EXPRESSIVE_FAST_SPATIAL = PathInterpolator(0.42f, 1.67f, 0.21f, 0.90f)
     val EXPRESSIVE_DEFAULT_SPATIAL = PathInterpolator(0.38f, 1.21f, 0.22f, 1.00f)
@@ -39,7 +54,7 @@ object AnimKit {
     private val blurClearTasks = WeakHashMap<View, Runnable>()
 
     fun applyTransientMotionBlur(view: View, radiusX: Float, radiusY: Float, durationMs: Long = 170L) {
-        if (!motionBlurEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val rx = radiusX.coerceIn(0.5f, 22f)
         val ry = radiusY.coerceIn(0.5f, 22f)
         try {

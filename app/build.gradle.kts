@@ -1,59 +1,44 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
-val keystorePropsFile = rootProject.file("keystore.properties")
-val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) {
-        keystorePropsFile.inputStream().use { load(it) }
-    }
-}
-
-fun signingProp(propKey: String, envKey: String): String? =
-    keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
-        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
+// Release signing is supplied through environment variables, never stored in source.
+val releaseStorePath = providers.environmentVariable("BOTOVA_RELEASE_STORE_FILE").orNull
+val releaseStorePassword = providers.environmentVariable("BOTOVA_RELEASE_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("BOTOVA_RELEASE_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("BOTOVA_RELEASE_KEY_PASSWORD").orNull
+val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() && !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
 
 android {
     namespace = "com.botova.browser"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.botova.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "2.6.0"
+        versionCode = 2
+        versionName = "2.7.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
     }
 
-    val releaseStorePath = signingProp("storeFile", "BOTOVA_KEYSTORE_PATH")
-    val releaseStorePassword = signingProp("storePassword", "BOTOVA_KEYSTORE_PASSWORD")
-    val releaseKeyAlias = signingProp("keyAlias", "BOTOVA_KEY_ALIAS")
-    val releaseKeyPassword = signingProp("keyPassword", "BOTOVA_KEY_PASSWORD")
-    val hasReleaseSigning =
-        !releaseStorePath.isNullOrBlank() &&
-            !releaseStorePassword.isNullOrBlank() &&
-            !releaseKeyAlias.isNullOrBlank() &&
-            !releaseKeyPassword.isNullOrBlank() &&
-            rootProject.file(releaseStorePath).exists()
-
-    signingConfigs {
-        if (hasReleaseSigning) {
+    if (hasReleaseSigning) {
+        signingConfigs {
             create("release") {
-                storeFile = rootProject.file(releaseStorePath!!)
+                storeFile = file(releaseStorePath!!)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
-                enableV1Signing = true
-                enableV2Signing = true
-                enableV3Signing = true
             }
         }
     }
@@ -62,9 +47,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -77,8 +60,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
@@ -96,6 +79,8 @@ android {
 }
 
 dependencies {
-    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:138.0.20250517143237")
+    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261204170453")
     implementation("androidx.core:core-ktx:1.15.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
