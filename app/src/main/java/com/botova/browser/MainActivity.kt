@@ -172,14 +172,19 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        applyImmersiveMode(landscapeOverride = landscape)
         if (landscape) {
             SlideNotice.clearImmediate()
-            if (isBarCompressed) {
-                expandToolbar(animated = false)
+            val tab = app.tabManager.getActiveTab()
+            if (!isVideoFullscreen && tab != null && !tab.isHome && !urlInput.isFocused) {
+                if (!isBarCompressed) {
+                    compressToolbar(force = true)
+                } else {
+                    restoreBarBtn.visibility = View.VISIBLE
+                }
             }
-            restoreBarBtn.visibility = View.GONE
         }
-        applyImmersiveMode(landscapeOverride = landscape)
+        viewportContainer.post { positionRestoreButton() }
         if (app.prefs.themeMode == ThemeMode.SYSTEM) {
             applyFullThemeRefresh()
         } else {
@@ -634,7 +639,7 @@ class MainActivity : Activity() {
             activityRoot.setPadding(0, 0, 0, 0)
         } else {
             omnibarContainer.visibility = if (isBarCompressed) View.GONE else View.VISIBLE
-            restoreBarBtn.visibility = if (isBarCompressed && !isLandscape()) View.VISIBLE else View.GONE
+            restoreBarBtn.visibility = if (isBarCompressed) View.VISIBLE else View.GONE
             ViewCompat.requestApplyInsets(activityRoot)
         }
     }
@@ -884,7 +889,7 @@ class MainActivity : Activity() {
     }
 
     private fun compressToolbar(force: Boolean = false) {
-        if (isLandscape()) return
+        if (isVideoFullscreen) return
         if (isBarCompressed) return
         val tab = app.tabManager.getActiveTab()
         if (!force && (tab == null || tab.isHome || urlInput.isFocused)) return
