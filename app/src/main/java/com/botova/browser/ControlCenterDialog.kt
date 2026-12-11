@@ -20,7 +20,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.os.Handler
+import android.os.Looper
 import android.widget.TextView
+import java.util.concurrent.Executors
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
 import java.text.SimpleDateFormat
@@ -72,7 +75,8 @@ class ControlCenterDialog(
     private var librarySubTab = "downloads"
     private var pendingScrollToExtensions = false
     private var extensionsAnchorView: View? = null
-    private var isCustomizeRemoveMode = false
+    private val thumbExecutor = Executors.newSingleThreadExecutor()
+    private val uiHandler = Handler(Looper.getMainLooper())
 
     private var scrimView: View? = null
     private var panelContainer: FrameLayout? = null
@@ -182,10 +186,9 @@ class ControlCenterDialog(
             dismiss(animated = false)
         }
         UiKit.syncTheme(context, app.prefs)
-        selectedTab = initialTab.coerceIn(0, 5)
+        selectedTab = initialTab.coerceIn(0, 4)
         librarySubTab = initialLibrarySection
         pendingScrollToExtensions = scrollToExtensions
-        isCustomizeRemoveMode = false
         isShowing = true
 
         val dm = context.resources.displayMetrics
@@ -234,14 +237,6 @@ class ControlCenterDialog(
         titleCol.addView(titleTv)
         titleCol.addView(modeSubtitle)
 
-        val declutterBtn = ImageView(context).apply {
-            contentDescription = "Hide unwanted settings"
-            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
-            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32)).apply {
-                marginEnd = UiKit.dp(context, 6)
-            }
-        }
-
         val floatToggleBtn = ImageView(context).apply {
             contentDescription = "Switch floating and standard mode"
             setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
@@ -255,7 +250,6 @@ class ControlCenterDialog(
         }
 
         header.addView(titleCol)
-        header.addView(declutterBtn)
         header.addView(floatToggleBtn)
         header.addView(doneBtn)
         root.addView(header)
@@ -303,7 +297,8 @@ class ControlCenterDialog(
             }
         }
 
-        val tabTitles = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists", "Removed")
+        val tabTitles = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists")
+        val tabViewCache = HashMap<Int, LinearLayout>()
         val tabBtns = mutableListOf<TextView>()
 
         fun applyWindowModeLayout(animateTransition: Boolean) {
@@ -447,8 +442,11 @@ class ControlCenterDialog(
             }
         }
 
-        lateinit var render: (slideDir: Int) -> Unit
-        render = { slideDir ->
+        lateinit var render: (slideDir: Int, forceRebuild: Boolean) -> Unit
+        render = { slideDir, forceRebuild ->
+            if (forceRebuild) {
+                tabViewCache.clear()
+            }
             UiKit.syncTheme(context, app.prefs)
             val accent = app.prefs.accent.hex
             val soft = app.prefs.accent.softHex
@@ -458,7 +456,7 @@ class ControlCenterDialog(
                 UiKit.BG_SURFACE,
                 20,
                 if (app.prefs.settingsFloatingMode) accent else UiKit.BORDER_SUBTLE,
-                if (app.prefs.settingsFloatingMode) 1 else 1
+                1
             )
             titleTv.setTextColor(UiKit.TEXT_PRIMARY)
             modeSubtitle.setTextColor(UiKit.TEXT_MUTED)
@@ -466,20 +464,8 @@ class ControlCenterDialog(
             doneBtn.setTextColor(UiKit.TEXT_SECONDARY)
             tabRow.background = UiKit.roundedBg(context, UiKit.BG_BASE, 11, UiKit.BORDER_LIGHT)
 
-            declutterBtn.setImageDrawable(
-                UiKit.iconDrawable("eye_off", if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.TEXT_SECONDARY)
-            )
-            declutterBtn.background = UiKit.roundedBg(
-                context,
-                if (isCustomizeRemoveMode) Color.parseColor("#24E11D48") else UiKit.BG_CARD,
-                9,
-                if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.BORDER_LIGHT
-            )
-
-            val removedCount = app.prefs.getRemovedSettings().size
             tabBtns.forEachIndexed { idx, tv ->
-                val baseTitle = tabTitles[idx]
-                tv.text = if (idx == 5 && removedCount > 0) "$baseTitle ($removedCount)" else baseTitle
+                tv.text = tabTitles[idx]
                 if (idx == selectedTab) {
                     tv.setTextColor(accent)
                     tv.background = UiKit.roundedBg(context, soft, 8)
@@ -489,28 +475,32 @@ class ControlCenterDialog(
                 }
             }
 
-            extensionsAnchorView = null
-            body.removeAllViews()
-            when (selectedTab) {
-                0 -> renderPrivacy(body, accent) { render(0) }
-                1 -> renderDesign(body, bodyScroll, accent) { render(0) }
-                2 -> renderProfiles(body, accent) { render(0) }
-                3 -> renderLibrary(body, accent) { render(0) }
-                4 -> renderBlocklists(body, accent) { render(0) }
-                5 -> renderRemoved(body, accent) { render(0) }
+            val tabContainer = tabViewCache.getOrPut(selectedTab) {
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                }.also { container ->
+                    if (selectedTab == 1) extensionsAnchorView = null
+                    val invalidateAndRefresh = { render(0, true) }
+                    when (selectedTab) {
+                        0 -> renderPrivacy(container, accent, invalidateAndRefresh)
+                        1 -> renderDesign(container, bodyScroll, accent, invalidateAndRefresh)
+                        2 -> renderProfiles(container, accent, invalidateAndRefresh)
+                        3 -> renderLibrary(container, accent, invalidateAndRefresh)
+                        4 -> renderBlocklists(container, accent, invalidateAndRefresh)
+                    }
+                }
+            }
+            if (body.childCount != 1 || body.getChildAt(0) !== tabContainer) {
+                body.removeAllViews()
+                (tabContainer.parent as? ViewGroup)?.removeView(tabContainer)
+                body.addView(tabContainer)
             }
             if (slideDir != 0) {
                 AnimKit.animateSectionSlide(bodyScroll, slideDir)
-            }
-        }
-
-        declutterBtn.setOnClickListener {
-            AnimKit.animateTap(it) {
-                isCustomizeRemoveMode = !isCustomizeRemoveMode
-                render(0)
-                if (isCustomizeRemoveMode) {
-                    SlideNotice.show(context, "Tap any X to move setting to Removed", "eye_off")
-                }
             }
         }
 
@@ -519,7 +509,7 @@ class ControlCenterDialog(
                 app.prefs.settingsFloatingMode = !app.prefs.settingsFloatingMode
                 app.prefs.syncCurrentToActiveProfile()
                 applyWindowModeLayout(animateTransition = true)
-                render(0)
+                render(0, true)
                 SlideNotice.show(
                     context,
                     if (app.prefs.settingsFloatingMode) "Floating window active — interact live behind" else "Switched to standard settings",
@@ -541,7 +531,7 @@ class ControlCenterDialog(
                         val dir = if (idx > selectedTab) 1 else -1
                         selectedTab = idx
                         bodyScroll.scrollTo(0, 0)
-                        render(dir)
+                        render(dir, false)
                     }
                 }
             }
@@ -558,7 +548,7 @@ class ControlCenterDialog(
         overlayHost.addView(panelWrap)
 
         applyWindowModeLayout(animateTransition = false)
-        render(0)
+        render(0, true)
         onVisibilityChanged(true)
 
         if (!app.prefs.settingsFloatingMode) {
@@ -577,69 +567,24 @@ class ControlCenterDialog(
         }
     }
 
-    /**
-     * Wraps any removable setting block so long-pressing it (or tapping X in Declutter mode)
-     * smoothly animates it out and moves it into the dedicated Removed section.
-     */
     private fun addRemovableSetting(
         parent: LinearLayout,
-        key: String,
+        @Suppress("UNUSED_PARAMETER") key: String,
         content: View,
-        refresh: () -> Unit
+        @Suppress("UNUSED_PARAMETER") refresh: () -> Unit
     ): Boolean {
-        if (app.prefs.isSettingRemoved(key)) return false
-        val meta = SETTING_REGISTRY.firstOrNull { it.key == key }
-        val wrapper = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        wrapper.addView(content)
-
-        fun triggerRemove() {
-            AnimKit.animateViewRemove(wrapper) {
-                app.prefs.removeSetting(key)
-                app.prefs.syncCurrentToActiveProfile()
-                refresh()
-                SlideNotice.show(context, "Moved \"${meta?.title ?: "Setting"}\" to Removed", "eye_off")
-            }
-        }
-
-        content.setOnLongClickListener {
-            triggerRemove()
-            true
-        }
-
-        if (isCustomizeRemoveMode) {
-            val removePill = ImageView(context).apply {
-                setImageDrawable(UiKit.iconDrawable("close", Color.WHITE))
-                background = UiKit.roundedBg(context, UiKit.COLOR_DANGER, 11)
-                setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
-                layoutParams = FrameLayout.LayoutParams(
-                    UiKit.dp(context, 22),
-                    UiKit.dp(context, 22),
-                    Gravity.TOP or Gravity.END
-                ).apply {
-                    setMargins(0, UiKit.dp(context, 4), UiKit.dp(context, 4), 0)
-                }
-                setOnClickListener { triggerRemove() }
-            }
-            wrapper.addView(removePill)
-        }
-        parent.addView(wrapper)
+        parent.addView(content)
         return true
     }
 
     private fun addRemovableGroupRow(
         group: LinearLayout,
-        key: String,
+        @Suppress("UNUSED_PARAMETER") key: String,
         row: View,
-        refresh: () -> Unit
+        @Suppress("UNUSED_PARAMETER") refresh: () -> Unit
     ) {
-        if (app.prefs.isSettingRemoved(key)) return
         if (group.childCount > 0) group.addView(UiKit.divider(context, 12))
-        addRemovableSetting(group, key, row, refresh)
+        group.addView(row)
     }
 
     // ==================== 0. PRIVACY ====================
@@ -708,7 +653,7 @@ class ControlCenterDialog(
             body.addView(startupGroup)
         }
 
-        if (!app.prefs.isSettingRemoved("privacy.presets")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Setup"))
             val presetRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -910,10 +855,7 @@ class ControlCenterDialog(
         }
         body.addView(permCard)
 
-        if (UiKit.showDescriptions) {
-            body.addView(UiKit.spacer(context, 8))
-            body.addView(UiKit.label(context, "Long-press any setting or tap the eye icon above to move it into Removed.", 11f, UiKit.TEXT_MUTED))
-        }
+
     }
 
     // ==================== 1. DESIGN ====================
@@ -960,7 +902,7 @@ class ControlCenterDialog(
         }
 
         // In-App Notifications
-        if (!app.prefs.isSettingRemoved("design.notifications")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Notifications"))
             val noticeGroup = UiKit.groupCard(context)
             noticeGroup.addView(UiKit.toggleRow(
@@ -1065,7 +1007,7 @@ class ControlCenterDialog(
         }
 
         // Home Screen Editing Sidebar & Reset
-        if (!app.prefs.isSettingRemoved("design.home_placement")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Home Screen"))
             val placeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             placeRow.addView(UiKit.pillButton(context, "Customize home", soft, accent) {
@@ -1099,7 +1041,7 @@ class ControlCenterDialog(
         }
 
         // Theme Mode
-        if (!app.prefs.isSettingRemoved("design.theme")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Color Theme"))
             val themeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             ThemeMode.values().forEachIndexed { idx, mode ->
@@ -1131,7 +1073,7 @@ class ControlCenterDialog(
         }
 
         // Control Size / Spacing
-        if (!app.prefs.isSettingRemoved("design.density")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Control Size"))
             val densityRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             UiDensity.values().forEachIndexed { idx, d ->
@@ -1157,7 +1099,7 @@ class ControlCenterDialog(
         }
 
         // Icon Style & Side Menu
-        if (!app.prefs.isSettingRemoved("design.icons_menu")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Icons & Side Menu"))
             val iconCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val iconThemeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1207,7 +1149,7 @@ class ControlCenterDialog(
         }
 
         // Home Wallpaper
-        if (!app.prefs.isSettingRemoved("design.wallpaper")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Home Wallpaper"))
             val wpScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val wpRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1232,13 +1174,22 @@ class ControlCenterDialog(
                 }
             }
             if (hasCustom) {
-                val bmp = UiKit.getFileThumb(app.prefs.customWallpaperFile())
+                val customFile = app.prefs.customWallpaperFile()
+                val cached = UiKit.getCachedFileThumb(customFile)
                 val thumb = ImageView(context).apply {
-                    if (bmp != null) setImageBitmap(bmp) else setImageDrawable(UiKit.iconDrawable("upload", accent))
+                    if (cached != null) setImageBitmap(cached) else setImageDrawable(UiKit.iconDrawable("upload", accent))
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     layoutParams = LinearLayout.LayoutParams(thumbW, thumbH)
                     clipToOutline = true
                     background = UiKit.roundedBg(context, UiKit.BG_BASE, 9)
+                }
+                if (cached == null) {
+                    thumbExecutor.execute {
+                        val decoded = UiKit.getFileThumb(customFile)
+                        if (decoded != null) {
+                            uiHandler.post { if (!decoded.isRecycled) thumb.setImageBitmap(decoded) }
+                        }
+                    }
                 }
                 uploadCard.addView(thumb)
             } else {
@@ -1283,13 +1234,22 @@ class ControlCenterDialog(
                         SlideNotice.show(context, "Wallpaper: ${wp.label}", "wallpaper")
                     }
                 }
+                val cachedWp = UiKit.getCachedWallpaperThumb(wp.drawableRes)
                 val thumb = ImageView(context).apply {
-                    val bmp = UiKit.getWallpaperThumb(context, wp.drawableRes)
-                    if (bmp != null) setImageBitmap(bmp) else setImageResource(wp.drawableRes)
+                    if (cachedWp != null) setImageBitmap(cachedWp)
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     layoutParams = LinearLayout.LayoutParams(thumbW, thumbH)
                     clipToOutline = true
                     background = UiKit.roundedBg(context, UiKit.BG_BASE, 9)
+                }
+                if (cachedWp == null) {
+                    val resId = wp.drawableRes
+                    thumbExecutor.execute {
+                        val decoded = UiKit.getWallpaperThumb(context, resId)
+                        if (decoded != null) {
+                            uiHandler.post { if (!decoded.isRecycled) thumb.setImageBitmap(decoded) }
+                        }
+                    }
                 }
                 card.addView(thumb)
                 card.addView(UiKit.label(context, wp.label, 10f, if (selected) accent else UiKit.TEXT_SECONDARY, bold = selected).apply {
@@ -1307,7 +1267,7 @@ class ControlCenterDialog(
         }
 
         // Accent Colors
-        if (!app.prefs.isSettingRemoved("design.accent")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Accent Color"))
             val accScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val accRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1339,7 +1299,7 @@ class ControlCenterDialog(
         }
 
         // App Launcher Icons
-        if (!app.prefs.isSettingRemoved("design.app_icon")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "App Icon"))
             val iconScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val iconRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1371,7 +1331,7 @@ class ControlCenterDialog(
         }
 
         // Toolbar Buttons
-        if (!app.prefs.isSettingRemoved("design.toolbar")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Toolbar"))
             val barGroup = UiKit.groupCard(context)
             fun addBarToggle(title: String, sub: String, cur: Boolean, onSet: (Boolean) -> Unit) {
@@ -1395,7 +1355,7 @@ class ControlCenterDialog(
         }
 
         // Search Engine
-        if (!app.prefs.isSettingRemoved("design.search_engine")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Search Engine"))
             val engWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val enabledProviders = app.prefs.enabledSearchProviders()
@@ -1569,7 +1529,7 @@ class ControlCenterDialog(
         }
 
         // Extensions
-        if (!app.prefs.isSettingRemoved("design.extensions")) {
+        if (true) {
             val extHeader = UiKit.sectionHeader(context, "Extensions")
             extensionsAnchorView = extHeader
             body.addView(extHeader)
@@ -1932,7 +1892,7 @@ class ControlCenterDialog(
     private fun findMatchingExtension(item: AddonCatalogItem, installedList: List<WebExtension>): WebExtension? {
         installedList.firstOrNull { it.id.equals(item.id, ignoreCase = true) }?.let { return it }
         installedList.firstOrNull { ext ->
-            val n = ext.metaData?.name?.lowercase() ?: ""
+            val n = ext.metaData.name?.lowercase() ?: ""
             n.contains(item.matchKeyword) || ext.id.lowercase().contains(item.matchKeyword)
         }?.let { return it }
         return app.installedExtensionsCache[item.id.lowercase()]
@@ -2329,7 +2289,7 @@ class ControlCenterDialog(
         }
 
         var customInput: android.widget.EditText? = null
-        if (!app.prefs.isSettingRemoved("blocklists.custom_url")) {
+        if (true) {
             body.addView(UiKit.sectionHeader(context, "Custom List URL"))
             customInput = UiKit.styledEditText(context, "https://raw.githubusercontent.com/...", app.prefs.customRepoUrl)
             addRemovableSetting(body, "blocklists.custom_url", customInput, refresh)

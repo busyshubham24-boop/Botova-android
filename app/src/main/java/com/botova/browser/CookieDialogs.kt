@@ -121,15 +121,31 @@ object CookieDialogs {
             title = "Clear cookies for $cleanHost",
             subtitle = "Signs you out of $cleanHost while keeping cached assets."
         ) {
-            CookieStorageHelper.clearHostCookies(app.geckoRuntime, cleanHost) { ok ->
-                modalRef?.dismiss()
-                if (ok) {
-                    tab.session?.reload()
-                    SlideNotice.show(context, "Cleared cookies for $cleanHost", "check")
-                } else {
-                    SlideNotice.show(context, "Could not clear cookies for $cleanHost", "close", UiKit.COLOR_DANGER)
+            val confirmMsg = UiKit.label(
+                context,
+                "Delete cookies and active sign-in sessions for $cleanHost? You will need to sign in again on this site.",
+                13f,
+                UiKit.TEXT_SECONDARY
+            )
+            UiKit.showModalDialog(
+                context = context,
+                title = "Clear cookies for $cleanHost?",
+                content = confirmMsg,
+                positiveText = "Clear cookies",
+                negativeText = "Cancel",
+                accentColor = UiKit.COLOR_WARN,
+                onPositive = {
+                    CookieStorageHelper.clearHostCookies(app.geckoRuntime, cleanHost) { ok ->
+                        modalRef?.dismiss()
+                        if (ok) {
+                            tab.session?.reload()
+                            SlideNotice.show(context, "Cleared cookies for $cleanHost", "check")
+                        } else {
+                            SlideNotice.show(context, "Could not clear cookies for $cleanHost", "close", UiKit.COLOR_DANGER)
+                        }
+                    }
                 }
-            }
+            )
         }
 
         addActionRow(
