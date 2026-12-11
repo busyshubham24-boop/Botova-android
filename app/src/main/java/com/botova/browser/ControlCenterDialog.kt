@@ -674,7 +674,7 @@ class ControlCenterDialog(
             }, refresh
         )
         addRemovableGroupRow(shieldGroup, "privacy.nsfw",
-            UiKit.toggleRow(context, "Block adult content", "Blocks known adult domains and applies provider SafeSearch where supported", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
+            UiKit.toggleRow(context, "Block adult content", "Extra local domain filter (not a guarantee of complete classification) plus provider SafeSearch where supported", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
                 onNsfwChanged(it)
             }, refresh
         )
@@ -1294,35 +1294,172 @@ class ControlCenterDialog(
         if (!app.prefs.isSettingRemoved("design.search_engine")) {
             body.addView(UiKit.sectionHeader(context, "Search Engine"))
             val engWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val enabledProviders = app.prefs.enabledSearchProviders()
+            val activeProvider = app.prefs.activeSearchProvider
+
             val engScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val engRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            SearchEngine.values().forEach { eng ->
-                val sel = app.prefs.searchEngine == eng
+            enabledProviders.forEach { provider ->
+                val sel = activeProvider.id == provider.id
                 engRow.addView(UiKit.pillButton(
-                    context, eng.label,
+                    context, provider.displayName,
                     if (sel) soft else UiKit.BG_CARD,
                     if (sel) accent else UiKit.TEXT_SECONDARY,
                     if (sel) accent else UiKit.BORDER_LIGHT
                 ) {
-                    app.prefs.searchEngine = eng
+                    app.prefs.activeSearchProviderId = provider.id
                     onThemeOrLayoutChanged()
                     refresh()
-                    SlideNotice.show(context, "Search engine: ${eng.label}", "search")
+                    SlideNotice.show(context, "Search engine: ${provider.displayName}", "search")
                 })
                 engRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
             }
             engScroll.addView(engRow)
             engWrap.addView(engScroll)
-            if (app.prefs.searchEngine == SearchEngine.CUSTOM) {
-                engWrap.addView(UiKit.spacer(context, 8))
-                val customEng = UiKit.styledEditText(context, "https://searx.be/search?q=", app.prefs.customSearchUrl)
-                engWrap.addView(customEng)
-                engWrap.addView(UiKit.spacer(context, 6))
-                engWrap.addView(UiKit.pillButton(context, "Save search URL", soft, accent) {
-                    app.prefs.customSearchUrl = customEng.text.toString().trim()
-                    SlideNotice.show(context, "Custom search engine saved", "check")
+            engWrap.addView(UiKit.spacer(context, 8))
+
+            // Active provider summary + honest capability reporting
+            val capCard = UiKit.groupCard(context).apply {
+                setPadding(UiKit.dp(context, 12), UiKit.dp(context, 10), UiKit.dp(context, 12), UiKit.dp(context, 10))
+            }
+            capCard.addView(UiKit.label(context, "${activeProvider.displayName} — ${activeProvider.description}", 12f, UiKit.TEXT_PRIMARY, bold = true))
+            val safeStatus = when {
+                activeProvider.supportsSafeSearch && app.prefs.nsfwFilterEnabled ->
+                    "Provider SafeSearch: Active (plus local domain filter)"
+                activeProvider.supportsSafeSearch ->
+                    "Provider SafeSearch: Supported (turns on with Adult Content Filter)"
+                else ->
+                    "Provider SafeSearch: Not supported via URL (local domain filter only)"
+            }
+            val suggestStatus = when {
+                !app.prefs.searchSuggestionsEnabled -> "Suggestions: Off (local-only mode)"
+                activeProvider.supportsSuggestions -> "Suggestions: Sends partial queries to ${activeProvider.displayName} (disabled in Private tabs)"
+                else -> "Suggestions: Not supported by ${activeProvider.displayName}"
+            }
+            capCard.addView(UiKit.label(context, safeStatus, 11.5f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(0, UiKit.dp(context, 4), 0, 0)
+            })
+            capCard.addView(UiKit.label(context, suggestStatus, 11.5f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(0, UiKit.dp(context, 2), 0, 0)
+            })
+            engWrap.addView(capCard)
+            engWrap.addView(UiKit.spacer(context, 8))
+
+            // Opt-in remote search suggestions toggle
+            val suggestSubtitle = if (activeProvider.supportsSuggestions) {
+                "Sends partial queries to ${activeProvider.displayName} while typing. Off in Private tabs."
+            } else {
+                "Local-only when off. ${activeProvider.displayName} does not provide a suggestion endpoint."
+            }
+            engWrap.addView(
+                UiKit.toggleRow(
+                    context,
+                    "Search suggestions (opt-in)",
+                    suggestSubtitle,
+                    app.prefs.searchSuggestionsEnabled,
+                    accent
+                ) { enabledNow ->
+                    app.prefs.searchSuggestionsEnabled = enabledNow
+                    refresh()
+                    SlideNotice.show(
+                        context,
+                        if (enabledNow) "Suggestions on (${activeProvider.displayName})" else "Suggestions off (local-only)",
+                        "search"
+                    )
+                }
+            )
+            engWrap.addView(UiKit.spacer(context, 8))
+
+            // Custom search engines CRUD + Manage built-in providers button row
+            val actionsRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            actionsRow.addView(UiKit.pillButton(context, "+ Add custom engine", soft, accent, accent) {
+                SearchEngineDialogs.showCustomProviderEditor(context, app, existing = null) {
                     onThemeOrLayoutChanged()
-                })
+                    refresh()
+                }
+            })
+            actionsRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 8), 1) })
+            actionsRow.addView(UiKit.pillButton(context, "Manage engines", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) {
+                val mgrWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                val mgrScroll = ScrollView(context).apply {
+                    isVerticalScrollBarEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(context, 340))
+                }
+                val mgrCard = UiKit.groupCard(context)
+                SearchProviderRegistry.BUILT_IN_PROVIDERS.forEachIndexed { idx, p ->
+                    if (idx > 0) mgrCard.addView(UiKit.divider(context, 12))
+                    val isEnabled = p.id !in app.prefs.disabledSearchProviderIds
+                    mgrCard.addView(
+                        UiKit.toggleRow(
+                            context,
+                            p.displayName,
+                            p.description,
+                            isEnabled,
+                            accent,
+                            grouped = true
+                        ) { next ->
+                            val ok = app.prefs.setBuiltInSearchProviderEnabled(p.id, next)
+                            if (!ok) {
+                                SlideNotice.show(context, "Keep at least one search engine enabled", "close", UiKit.COLOR_WARN)
+                            }
+                            onThemeOrLayoutChanged()
+                            refresh()
+                        }
+                    )
+                }
+                mgrScroll.addView(mgrCard)
+                mgrWrap.addView(mgrScroll)
+                UiKit.showModalDialog(
+                    context = context,
+                    title = "Manage built-in engines",
+                    content = mgrWrap,
+                    positiveText = "Done",
+                    accentColor = accent
+                )
+            })
+            engWrap.addView(actionsRow)
+
+            // Saved custom search providers list (Edit / Delete)
+            val customList = app.prefs.customSearchProviders
+            if (customList.isNotEmpty()) {
+                engWrap.addView(UiKit.spacer(context, 8))
+                val customCard = UiKit.groupCard(context)
+                customList.forEachIndexed { idx, cp ->
+                    if (idx > 0) customCard.addView(UiKit.divider(context, 12))
+                    val cRow = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(UiKit.dp(context, 12), UiKit.dp(context, 9), UiKit.dp(context, 10), UiKit.dp(context, 9))
+                    }
+                    val cInfo = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    cInfo.addView(UiKit.label(context, cp.displayName, 13f, UiKit.TEXT_PRIMARY, bold = true))
+                    cInfo.addView(UiKit.label(context, cp.queryTemplate, 11f, UiKit.TEXT_SECONDARY).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    cRow.addView(cInfo)
+                    cRow.addView(UiKit.pillButton(context, "Edit", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) {
+                        SearchEngineDialogs.showCustomProviderEditor(context, app, existing = cp) {
+                            onThemeOrLayoutChanged()
+                            refresh()
+                        }
+                    })
+                    cRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+                    cRow.addView(UiKit.pillButton(context, "Delete", UiKit.BG_CARD, UiKit.COLOR_DANGER, UiKit.BORDER_LIGHT) {
+                        app.prefs.deleteCustomSearchProvider(cp.id)
+                        onThemeOrLayoutChanged()
+                        refresh()
+                        SlideNotice.show(context, "Deleted ${cp.displayName}", "trash")
+                    })
+                    customCard.addView(cRow)
+                }
+                engWrap.addView(customCard)
             }
             addRemovableSetting(body, "design.search_engine", engWrap, refresh)
         }

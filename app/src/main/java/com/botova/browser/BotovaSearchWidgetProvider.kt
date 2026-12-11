@@ -40,7 +40,7 @@ class BotovaSearchWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_botova_search)
 
             val prefs = try { PrefsManager(context.applicationContext) } catch (_: Exception) { null }
-            val engineName = prefs?.searchEngine?.label ?: "Privately"
+            val engineName = prefs?.activeSearchProvider?.displayName ?: "Privately"
             views.setTextViewText(R.id.widget_search_hint, "Search with $engineName")
 
             views.setOnClickPendingIntent(

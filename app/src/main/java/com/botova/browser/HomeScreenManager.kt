@@ -218,7 +218,7 @@ class HomeScreenManager(
         val widgetSig = widgets.joinToString(",") { "${it.id}:${it.enabled}:${"%.3f".format(it.xFrac)}:${"%.3f".format(it.yFrac)}" }
         val shortcutSig = shortcuts.joinToString(",") { "${it.id}:${it.title}:${"%.3f".format(it.xFrac)}:${"%.3f".format(it.yFrac)}" }
         val mediaActive = isMediaPlaybackActive()
-        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.searchEngine.id}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
+        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.activeSearchProvider.id}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
         if (!forceRebuild && key == builtKey && homeCanvas.childCount > 0) {
             refreshStatsAndClock()
             return
@@ -430,7 +430,7 @@ class HomeScreenManager(
             }
         })
         val input = EditText(context).apply {
-            hint = if (app.prefs.privateSearchMode) "Private search · ${app.prefs.searchEngine.label}" else "Search with ${app.prefs.searchEngine.label}"
+            hint = if (app.prefs.privateSearchMode) "Private search · ${app.prefs.activeSearchProvider.displayName}" else "Search with ${app.prefs.activeSearchProvider.displayName}"
             setHintTextColor(UiKit.TEXT_SECONDARY)
             setTextColor(UiKit.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -529,7 +529,7 @@ class HomeScreenManager(
                     marginEnd = UiKit.dp(context, 7)
                 }
             })
-            addView(UiKit.label(context, app.prefs.searchEngine.label, 12.5f, UiKit.TEXT_PRIMARY, bold = true))
+            addView(UiKit.label(context, app.prefs.activeSearchProvider.displayName, 12.5f, UiKit.TEXT_PRIMARY, bold = true))
         }
     }
 

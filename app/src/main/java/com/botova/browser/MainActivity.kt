@@ -82,6 +82,11 @@ class MainActivity : Activity() {
     private lateinit var urlInput: EditText
     private lateinit var hideBarBtn: ImageView
     private lateinit var progressBar: ProgressBar
+    private lateinit var suggestionsPanel: LinearLayout
+    private lateinit var suggestionsHeaderTv: TextView
+    private lateinit var suggestionsEnginePill: TextView
+    private lateinit var suggestionsListContainer: LinearLayout
+    private val searchSuggestionClient = SearchSuggestionClient()
 
     private lateinit var backBtn: ImageView
     private lateinit var reloadBtn: ImageView
@@ -224,6 +229,7 @@ class MainActivity : Activity() {
         app.shieldBridge.onBlockedHit = null
         app.nsfwGuardBridge.onNsfwBlocked = null
         app.shieldBridge.onRulesSyncedToEngine = null
+        searchSuggestionClient.shutdown()
         homeManager.destroy()
         try {
             if (geckoView.session != null) {
@@ -556,6 +562,13 @@ class MainActivity : Activity() {
         urlInput.setTextColor(UiKit.TEXT_PRIMARY)
         urlInput.setHintTextColor(UiKit.TEXT_SECONDARY)
         findBar.setBackgroundColor(UiKit.BG_BAR)
+        if (::suggestionsPanel.isInitialized) {
+            suggestionsPanel.setBackgroundColor(UiKit.BG_BAR)
+            suggestionsHeaderTv.setTextColor(UiKit.TEXT_SECONDARY)
+            suggestionsEnginePill.setTextColor(app.prefs.accent.hex)
+            suggestionsEnginePill.background = UiKit.roundedBg(this, app.prefs.accent.softHex, 10, app.prefs.accent.hex)
+            suggestionsEnginePill.text = "Engine: ${app.prefs.activeSearchProvider.displayName}"
+        }
         findInput.setTextColor(UiKit.TEXT_PRIMARY)
         findInput.setHintTextColor(UiKit.TEXT_MUTED)
         findInput.background = UiKit.roundedBg(this, UiKit.BG_CARD, 11, UiKit.BORDER_LIGHT)
@@ -731,6 +744,7 @@ class MainActivity : Activity() {
         )
 
         omnibarContainer = buildOmnibar()
+        suggestionsPanel = buildSuggestionsPanel()
         assembleLayoutOrder()
 
         overlayHost = FrameLayout(this).apply {
@@ -962,10 +976,12 @@ class MainActivity : Activity() {
             rootLayout.addView(viewportContainer)
             rootLayout.addView(devToolsSheet.root)
             rootLayout.addView(progressBar)
+            rootLayout.addView(suggestionsPanel)
             rootLayout.addView(omnibarContainer)
         } else {
             rootLayout.addView(omnibarContainer)
             rootLayout.addView(progressBar)
+            rootLayout.addView(suggestionsPanel)
             rootLayout.addView(findBar)
             rootLayout.addView(viewportContainer)
             rootLayout.addView(devToolsSheet.root)
@@ -1028,10 +1044,27 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                    hideAddressBarSuggestions()
                     navigateInput(text.toString())
                     true
                 } else false
             }
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    showFocusedAddressBarHelper(text?.toString().orEmpty())
+                } else {
+                    hideAddressBarSuggestions()
+                }
+            }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    if (hasFocus()) {
+                        showFocusedAddressBarHelper(s?.toString().orEmpty())
+                    }
+                }
+            })
         }
 
         hideBarBtn = ImageView(this).apply {
@@ -1286,44 +1319,119 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun showQuickSearchEnginePicker() {
-        val engines = SearchEngine.values().filter { it != SearchEngine.CUSTOM }
-        val group = UiKit.groupCard(this)
+    private fun buildSuggestionsPanel(): LinearLayout {
         val accent = app.prefs.accent.hex
-        var modal: android.app.Dialog? = null
-        engines.forEachIndexed { idx, eng ->
-            if (idx > 0) group.addView(UiKit.divider(this, 12))
-            val selected = app.prefs.searchEngine == eng
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 11), UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 11))
-                setOnClickListener {
-                    app.prefs.searchEngine = eng
-                    homeManager.refresh(forceRebuild = true)
-                    updateNativeSearchWidgets()
-                    modal?.dismiss()
-                    SlideNotice.show(this@MainActivity, "Search engine: ${eng.label}", "search")
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiKit.BG_BAR)
+            visibility = View.GONE
+            setPadding(UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        suggestionsHeaderTv = UiKit.label(this, "Local-only search", 11.5f, UiKit.TEXT_SECONDARY).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        suggestionsEnginePill = UiKit.label(this, "Engine: ${app.prefs.activeSearchProvider.displayName}", 11.5f, accent, bold = true).apply {
+            background = UiKit.roundedBg(this@MainActivity, app.prefs.accent.softHex, 10, accent)
+            setPadding(UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 4))
+            setOnClickListener {
+                hideKeyboard()
+                showQuickSearchEnginePicker()
+            }
+        }
+        headerRow.addView(suggestionsHeaderTv)
+        headerRow.addView(suggestionsEnginePill)
+        panel.addView(headerRow)
+
+        suggestionsListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        panel.addView(suggestionsListContainer)
+        return panel
+    }
+
+    private fun showFocusedAddressBarHelper(rawText: String) {
+        if (!::suggestionsPanel.isInitialized) return
+        val provider = app.prefs.activeSearchProvider
+        val activeTab = app.tabManager.getActiveTab()
+        val isPrivateCtx = activeTab?.isPrivate == true || app.prefs.privateSearchMode
+        val suggestionsOn = app.prefs.searchSuggestionsEnabled
+
+        suggestionsEnginePill.text = "Engine: ${provider.displayName}"
+        suggestionsHeaderTv.text = when {
+            isPrivateCtx -> "Private mode · no remote suggestions"
+            !suggestionsOn -> "Local-only search (suggestions off)"
+            !provider.supportsSuggestions -> "${provider.displayName} does not support suggestions"
+            else -> "Suggestions via ${provider.displayName}"
+        }
+        suggestionsPanel.visibility = View.VISIBLE
+
+        searchSuggestionClient.requestSuggestions(
+            provider = provider,
+            rawInput = rawText,
+            suggestionsEnabled = suggestionsOn,
+            isPrivateContext = isPrivateCtx
+        ) { providerName, items ->
+            if (!urlInput.hasFocus()) {
+                hideAddressBarSuggestions()
+                return@requestSuggestions
+            }
+            suggestionsListContainer.removeAllViews()
+            if (items.isNotEmpty()) {
+                suggestionsHeaderTv.text = "Suggestions via $providerName"
+                items.forEachIndexed { idx, suggestion ->
+                    if (idx > 0) suggestionsListContainer.addView(UiKit.divider(this@MainActivity, 4))
+                    val row = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 8))
+                        setOnClickListener {
+                            hideAddressBarSuggestions()
+                            urlInput.setText(suggestion)
+                            urlInput.clearFocus()
+                            navigateInput(suggestion)
+                        }
+                    }
+                    row.addView(ImageView(this@MainActivity).apply {
+                        setImageDrawable(UiKit.iconDrawable("search", UiKit.TEXT_SECONDARY))
+                        layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 15), UiKit.dp(this@MainActivity, 15)).apply {
+                            marginEnd = UiKit.dp(this@MainActivity, 9)
+                        }
+                    })
+                    row.addView(UiKit.label(this@MainActivity, suggestion, 13.5f, UiKit.TEXT_PRIMARY).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    suggestionsListContainer.addView(row)
                 }
             }
-            row.addView(UiKit.label(this, eng.label, 13.5f, if (selected) accent else UiKit.TEXT_PRIMARY, bold = selected).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            if (selected) {
-                row.addView(ImageView(this).apply {
-                    setImageDrawable(UiKit.iconDrawable("check", accent))
-                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 16), UiKit.dp(this@MainActivity, 16))
-                })
-            }
-            group.addView(row)
         }
-        modal = UiKit.showModalDialog(
-            context = this,
-            title = "Search engine",
-            content = group,
-            positiveText = "Close",
-            accentColor = accent
-        )
+    }
+
+    private fun hideAddressBarSuggestions() {
+        searchSuggestionClient.cancel()
+        if (::suggestionsPanel.isInitialized) {
+            suggestionsListContainer.removeAllViews()
+            suggestionsPanel.visibility = View.GONE
+        }
+    }
+
+    private fun showQuickSearchEnginePicker() {
+        SearchEngineDialogs.showProviderPicker(this, app) {
+            homeManager.refresh(forceRebuild = true)
+            updateNativeSearchWidgets()
+            updateChrome()
+            if (::suggestionsEnginePill.isInitialized) {
+                suggestionsEnginePill.text = "Engine: ${app.prefs.activeSearchProvider.displayName}"
+            }
+        }
     }
 
     private fun captureActiveThumbnail(onDone: (() -> Unit)? = null) {
@@ -2119,15 +2227,16 @@ class MainActivity : Activity() {
     }
 
     private fun navigateInput(rawInput: String) {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return
+        hideAddressBarSuggestions()
+        val action = AddressInputClassifier.classify(rawInput)
+        if (action is AddressInputAction.Empty) return
         hideKeyboard()
         if (homeManager.isEditing) homeManager.exitEditMode()
 
-        val rawTarget = when {
-            trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("about:") -> trimmed
-            !trimmed.contains(" ") && trimmed.contains(".") -> "https://$trimmed"
-            else -> app.prefs.resolveSearchUrl(Uri.encode(trimmed))
+        val rawTarget = when (action) {
+            is AddressInputAction.Navigate -> action.url
+            is AddressInputAction.Search -> app.prefs.resolveRawSearchUrl(action.query) ?: return
+            AddressInputAction.Empty -> return
         }
         val cleaned = if (app.prefs.stripTrackingParams && NativeCore.isLoaded) {
             NativeCore.stripUrlParams(rawTarget)
@@ -2210,7 +2319,7 @@ class MainActivity : Activity() {
         val isDevOpen = devToolsSheet.root.visibility == View.VISIBLE
         val isPriv = tab?.isPrivate == true
         val isLoadingNow = tab?.isLoading == true && !isHome
-        urlInput.hint = BrowserUiLabels.addressBarHint(app.prefs.searchEngine.label, isPriv)
+        urlInput.hint = BrowserUiLabels.addressBarHint(app.prefs.activeSearchProvider.displayName, isPriv)
         val hostNow = extractHost(tab?.url ?: "")
         val pausedNow = hostNow.isNotEmpty() && app.prefs.getPausedHosts().contains(hostNow.lowercase())
         UiKit.setA11yLabel(shieldIconView, BrowserUiLabels.shieldAccessibilityLabel(tab?.url, app.prefs.adBlockEnabled, pausedNow))
