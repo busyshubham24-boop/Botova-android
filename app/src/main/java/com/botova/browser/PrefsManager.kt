@@ -280,8 +280,33 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getString("selected_preset", "everyday") ?: "everyday"
         set(v) = prefs.edit().putString("selected_preset", v).apply()
 
+    var cookiePolicy: CookiePolicy
+        get() = CookiePolicy.fromId(prefs.getString("cookie_policy_v1", null) ?: CookiePolicy.defaultForPreset(selectedPresetId).id)
+        set(v) = prefs.edit().putString("cookie_policy_v1", v.id).apply()
+
+    fun getCookieCompatHosts(): Set<String> =
+        prefs.getStringSet("cookie_compat_hosts", emptySet())?.toSet() ?: emptySet()
+
+    fun isCookieCompatHost(host: String): Boolean {
+        val key = CookieStorageHelper.normalizeHost(host)
+        return key.isNotEmpty() && getCookieCompatHosts().contains(key)
+    }
+
+    fun setCookieCompatHost(host: String, enabled: Boolean) {
+        val key = CookieStorageHelper.normalizeHost(host)
+        if (key.isEmpty()) return
+        val set = getCookieCompatHosts().toMutableSet()
+        if (enabled) set.add(key) else set.remove(key)
+        prefs.edit().putStringSet("cookie_compat_hosts", set).apply()
+    }
+
+    fun clearCookieCompatHosts() {
+        prefs.edit().remove("cookie_compat_hosts").apply()
+    }
+
     fun applyPreset(presetId: String) {
         selectedPresetId = presetId
+        cookiePolicy = CookiePolicy.defaultForPreset(presetId)
         when (presetId) {
             "privacy" -> {
                 adBlockEnabled = true

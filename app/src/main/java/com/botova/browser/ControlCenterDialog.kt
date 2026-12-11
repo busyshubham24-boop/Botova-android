@@ -737,6 +737,110 @@ class ControlCenterDialog(
             addRemovableSetting(body, "privacy.presets", presetRow, refresh)
         }
 
+        // Cookies & Site Data Manager
+        body.addView(UiKit.sectionHeader(context, "Cookies & site data"))
+        val cookieCard = UiKit.groupCard(context)
+        val activeCookiePolicy = app.prefs.cookiePolicy
+        CookiePolicy.values().forEachIndexed { idx, policy ->
+            if (idx > 0) cookieCard.addView(UiKit.divider(context, 13))
+            val selected = policy == activeCookiePolicy
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+                contentDescription = "${policy.title}, ${if (selected) "selected" else "not selected"}"
+                setOnClickListener {
+                    if (app.prefs.cookiePolicy != policy) {
+                        app.prefs.cookiePolicy = policy
+                        app.applyRuntimePrivacySettings()
+                        SlideNotice.show(context, "Cookie policy: ${policy.shortLabel}", "lock")
+                        refresh()
+                    }
+                }
+            }
+            val col = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(
+                UiKit.label(
+                    context,
+                    policy.title,
+                    13.5f,
+                    if (selected) accent else UiKit.TEXT_PRIMARY,
+                    bold = true
+                )
+            )
+            if (UiKit.showDescriptions || selected) {
+                col.addView(UiKit.label(context, policy.description, 11.5f, UiKit.TEXT_SECONDARY))
+            }
+            row.addView(col)
+            if (selected) {
+                row.addView(UiKit.pillButton(context, "Active", app.prefs.accent.softHex, accent) {})
+            }
+            cookieCard.addView(row)
+        }
+
+        val compatHosts = app.prefs.getCookieCompatHosts().sorted()
+        cookieCard.addView(UiKit.divider(context, 13))
+        if (compatHosts.isEmpty()) {
+            cookieCard.addView(
+                UiKit.label(
+                    context,
+                    "No per-site login exceptions. Open the Shield menu on any website to enable cross-site login compatibility or clear its cookies.",
+                    11.5f,
+                    UiKit.TEXT_MUTED
+                ).apply {
+                    setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 13), UiKit.sdp(context, 8))
+                }
+            )
+        } else {
+            cookieCard.addView(
+                UiKit.label(
+                    context,
+                    "Cross-site login exceptions (${compatHosts.size})",
+                    12f,
+                    UiKit.TEXT_SECONDARY,
+                    bold = true
+                ).apply {
+                    setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 13), UiKit.sdp(context, 4))
+                }
+            )
+            compatHosts.forEach { host ->
+                val exRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 7), UiKit.sdp(context, 11), UiKit.sdp(context, 7))
+                }
+                val exCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                exCol.addView(UiKit.label(context, host, 13f, UiKit.TEXT_PRIMARY, bold = true))
+                exCol.addView(UiKit.label(context, "Tracking protection relaxed for logins", 11f, accent))
+                exRow.addView(exCol)
+                exRow.addView(UiKit.pillButton(context, "Remove", UiKit.BG_SURFACE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                    app.prefs.setCookieCompatHost(host, false)
+                    SlideNotice.show(context, "Removed login exception for $host", "check")
+                    refresh()
+                })
+                cookieCard.addView(exRow)
+            }
+        }
+
+        val clearDataRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 8), UiKit.sdp(context, 11), UiKit.sdp(context, 11))
+        }
+        clearDataRow.addView(
+            UiKit.pillButton(context, "Clear browsing data…", UiKit.BG_SURFACE, UiKit.COLOR_DANGER, UiKit.BORDER_LIGHT) {
+                CookieDialogs.showClearBrowsingDataDialog(context, app, onCleared = refresh)
+            }
+        )
+        cookieCard.addView(clearDataRow)
+        body.addView(cookieCard)
+
         // Site Permissions Manager
         val allSitePerms = app.prefs.sitePermissions.listAll()
         body.addView(UiKit.sectionHeader(context, "Site permissions (${allSitePerms.size})"))

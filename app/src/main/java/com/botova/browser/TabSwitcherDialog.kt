@@ -309,7 +309,12 @@ class TabSwitcherDialog(
         val cardTitleText = tab.title.ifBlank { if (tab.isHome) "Home" else "Tab" }
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            contentDescription = (if (tab.isPrivate) "Private tab: " else "Tab: ") + cardTitleText + (if (tab.isHibernated) " (sleeping)" else "")
+            contentDescription = (if (tab.isPrivate) "Private tab: " else "Tab: ") + cardTitleText +
+                when {
+                    tab.isCrashed -> " (crashed, tap to reload)"
+                    tab.isHibernated -> " (sleeping)"
+                    else -> ""
+                }
             background = UiKit.roundedBg(context, UiKit.BG_CARD, 14, borderColor, if (isActive) 2 else 1)
             setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
             setOnClickListener {
@@ -468,16 +473,22 @@ class TabSwitcherDialog(
                     gravity = Gravity.CENTER
                     ellipsize = TextUtils.TruncateAt.END
                 })
-                placeholder.addView(UiKit.label(context, if (tab.session == null) "Sleeping" else "Loading", 9.5f, UiKit.TEXT_MUTED).apply {
+                val placeholderSub = when {
+                    tab.isCrashed -> "Crashed · Tap to reload"
+                    tab.session == null -> "Sleeping"
+                    else -> "Loading"
+                }
+                placeholder.addView(UiKit.label(context, placeholderSub, 9.5f, if (tab.isCrashed) UiKit.COLOR_WARN else UiKit.TEXT_MUTED).apply {
                     setPadding(0, UiKit.dp(context, 2), 0, 0)
                 })
                 previewFrame.addView(placeholder)
             }
         }
 
-        val stateBadgeText = BrowserUiLabels.tabStateBadge(isActive, tab.isPrivate, tab.isHibernated)
+        val stateBadgeText = BrowserUiLabels.tabStateBadge(isActive, tab.isPrivate, tab.isHibernated, tab.isCrashed)
         if (stateBadgeText != null) {
             val badgeColor = when {
+                tab.isCrashed -> UiKit.COLOR_DANGER
                 tab.isPrivate -> UiKit.COLOR_WARN
                 tab.isHibernated -> UiKit.TEXT_SECONDARY
                 else -> accent

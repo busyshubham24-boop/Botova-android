@@ -52,7 +52,14 @@ object BrowserUiLabels {
         else -> "The page could not be loaded right now. Check your connection and try again."
     }
 
-    fun tabStateBadge(isActive: Boolean, isPrivate: Boolean, isHibernated: Boolean): String? = when {
+    fun tabStateBadge(
+        isActive: Boolean,
+        isPrivate: Boolean,
+        isHibernated: Boolean,
+        isCrashed: Boolean = false
+    ): String? = when {
+        isPrivate && isCrashed -> "PRIVATE · CRASHED"
+        isCrashed -> "CRASHED"
         isPrivate && isActive -> "PRIVATE · ACTIVE"
         isPrivate -> "PRIVATE"
         isHibernated -> "SLEEPING"
