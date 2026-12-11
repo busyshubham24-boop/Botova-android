@@ -174,4 +174,34 @@ class UpdateAndClockPolicyTest {
         assertEquals("FAVORITES", MenuLayoutPolicy.sanitizeSectionTitle("  FAVORITES\n\t  ", MenuLayoutPolicy.SECTION_QUICK))
         assertEquals("TOOLS", MenuLayoutPolicy.sanitizeSectionTitle("   ", MenuLayoutPolicy.SECTION_TOOLS))
     }
+
+    @Test
+    fun homeCanvasHeightPolicyLocksHeightDuringImeShrinkAndResetsOnOrientationChange() {
+        // Initial portrait layout: 1080x2200
+        val h1 = HomeCanvasHeightPolicy.resolveLayoutHeight(
+            currentWidth = 1080,
+            currentHeight = 2200,
+            lastWidth = 0,
+            stableHeight = 0
+        )
+        assertEquals(2200, h1)
+
+        // Soft keyboard opens and shrinks viewport height to 1240 -> locked at 2200
+        val hIme = HomeCanvasHeightPolicy.resolveLayoutHeight(
+            currentWidth = 1080,
+            currentHeight = 1240,
+            lastWidth = 1080,
+            stableHeight = h1
+        )
+        assertEquals(2200, hIme)
+
+        // Orientation rotates to landscape (2200x1080) -> width changed, resets to 1080
+        val hLandscape = HomeCanvasHeightPolicy.resolveLayoutHeight(
+            currentWidth = 2200,
+            currentHeight = 1080,
+            lastWidth = 1080,
+            stableHeight = hIme
+        )
+        assertEquals(1080, hLandscape)
+    }
 }

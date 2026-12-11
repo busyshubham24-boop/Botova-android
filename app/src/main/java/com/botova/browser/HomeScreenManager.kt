@@ -40,6 +40,27 @@ object MediaWidgetVisibilityPolicy {
     }
 }
 
+/**
+ * Keeps Home widget and shortcut vertical coordinates anchored to the full non-IME
+ * canvas height so opening the soft keyboard under adjustResize never compresses or
+ * collides widgets. Resets cleanly when canvas width changes (e.g. orientation change).
+ */
+object HomeCanvasHeightPolicy {
+    fun resolveLayoutHeight(
+        currentWidth: Int,
+        currentHeight: Int,
+        lastWidth: Int,
+        stableHeight: Int
+    ): Int {
+        if (currentWidth <= 0 || currentHeight <= 0) return stableHeight.coerceAtLeast(0)
+        return if (lastWidth > 0 && currentWidth != lastWidth) {
+            currentHeight
+        } else {
+            maxOf(stableHeight, currentHeight)
+        }
+    }
+}
+
 class HomeScreenManager(
     private val context: Context,
     private val app: BotovaApp,
@@ -57,11 +78,24 @@ class HomeScreenManager(
      * animations and eliminating top-clumping or layout race conditions.
      */
     private class HomeCanvasLayout(ctx: Context) : FrameLayout(ctx) {
+        private var lastWidth: Int = 0
+        var stableHeight: Int = 0
+            private set
+
         override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
             super.onLayout(changed, left, top, right, bottom)
             val cw = right - left
             val ch = bottom - top
             if (cw <= 0 || ch <= 0) return
+
+            val layoutH = HomeCanvasHeightPolicy.resolveLayoutHeight(
+                currentWidth = cw,
+                currentHeight = ch,
+                lastWidth = lastWidth,
+                stableHeight = stableHeight
+            )
+            lastWidth = cw
+            stableHeight = layoutH
 
             for (i in 0 until childCount) {
                 val child = getChildAt(i)
@@ -74,9 +108,9 @@ class HomeScreenManager(
                 if (w <= 0 || h <= 0) continue
 
                 val maxX = (cw - w).coerceAtLeast(0)
-                val maxY = (ch - h).coerceAtLeast(0)
+                val maxY = (layoutH - h).coerceAtLeast(0)
                 val l = (xf * cw - w * 0.5f).toInt().coerceIn(0, maxX)
-                val t = (yf * ch - h * 0.5f).toInt().coerceIn(0, maxY)
+                val t = (yf * layoutH - h * 0.5f).toInt().coerceIn(0, maxY)
                 child.layout(l, t, l + w, t + h)
             }
         }
@@ -1083,7 +1117,7 @@ class HomeScreenManager(
                     }
                     if (dragging) {
                         val cw = homeCanvas.width.coerceAtLeast(1)
-                        val ch = homeCanvas.height.coerceAtLeast(1)
+                        val ch = homeCanvas.stableHeight.takeIf { it > 0 } ?: homeCanvas.height.coerceAtLeast(1)
                         val minTx = -v.left.toFloat()
                         val maxTx = (cw - v.right).toFloat()
                         val minTy = (UiKit.dp(context, 56) - v.top).toFloat()
@@ -1099,7 +1133,7 @@ class HomeScreenManager(
                     v.animate().scaleX(1f).scaleY(1f).setDuration(130L).setInterpolator(AnimKit.EXPRESSIVE_FAST_SPATIAL).start()
                     if (dragging) {
                         val cw = homeCanvas.width.coerceAtLeast(1)
-                        val ch = homeCanvas.height.coerceAtLeast(1)
+                        val ch = homeCanvas.stableHeight.takeIf { it > 0 } ?: homeCanvas.height.coerceAtLeast(1)
                         val finalCenterX = v.left + v.translationX + v.width * 0.5f
                         val finalCenterY = v.top + v.translationY + v.height * 0.5f
                         val cxFrac = (finalCenterX / cw.toFloat()).coerceIn(0.06f, 0.94f)
