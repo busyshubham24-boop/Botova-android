@@ -77,6 +77,14 @@ object UiKit {
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
+    fun getCachedWallpaperThumb(resId: Int): Bitmap? =
+        thumbCache.get("res_$resId")?.takeIf { !it.isRecycled }
+
+    fun getCachedFileThumb(file: File): Bitmap? {
+        if (!file.exists()) return null
+        return thumbCache.get("file_${file.absolutePath}_${file.lastModified()}")?.takeIf { !it.isRecycled }
+    }
+
     fun getWallpaperThumb(context: Context, resId: Int): Bitmap? {
         val key = "res_$resId"
         thumbCache.get(key)?.let { if (!it.isRecycled) return it }
@@ -569,6 +577,13 @@ object UiKit {
                         val d = s * 0.23f
                         canvas.drawLine(cx - d, cy - d, cx + d, cy + d, strokePaint)
                         canvas.drawLine(cx + d, cy - d, cx - d, cy + d, strokePaint)
+                    }
+                    "more_vert" -> {
+                        val r = s * 0.068f
+                        val gap = s * 0.23f
+                        canvas.drawCircle(cx, cy - gap, r, fillPaint)
+                        canvas.drawCircle(cx, cy, r, fillPaint)
+                        canvas.drawCircle(cx, cy + gap, r, fillPaint)
                     }
                     "check" -> {
                         val p = Path().apply {

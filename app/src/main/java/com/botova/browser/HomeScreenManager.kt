@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -31,6 +33,13 @@ import java.util.Locale
  * - Edit Mode stays active while the right-side sidebar can be freely closed & reopened so users can
  *   see the entire home canvas while dragging, adding, or removing items, with automatic saving.
  */
+object MediaWidgetVisibilityPolicy {
+    fun shouldShow(widgetEnabled: Boolean, isMusicActive: Boolean, isEditing: Boolean): Boolean {
+        if (!widgetEnabled) return false
+        return isEditing || isMusicActive
+    }
+}
+
 class HomeScreenManager(
     private val context: Context,
     private val app: BotovaApp,
@@ -87,6 +96,60 @@ class HomeScreenManager(
     private var clockDateTv: TextView? = null
     private var homeSearchInput: EditText? = null
     private var builtKey: String = ""
+    private val mediaPollHandler = Handler(Looper.getMainLooper())
+    private var lastObservedMusicActive: Boolean = false
+    private var mediaWidgetCard: View? = null
+    private var mediaPlayPauseIv: ImageView? = null
+    private var mediaSourceTv: TextView? = null
+    private var mediaTitleTv: TextView? = null
+
+    private val mediaPollRunnable = object : Runnable {
+        override fun run() {
+            if (!homeOverlay.isAttachedToWindow || homeOverlay.visibility != View.VISIBLE) {
+                return
+            }
+            if (app.prefs.homeMediaPlayerEnabled) {
+                syncLiveMediaState()
+                mediaPollHandler.postDelayed(this, 1200L)
+            }
+        }
+    }
+
+    private fun startMediaPolling() {
+        mediaPollHandler.removeCallbacks(mediaPollRunnable)
+        if (app.prefs.homeMediaPlayerEnabled && homeOverlay.visibility == View.VISIBLE) {
+            mediaPollHandler.postDelayed(mediaPollRunnable, 1200L)
+        }
+    }
+
+    private fun stopMediaPolling() {
+        mediaPollHandler.removeCallbacks(mediaPollRunnable)
+    }
+
+    private fun syncLiveMediaState() {
+        val nowPlaying = isMediaPlaybackActive()
+        val shouldShow = MediaWidgetVisibilityPolicy.shouldShow(
+            widgetEnabled = app.prefs.homeMediaPlayerEnabled,
+            isMusicActive = nowPlaying,
+            isEditing = isEditing
+        )
+        if (nowPlaying != lastObservedMusicActive) {
+            lastObservedMusicActive = nowPlaying
+            if (!shouldShow) {
+                mediaWidgetCard?.visibility = View.GONE
+            }
+            refresh(forceRebuild = true)
+            return
+        }
+        if (shouldShow && mediaWidgetCard != null) {
+            val (src, title) = detectMediaSourceAndTitle()
+            mediaSourceTv?.text = src
+            mediaTitleTv?.text = title
+            mediaPlayPauseIv?.setImageDrawable(
+                UiKit.iconDrawable(if (nowPlaying) "pause" else "play", UiKit.ON_ACCENT)
+            )
+        }
+    }
 
     var isEditing: Boolean = false
         private set
@@ -143,6 +206,10 @@ class HomeScreenManager(
         }
 
         homeOverlay.removeAllViews()
+        homeOverlay.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { startMediaPolling() }
+            override fun onViewDetachedFromWindow(v: View) { stopMediaPolling() }
+        })
         homeOverlay.addView(homeWallpaper)
         homeOverlay.addView(homeScrim)
         homeOverlay.addView(homeCanvas)
@@ -218,12 +285,22 @@ class HomeScreenManager(
         val widgetSig = widgets.joinToString(",") { "${it.id}:${it.enabled}:${"%.3f".format(it.xFrac)}:${"%.3f".format(it.yFrac)}" }
         val shortcutSig = shortcuts.joinToString(",") { "${it.id}:${it.title}:${"%.3f".format(it.xFrac)}:${"%.3f".format(it.yFrac)}" }
         val mediaActive = isMediaPlaybackActive()
+        lastObservedMusicActive = mediaActive
+        if (app.prefs.homeMediaPlayerEnabled && homeOverlay.visibility == View.VISIBLE) {
+            startMediaPolling()
+        } else {
+            stopMediaPolling()
+        }
         val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.activeSearchProvider.id}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
         if (!forceRebuild && key == builtKey && homeCanvas.childCount > 0) {
             refreshStatsAndClock()
             return
         }
         builtKey = key
+        mediaWidgetCard = null
+        mediaPlayPauseIv = null
+        mediaSourceTv = null
+        mediaTitleTv = null
 
         // Wallpaper
         val wp = app.prefs.wallpaper
@@ -575,12 +652,7 @@ class HomeScreenManager(
 
     private fun isMediaPlaybackActive(): Boolean {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val musicActive = am?.isMusicActive == true
-        val hasMediaTab = app.tabManager.tabs.any { t ->
-            val u = t.url.lowercase()
-            u.contains("youtube.com/watch") || u.contains("music.youtube.com") || u.contains("open.spotify.com")
-        }
-        return musicActive || hasMediaTab
+        return am?.isMusicActive == true
     }
 
     private fun detectMediaSourceAndTitle(): Pair<String, String> {
@@ -608,9 +680,10 @@ class HomeScreenManager(
     }
 
     private fun buildMediaPlayerWidget(accent: Int, soft: Int, widthPx: Int): View? {
-        if (!app.prefs.homeMediaPlayerEnabled) return null
         val active = isMediaPlaybackActive()
-        if (!active && !isEditing) return null
+        if (!MediaWidgetVisibilityPolicy.shouldShow(app.prefs.homeMediaPlayerEnabled, active, isEditing)) {
+            return null
+        }
 
         val (source, title) = detectMediaSourceAndTitle()
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -642,11 +715,15 @@ class HomeScreenManager(
                 marginEnd = UiKit.dp(context, 8)
             }
         }
-        infoCol.addView(UiKit.label(context, source, 10.5f, accent, bold = true))
-        infoCol.addView(UiKit.label(context, title, 12.5f, UiKit.TEXT_PRIMARY, bold = true).apply {
+        val srcTv = UiKit.label(context, source, 10.5f, accent, bold = true)
+        val ttlTv = UiKit.label(context, title, 12.5f, UiKit.TEXT_PRIMARY, bold = true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        })
+        }
+        mediaSourceTv = srcTv
+        mediaTitleTv = ttlTv
+        infoCol.addView(srcTv)
+        infoCol.addView(ttlTv)
         card.addView(infoCol)
 
         fun mediaCtrlBtn(icon: String, tint: Int, bg: Int, onClick: (ImageView) -> Unit): ImageView {
@@ -667,14 +744,20 @@ class HomeScreenManager(
         card.addView(mediaCtrlBtn("skip_prev", UiKit.TEXT_PRIMARY, UiKit.BG_CARD) {
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
         })
-        card.addView(mediaCtrlBtn(if (isPlaying) "pause" else "play", UiKit.ON_ACCENT, accent) { iv ->
+        val ppBtn = mediaCtrlBtn(if (isPlaying) "pause" else "play", UiKit.ON_ACCENT, accent) { iv ->
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             isPlaying = !isPlaying
             iv.setImageDrawable(UiKit.iconDrawable(if (isPlaying) "pause" else "play", UiKit.ON_ACCENT))
-        })
+            mediaPollHandler.postDelayed({ syncLiveMediaState() }, 400L)
+            mediaPollHandler.postDelayed({ syncLiveMediaState() }, 1000L)
+        }
+        mediaPlayPauseIv = ppBtn
+        card.addView(ppBtn)
         card.addView(mediaCtrlBtn("skip_next", UiKit.TEXT_PRIMARY, UiKit.BG_CARD) {
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            mediaPollHandler.postDelayed({ syncLiveMediaState() }, 400L)
         })
+        mediaWidgetCard = card
         return card
     }
 

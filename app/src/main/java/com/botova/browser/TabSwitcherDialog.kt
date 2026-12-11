@@ -16,6 +16,7 @@ import android.view.Window
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -108,8 +109,21 @@ class TabSwitcherDialog(
         }
         UiKit.attachPanelDrag(header, root, scrim) { nx, ny -> app.prefs.setPanelPos("tabs", nx, ny) }
         UiKit.attachPanelDrag(moveBtn, root, scrim) { nx, ny -> app.prefs.setPanelPos("tabs", nx, ny) }
+        val closeSheetBtn = ImageView(context).apply {
+            setImageDrawable(UiKit.iconDrawable("close", UiKit.TEXT_SECONDARY))
+            background = UiKit.roundedBg(context, UiKit.BG_CARD, 9, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
+            UiKit.setA11yLabel(this, "Close tabs")
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 30), UiKit.dp(context, 30)).apply {
+                marginStart = UiKit.dp(context, 6)
+            }
+            setOnClickListener {
+                AnimKit.animateSheetExit(root) { dialog.dismiss() }
+            }
+        }
         header.addView(freeBtn)
         header.addView(moveBtn)
+        header.addView(closeSheetBtn)
         root.addView(header)
         root.addView(UiKit.spacer(context, 10))
 
@@ -191,10 +205,93 @@ class TabSwitcherDialog(
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         actions.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 8), 1) })
-        actions.addView(UiKit.pillButton(context, "Clear all", Color.parseColor("#24E11D48"), UiKit.COLOR_DANGER) {
-            dialog.dismiss()
-            onBurnAll()
-        })
+        val moreBtn = ImageView(context).apply {
+            setImageDrawable(UiKit.iconDrawable("more_vert", UiKit.TEXT_PRIMARY))
+            background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, UiKit.BORDER_SUBTLE, 1)
+            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10))
+            UiKit.setA11yLabel(this, "More tab options")
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 42), UiKit.dp(context, 42))
+            setOnClickListener { anchor ->
+                val menuBox = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 14, UiKit.BORDER_SUBTLE, 1)
+                    elevation = UiKit.dp(context, 12).toFloat()
+                    setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
+                }
+                val popup = PopupWindow(
+                    menuBox,
+                    UiKit.dp(context, 224),
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    true
+                ).apply {
+                    isOutsideTouchable = true
+                    elevation = UiKit.dp(context, 12).toFloat()
+                }
+
+                fun addMenuOption(icon: String, label: String, color: Int, onClick: () -> Unit) {
+                    if (menuBox.childCount > 0) menuBox.addView(UiKit.divider(context, 10))
+                    val row = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10))
+                        setOnClickListener {
+                            popup.dismiss()
+                            onClick()
+                        }
+                    }
+                    row.addView(ImageView(context).apply {
+                        setImageDrawable(UiKit.iconDrawable(icon, color))
+                        layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 16), UiKit.dp(context, 16)).apply {
+                            marginEnd = UiKit.dp(context, 10)
+                        }
+                    })
+                    row.addView(UiKit.label(context, label, 13f, color, bold = true))
+                    menuBox.addView(row)
+                }
+
+                addMenuOption("lock", "Clear cookies & site data…", UiKit.TEXT_PRIMARY) {
+                    CookieDialogs.showClearBrowsingDataDialog(context, app)
+                }
+                addMenuOption("moon", "Sleep background tabs", UiKit.TEXT_PRIMARY) {
+                    val slept = app.tabManager.hibernateBackgroundTabs()
+                    renderGrid(null)
+                    SlideNotice.show(
+                        context,
+                        if (slept > 0) "Put $slept background tab(s) to sleep" else "No active background tabs to sleep",
+                        "check"
+                    )
+                }
+                addMenuOption("trash", "Clear all tabs", UiKit.COLOR_DANGER) {
+                    val confirm = UiKit.label(
+                        context,
+                        "Close all open tabs and clear browsing data? This cannot be undone.",
+                        13f,
+                        UiKit.TEXT_SECONDARY
+                    )
+                    UiKit.showModalDialog(
+                        context = context,
+                        title = "Clear all tabs?",
+                        content = confirm,
+                        positiveText = "Clear all",
+                        negativeText = "Cancel",
+                        accentColor = UiKit.COLOR_DANGER,
+                        onPositive = {
+                            dialog.dismiss()
+                            onBurnAll()
+                        }
+                    )
+                }
+
+                menuBox.measure(
+                    View.MeasureSpec.makeMeasureSpec(UiKit.dp(context, 224), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val xOff = anchor.width - UiKit.dp(context, 224)
+                val yOff = -(anchor.height + menuBox.measuredHeight + UiKit.dp(context, 8))
+                popup.showAsDropDown(anchor, xOff, yOff)
+            }
+        }
+        actions.addView(moreBtn)
         root.addView(actions)
 
         // Compute guaranteed safe-area insets from both the host Activity's live root insets

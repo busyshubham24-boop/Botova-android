@@ -111,7 +111,7 @@ class BotovaApp : Application() {
                 val result = GeckoResult<AllowOrDeny>()
                 showExtensionPermissionChangeConsent(
                     title = "Update extension permissions?",
-                    subtitle = "${extension.metaData?.name?.takeIf { it.isNotBlank() } ?: extension.id} is requesting additional access.",
+                    subtitle = "${extension.metaData.name?.takeIf { it.isNotBlank() } ?: extension.id} is requesting additional access.",
                     permissions = permissions,
                     origins = origins,
                     dataCollectionPermissions = dataCollectionPermissions,
@@ -130,7 +130,7 @@ class BotovaApp : Application() {
                 val result = GeckoResult<AllowOrDeny>()
                 showExtensionPermissionChangeConsent(
                     title = "Allow optional permissions?",
-                    subtitle = "${extension.metaData?.name?.takeIf { it.isNotBlank() } ?: extension.id} is requesting optional access.",
+                    subtitle = "${extension.metaData.name?.takeIf { it.isNotBlank() } ?: extension.id} is requesting optional access.",
                     permissions = permissions,
                     origins = origins,
                     dataCollectionPermissions = dataCollectionPermissions,
@@ -212,7 +212,7 @@ class BotovaApp : Application() {
                 return@post
             }
 
-            val extName = extension.metaData?.name?.takeIf { it.isNotBlank() } ?: extension.id
+            val extName = extension.metaData.name?.takeIf { it.isNotBlank() } ?: extension.id
             val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             box.addView(UiKit.label(activity, "Extension: $extName", 13f, UiKit.TEXT_PRIMARY, bold = true))
             box.addView(UiKit.label(activity, "ID: ${extension.id}", 11f, UiKit.TEXT_MUTED))

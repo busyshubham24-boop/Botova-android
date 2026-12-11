@@ -115,4 +115,13 @@ class AuthAndSessionTest {
             BrowserUiLabels.tabStateBadge(isActive = false, isPrivate = true, isHibernated = false, isCrashed = true)
         )
     }
+
+    @Test
+    fun mediaWidgetVisibilityPolicyHidesWhenPlaybackStopsOutsideEditMode() {
+        assertFalse(MediaWidgetVisibilityPolicy.shouldShow(widgetEnabled = false, isMusicActive = true, isEditing = false))
+        assertFalse(MediaWidgetVisibilityPolicy.shouldShow(widgetEnabled = false, isMusicActive = true, isEditing = true))
+        assertFalse(MediaWidgetVisibilityPolicy.shouldShow(widgetEnabled = true, isMusicActive = false, isEditing = false))
+        assertTrue(MediaWidgetVisibilityPolicy.shouldShow(widgetEnabled = true, isMusicActive = true, isEditing = false))
+        assertTrue(MediaWidgetVisibilityPolicy.shouldShow(widgetEnabled = true, isMusicActive = false, isEditing = true))
+    }
 }
