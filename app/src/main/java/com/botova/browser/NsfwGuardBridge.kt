@@ -11,7 +11,7 @@ import org.mozilla.geckoview.WebExtension
  * Keeps the adult content filter state synced in real time with zero external dependencies.
  */
 class NsfwGuardBridge(
-    private val runtime: GeckoRuntime,
+    private val runtimeProvider: () -> GeckoRuntime,
     private val prefs: PrefsManager
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -21,7 +21,7 @@ class NsfwGuardBridge(
     var onNsfwBlocked: ((url: String) -> Unit)? = null
 
     fun install() {
-        runtime.webExtensionController
+        runtimeProvider().webExtensionController
             .installBuiltIn("resource://android/assets/extensions/botova_nsfw_guard/")
             .accept(
                 { ext ->

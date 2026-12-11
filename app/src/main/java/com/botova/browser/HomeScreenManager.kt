@@ -21,9 +21,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Fully customizable, brand-free Home Screen Canvas + Collapsible Right-Side Editing Sidebar:
@@ -89,6 +89,8 @@ class HomeScreenManager(
     private val sidebarHost: FrameLayout
 
     private var customWallpaperBitmap: Bitmap? = null
+    private var customWallpaperLoadedTs: Long = -1L
+    private val wallpaperExecutor = Executors.newSingleThreadExecutor()
     private var statBlockedTv: TextView? = null
     private var statRulesTv: TextView? = null
     private var statRamTv: TextView? = null
@@ -269,8 +271,8 @@ class HomeScreenManager(
         statRamTv?.text = "${ram.jvmUsedMb + ram.nativeUsedMb} MB"
 
         val now = Date()
-        clockTimeTv?.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
-        clockDateTv?.text = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now)
+        clockTimeTv?.text = ClockFormatPolicy.formatTime(now, app.prefs.clockUse24Hour)
+        clockDateTv?.text = ClockFormatPolicy.formatDate(now)
     }
 
     fun refresh(forceRebuild: Boolean = false) {
@@ -291,7 +293,7 @@ class HomeScreenManager(
         } else {
             stopMediaPolling()
         }
-        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.activeSearchProvider.id}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
+        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.activeSearchProvider.id}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.clockUse24Hour}|${app.prefs.shortcutStyle.id}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.showHomeShortcutPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
         if (!forceRebuild && key == builtKey && homeCanvas.childCount > 0) {
             refreshStatsAndClock()
             return
@@ -302,31 +304,49 @@ class HomeScreenManager(
         mediaSourceTv = null
         mediaTitleTv = null
 
-        // Wallpaper
+        // Wallpaper (decode custom wallpapers off the main thread so Frame 1 is instantaneous)
         val wp = app.prefs.wallpaper
         if (wp == WallpaperOption.CUSTOM && app.prefs.hasCustomWallpaper()) {
-            val f = app.prefs.customWallpaperFile()
-            val bmp = try {
-                val opts = BitmapFactory.Options().apply {
-                    inScaled = false
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                BitmapFactory.decodeFile(f.absolutePath, opts)
-            } catch (_: OutOfMemoryError) {
-                try {
-                    val fallbackOpts = BitmapFactory.Options().apply {
-                        inSampleSize = 2
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                    }
-                    BitmapFactory.decodeFile(f.absolutePath, fallbackOpts)
-                } catch (_: Exception) { null }
-            } catch (_: Exception) { null }
-            if (bmp != null) {
-                customWallpaperBitmap?.recycle()
-                customWallpaperBitmap = bmp
-                homeWallpaper.setImageBitmap(bmp)
+            val cachedBmp = customWallpaperBitmap
+            if (cachedBmp != null && !cachedBmp.isRecycled && customWallpaperLoadedTs == customTs) {
+                homeWallpaper.setImageBitmap(cachedBmp)
             } else {
                 homeWallpaper.setImageResource(WallpaperOption.OBSIDIAN_DUSK.drawableRes)
+                val f = app.prefs.customWallpaperFile()
+                val reqTs = customTs
+                val dm = context.resources.displayMetrics
+                val targetW = dm.widthPixels.coerceAtLeast(720)
+                val targetH = dm.heightPixels.coerceAtLeast(1280)
+                wallpaperExecutor.execute {
+                    val decoded = try {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(f.absolutePath, bounds)
+                        var sample = 1
+                        while ((bounds.outWidth / (sample * 2)) >= targetW && (bounds.outHeight / (sample * 2)) >= targetH) {
+                            sample *= 2
+                        }
+                        val opts = BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                        BitmapFactory.decodeFile(f.absolutePath, opts)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (decoded != null) {
+                        mediaPollHandler.post {
+                            if (app.prefs.wallpaper == WallpaperOption.CUSTOM && homeOverlay.isAttachedToWindow) {
+                                val old = customWallpaperBitmap
+                                customWallpaperBitmap = decoded
+                                customWallpaperLoadedTs = reqTs
+                                homeWallpaper.setImageBitmap(decoded)
+                                if (old != null && old !== decoded && !old.isRecycled) old.recycle()
+                            } else {
+                                decoded.recycle()
+                            }
+                        }
+                    }
+                }
             }
         } else {
             homeWallpaper.setImageResource(wp.drawableRes)
@@ -411,33 +431,66 @@ class HomeScreenManager(
             if (!isEditing) AnimKit.animateStagger(wrapped, animIdx++)
         }
 
-        // Render each individual freely-positioned shortcut tile
+        // Render each individual freely-positioned shortcut in the active ShortcutStyle mode
+        val shortcutStyle = app.prefs.shortcutStyle
         val tileSize = UiKit.dp(context, 86)
-        shortcuts.forEach { sc ->
-            val tile = buildShortcutTile(sc, accent, soft, tileSize)
-            val wrapped = wrapEditableItem(
-                content = tile,
-                accent = accent,
-                onRemove = {
-                    app.prefs.removeHomeShortcutById(sc.id)
-                    app.prefs.syncCurrentToActiveProfile()
-                    refresh(forceRebuild = true)
-                    if (isSidebarOpen) rebuildSidebarContent()
-                    SlideNotice.show(context, "Removed ${sc.title}", "trash")
+        if (shortcuts.isEmpty() && !isEditing) {
+            val emptyAddPill = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.roundedBg(context, UiKit.BG_GLASS, 20, UiKit.BORDER_SUBTLE)
+                setPadding(UiKit.dp(context, 14), UiKit.dp(context, 9), UiKit.dp(context, 16), UiKit.dp(context, 9))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+                setOnClickListener {
+                    AnimKit.animateTap(this) {
+                        onAddShortcutRequested {
+                            app.prefs.syncCurrentToActiveProfile()
+                            refresh(forceRebuild = true)
+                            if (isSidebarOpen) rebuildSidebarContent()
+                        }
+                    }
                 }
-            )
-            attachFreePlacement(
-                view = wrapped,
-                xFrac = sc.xFrac,
-                yFrac = sc.yFrac,
-                onDropped = { nx, ny ->
-                    app.prefs.setHomeShortcutPos(sc.id, nx, ny)
-                    app.prefs.syncCurrentToActiveProfile()
-                    builtKey = ""
-                }
-            )
-            homeCanvas.addView(wrapped)
-            if (!isEditing) AnimKit.animateStagger(wrapped, animIdx++)
+                addView(ImageView(context).apply {
+                    setImageDrawable(UiKit.iconDrawable("plus", accent))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 15), UiKit.dp(context, 15)).apply {
+                        marginEnd = UiKit.dp(context, 7)
+                    }
+                })
+                addView(UiKit.label(context, "Add shortcut", 12.5f, UiKit.TEXT_PRIMARY, bold = true))
+            }
+            attachFreePlacement(emptyAddPill, 0.50f, 0.65f) { _, _ -> }
+            homeCanvas.addView(emptyAddPill)
+            AnimKit.animateStagger(emptyAddPill, animIdx++)
+        } else {
+            shortcuts.forEach { sc ->
+                val tile = buildShortcutTile(sc, shortcutStyle, accent, soft, tileSize)
+                val wrapped = wrapEditableItem(
+                    content = tile,
+                    accent = accent,
+                    onRemove = {
+                        app.prefs.removeHomeShortcutById(sc.id)
+                        app.prefs.syncCurrentToActiveProfile()
+                        refresh(forceRebuild = true)
+                        if (isSidebarOpen) rebuildSidebarContent()
+                        SlideNotice.show(context, "Removed ${sc.title}", "trash")
+                    }
+                )
+                attachFreePlacement(
+                    view = wrapped,
+                    xFrac = sc.xFrac,
+                    yFrac = sc.yFrac,
+                    onDropped = { nx, ny ->
+                        app.prefs.setHomeShortcutPos(sc.id, nx, ny)
+                        app.prefs.syncCurrentToActiveProfile()
+                        builtKey = ""
+                    }
+                )
+                homeCanvas.addView(wrapped)
+                if (!isEditing) AnimKit.animateStagger(wrapped, animIdx++)
+            }
         }
 
         homeCanvas.requestLayout()
@@ -452,11 +505,11 @@ class HomeScreenManager(
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(UiKit.dp(context, 14), UiKit.dp(context, 6), UiKit.dp(context, 14), UiKit.dp(context, 6))
         }
-        val timeTv = UiKit.label(context, SimpleDateFormat("HH:mm", Locale.getDefault()).format(now), 38f, textColor, bold = true).apply {
+        val timeTv = UiKit.label(context, ClockFormatPolicy.formatTime(now, app.prefs.clockUse24Hour), 38f, textColor, bold = true).apply {
             letterSpacing = -0.03f
             gravity = Gravity.CENTER
         }
-        val dateTv = UiKit.label(context, SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now), 12.5f, accent, bold = true).apply {
+        val dateTv = UiKit.label(context, ClockFormatPolicy.formatDate(now), 12.5f, accent, bold = true).apply {
             gravity = Gravity.CENTER
         }
         clockTimeTv = timeTv
@@ -613,7 +666,8 @@ class HomeScreenManager(
     private fun buildQuickActionsWidget(accent: Int): View? {
         val showDesign = app.prefs.showHomeDesignPill
         val showEdit = app.prefs.showHomeEditPill
-        if (!showDesign && !showEdit && !isEditing) return null
+        val showShortcut = app.prefs.showHomeShortcutPill
+        if (!showDesign && !showEdit && !showShortcut && !isEditing) return null
 
         val pillH = UiKit.dp(context, 36)
         val row = LinearLayout(context).apply {
@@ -631,11 +685,43 @@ class HomeScreenManager(
             }
             row.addView(designPill)
         }
+        if (showShortcut) {
+            val scPill = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                background = UiKit.roundedBg(context, UiKit.BG_GLASS, 12, UiKit.BORDER_SUBTLE)
+                setPadding(UiKit.dp(context, 11), 0, UiKit.dp(context, 12), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, pillH).apply {
+                    if (row.childCount > 0) marginStart = UiKit.dp(context, 8)
+                }
+                contentDescription = "Add home shortcut"
+                isClickable = !isEditing
+                setOnClickListener {
+                    if (!isEditing) {
+                        AnimKit.animateTap(this) {
+                            onAddShortcutRequested {
+                                app.prefs.syncCurrentToActiveProfile()
+                                refresh(forceRebuild = true)
+                                if (isSidebarOpen) rebuildSidebarContent()
+                            }
+                        }
+                    }
+                }
+                addView(ImageView(context).apply {
+                    setImageDrawable(UiKit.iconDrawable("plus", accent))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 14), UiKit.dp(context, 14)).apply {
+                        marginEnd = UiKit.dp(context, 5)
+                    }
+                })
+                addView(UiKit.label(context, "Shortcut", 12f, UiKit.TEXT_PRIMARY, bold = true))
+            }
+            row.addView(scPill)
+        }
         if (showEdit) {
             val editBtn = FrameLayout(context).apply {
                 background = UiKit.roundedBg(context, UiKit.BG_GLASS, 12, UiKit.BORDER_SUBTLE)
                 layoutParams = LinearLayout.LayoutParams(pillH, pillH).apply {
-                    if (showDesign) marginStart = UiKit.dp(context, 8)
+                    if (row.childCount > 0) marginStart = UiKit.dp(context, 8)
                 }
                 contentDescription = "Customize home screen"
                 isClickable = !isEditing
@@ -785,38 +871,127 @@ class HomeScreenManager(
         return card
     }
 
-    private fun buildShortcutTile(sc: HomeShortcutItem, accent: Int, soft: Int, tileSize: Int): View {
-        val tile = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = UiKit.roundedBg(context, UiKit.BG_GLASS, 14, UiKit.BORDER_LIGHT)
-            setPadding(UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 9))
-            layoutParams = FrameLayout.LayoutParams(tileSize, FrameLayout.LayoutParams.WRAP_CONTENT)
-            isClickable = !isEditing
-            setOnClickListener {
+    private fun buildShortcutTile(
+        sc: HomeShortcutItem,
+        style: ShortcutStyle,
+        accent: Int,
+        soft: Int,
+        tileSize: Int
+    ): View {
+        val letter = ShortcutPolicy.badgeLetter(sc.title, sc.url)
+        fun attachCommonClicks(v: View) {
+            v.isClickable = !isEditing
+            v.setOnClickListener {
                 if (!isEditing) {
-                    AnimKit.animateShortcutTap(this) { onNavigate(sc.url) }
+                    AnimKit.animateShortcutTap(v) { onNavigate(sc.url) }
                 }
             }
-            setOnLongClickListener {
+            v.setOnLongClickListener {
                 if (!isEditing) enterEditMode()
                 true
             }
         }
-        val letter = sc.title.firstOrNull()?.uppercase() ?: "W"
-        val badge = UiKit.label(context, letter, 15.5f, accent, bold = true).apply {
-            gravity = Gravity.CENTER
-            background = UiKit.roundedBg(context, soft, 10)
-            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 36), UiKit.dp(context, 36))
+
+        return when (style) {
+            ShortcutStyle.PILL -> {
+                // Short horizontal pill button
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = UiKit.roundedBg(context, UiKit.BG_GLASS, 20, UiKit.BORDER_LIGHT)
+                    setPadding(UiKit.dp(context, 8), UiKit.dp(context, 6), UiKit.dp(context, 12), UiKit.dp(context, 6))
+                    minimumWidth = UiKit.dp(context, 92)
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        UiKit.dp(context, 40)
+                    )
+                    attachCommonClicks(this)
+                    addView(UiKit.label(context, letter, 12.5f, accent, bold = true).apply {
+                        gravity = Gravity.CENTER
+                        background = UiKit.roundedBg(context, soft, 12)
+                        layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 24), UiKit.dp(context, 24)).apply {
+                            marginEnd = UiKit.dp(context, 8)
+                        }
+                    })
+                    addView(UiKit.label(context, sc.title, 12f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                        maxLines = 1
+                        maxWidth = UiKit.dp(context, 96)
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                }
+            }
+            ShortcutStyle.ICON_ONLY -> {
+                // Ultra-compact square icon chip
+                FrameLayout(context).apply {
+                    background = UiKit.roundedBg(context, UiKit.BG_GLASS, 14, UiKit.BORDER_LIGHT)
+                    layoutParams = FrameLayout.LayoutParams(UiKit.dp(context, 48), UiKit.dp(context, 48))
+                    contentDescription = sc.title
+                    attachCommonClicks(this)
+                    addView(UiKit.label(context, letter, 16f, accent, bold = true).apply {
+                        gravity = Gravity.CENTER
+                        background = UiKit.roundedBg(context, soft, 10)
+                        layoutParams = FrameLayout.LayoutParams(
+                            UiKit.dp(context, 34),
+                            UiKit.dp(context, 34),
+                            Gravity.CENTER
+                        )
+                    })
+                }
+            }
+            ShortcutStyle.WIDE_BAR -> {
+                // Wide horizontal button with title + domain subtitle
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = UiKit.roundedBg(context, UiKit.BG_GLASS, 14, UiKit.BORDER_LIGHT)
+                    setPadding(UiKit.dp(context, 10), UiKit.dp(context, 7), UiKit.dp(context, 12), UiKit.dp(context, 7))
+                    layoutParams = FrameLayout.LayoutParams(UiKit.dp(context, 168), UiKit.dp(context, 48))
+                    attachCommonClicks(this)
+                    addView(UiKit.label(context, letter, 14f, accent, bold = true).apply {
+                        gravity = Gravity.CENTER
+                        background = UiKit.roundedBg(context, soft, 10)
+                        layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 30), UiKit.dp(context, 30)).apply {
+                            marginEnd = UiKit.dp(context, 9)
+                        }
+                    })
+                    val col = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    col.addView(UiKit.label(context, sc.title, 12f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    col.addView(UiKit.label(context, ShortcutPolicy.displayHost(sc.url), 10f, UiKit.TEXT_MUTED).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    addView(col)
+                }
+            }
+            ShortcutStyle.TILE -> {
+                // Classic compact vertical tile
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = UiKit.roundedBg(context, UiKit.BG_GLASS, 14, UiKit.BORDER_LIGHT)
+                    setPadding(UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 9))
+                    layoutParams = FrameLayout.LayoutParams(tileSize, FrameLayout.LayoutParams.WRAP_CONTENT)
+                    attachCommonClicks(this)
+                    addView(UiKit.label(context, letter, 15.5f, accent, bold = true).apply {
+                        gravity = Gravity.CENTER
+                        background = UiKit.roundedBg(context, soft, 10)
+                        layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 36), UiKit.dp(context, 36))
+                    })
+                    addView(UiKit.spacer(context, 5))
+                    addView(UiKit.label(context, sc.title, 11f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                        maxLines = 1
+                        gravity = Gravity.CENTER
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                }
+            }
         }
-        tile.addView(badge)
-        tile.addView(UiKit.spacer(context, 5))
-        tile.addView(UiKit.label(context, sc.title, 11f, UiKit.TEXT_PRIMARY, bold = true).apply {
-            maxLines = 1
-            gravity = Gravity.CENTER
-            ellipsize = TextUtils.TruncateAt.END
-        })
-        return tile
     }
 
     private fun wrapEditableItem(
@@ -1162,13 +1337,74 @@ class HomeScreenManager(
         }
         ctrlGroup.addView(quickToggleRow("Design button", app.prefs.showHomeDesignPill) { app.prefs.showHomeDesignPill = it })
         ctrlGroup.addView(UiKit.divider(context, 10))
+        ctrlGroup.addView(quickToggleRow("Shortcut button", app.prefs.showHomeShortcutPill) { app.prefs.showHomeShortcutPill = it })
+        ctrlGroup.addView(UiKit.divider(context, 10))
         ctrlGroup.addView(quickToggleRow("Edit button", app.prefs.showHomeEditPill) { app.prefs.showHomeEditPill = it })
+        ctrlGroup.addView(UiKit.divider(context, 10))
+        ctrlGroup.addView(
+            UiKit.clockFormatPickerRow(
+                context = context,
+                use24Hour = app.prefs.clockUse24Hour,
+                accentColor = accent,
+                softAccentColor = soft,
+                compact = true
+            ) { use24 ->
+                app.prefs.clockUse24Hour = use24
+                refreshStatsAndClock()
+                refresh(forceRebuild = true)
+            }
+        )
         ctrlGroup.addView(UiKit.divider(context, 10))
         ctrlGroup.addView(quickToggleRow("Spotify / YT player", app.prefs.homeMediaPlayerEnabled) { app.prefs.homeMediaPlayerEnabled = it })
         body.addView(ctrlGroup)
         body.addView(UiKit.spacer(context, 10))
 
         body.addView(UiKit.sectionHeader(context, "Shortcuts"))
+        val modeGroup = UiKit.groupCard(context).apply {
+            setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
+        }
+        val modeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val curStyle = app.prefs.shortcutStyle
+        ShortcutStyle.values().forEachIndexed { idx, st ->
+            val selected = st == curStyle
+            val chip = UiKit.label(
+                context,
+                st.shortLabel,
+                11f,
+                if (selected) accent else UiKit.TEXT_SECONDARY,
+                bold = selected
+            ).apply {
+                gravity = Gravity.CENTER
+                background = if (selected) UiKit.roundedBg(context, soft, 8, accent, 1)
+                else UiKit.roundedBg(context, UiKit.BG_SURFACE, 8, UiKit.BORDER_LIGHT)
+                setPadding(UiKit.dp(context, 4), UiKit.dp(context, 7), UiKit.dp(context, 4), UiKit.dp(context, 7))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = UiKit.dp(context, 4)
+                }
+                setOnClickListener {
+                    if (app.prefs.shortcutStyle != st) {
+                        AnimKit.animateTap(this) {
+                            app.prefs.shortcutStyle = st
+                            app.prefs.tidyHomeLayout()
+                            app.prefs.syncCurrentToActiveProfile()
+                            refresh(forceRebuild = true)
+                            rebuildSidebarContent()
+                            SlideNotice.show(context, "Shortcuts: ${st.label}", "grid")
+                        }
+                    }
+                }
+            }
+            modeRow.addView(chip)
+        }
+        modeGroup.addView(modeRow)
+        body.addView(modeGroup)
+        body.addView(UiKit.spacer(context, 8))
         body.addView(UiKit.pillButton(context, "+ Add shortcut", soft, accent, accent) {
             onAddShortcutRequested {
                 app.prefs.syncCurrentToActiveProfile()

@@ -11,7 +11,7 @@ package com.botova.browser
  */
 object SessionRestorePolicy {
 
-    const val MAX_SAVED_TABS = 30
+    const val MAX_SAVED_TABS = 150
     const val MAX_TITLE_LENGTH = 160
     const val MAX_URL_LENGTH = 4096
     const val CRASH_LOOP_WINDOW_MS = 10_000L
@@ -66,17 +66,31 @@ object SessionRestorePolicy {
         tabs: List<PersistableTabCandidate>,
         activeTabId: String?
     ): Pair<List<SavedTabRecord>, Int> {
-        val out = ArrayList<SavedTabRecord>()
-        var activeIdx = 0
+        val eligible = ArrayList<Pair<String, SavedTabRecord>>()
         tabs.forEach { tab ->
-            if (out.size >= MAX_SAVED_TABS) return@forEach
             if (tab.isPrivate || tab.isHomePage) return@forEach
             val cleanUrl = tab.url.trim()
             if (!isPersistableUrl(cleanUrl)) return@forEach
-            if (tab.id == activeTabId) {
-                activeIdx = out.size
+            eligible.add(tab.id to SavedTabRecord(cleanUrl, sanitizeTitle(tab.title, cleanUrl)))
+        }
+        if (eligible.isEmpty()) return emptyList<SavedTabRecord>() to 0
+
+        val window = if (eligible.size <= MAX_SAVED_TABS) {
+            eligible
+        } else {
+            val activePos = eligible.indexOfFirst { it.first == activeTabId }
+            if (activePos < 0 || activePos < MAX_SAVED_TABS) {
+                eligible.subList(0, MAX_SAVED_TABS)
+            } else {
+                val start = (activePos - MAX_SAVED_TABS + 1).coerceAtLeast(0)
+                eligible.subList(start, (start + MAX_SAVED_TABS).coerceAtMost(eligible.size))
             }
-            out.add(SavedTabRecord(cleanUrl, sanitizeTitle(tab.title, cleanUrl)))
+        }
+        var activeIdx = 0
+        val out = ArrayList<SavedTabRecord>(window.size)
+        window.forEachIndexed { idx, (id, rec) ->
+            if (id == activeTabId) activeIdx = idx
+            out.add(rec)
         }
         return out to activeIdx
     }

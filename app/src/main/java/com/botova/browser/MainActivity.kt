@@ -70,7 +70,20 @@ class MainActivity : Activity() {
     private lateinit var findBar: LinearLayout
     private lateinit var findInput: EditText
     private lateinit var viewportContainer: FrameLayout
-    private lateinit var geckoView: GeckoView
+    private var _geckoView: GeckoView? = null
+    private val geckoView: GeckoView
+        get() = _geckoView ?: GeckoView(this).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            viewportContainer.addView(this, 0)
+            _geckoView = this
+        }
+    private val pendingContentPermWaiters = HashMap<String, MutableList<GeckoResult<Int>>>()
+    @Volatile
+    private var googleAuthSessionDirty: Boolean = false
     private lateinit var restoreBarBtn: FrameLayout
     private lateinit var restoreDotInner: View
     private lateinit var homeOverlay: FrameLayout
@@ -99,6 +112,7 @@ class MainActivity : Activity() {
     private lateinit var devToolsSheet: DevToolsSheet
 
     private var lastScrollY: Int = 0
+    private var skipFirstResumeRefresh: Boolean = true
     private var isBarCompressed: Boolean = false
     private var isVideoFullscreen: Boolean = false
     private var pendingWallpaperCallback: (() -> Unit)? = null
@@ -115,6 +129,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         app = BotovaApp.instance
         UiKit.syncTheme(this, app.prefs)
+        if (app.prefs.wallpaper != WallpaperOption.CUSTOM) {
+            window.setBackgroundDrawableResource(app.prefs.wallpaper.drawableRes)
+        }
         SlideNotice.bindActivityWindow(window)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -169,6 +186,52 @@ class MainActivity : Activity() {
         if (!app.prefs.onboardingCompleted) {
             rootLayout.post { showOnboarding(isFirstRun = true) }
         }
+
+        // Frame 1 is already interactive (Search bar, Engine switcher, Shortcuts, Clock).
+        // Warm up GeckoRuntime + active Home tab session ONLY once the UI thread is idle
+        // after initial paint so dead cold start stays instantaneous.
+        rootLayout.post {
+            android.os.Looper.myQueue().addIdleHandler {
+                if (!isFinishing && !isDestroyed) {
+                    rootLayout.postDelayed({
+                        if (isFinishing || isDestroyed) return@postDelayed
+                        app.ensureGeckoRuntime()
+                        val active = app.tabManager.getActiveTab()
+                        if (active != null && active.isHome && active.session == null) {
+                            app.tabManager.ensureSession(active, ::bindSessionDelegates)
+                            _geckoView?.let { gv ->
+                                if (gv.session == null) {
+                                    active.session?.let { gv.setSession(it) }
+                                }
+                            }
+                        }
+                    }, 120L)
+                }
+                false
+            }
+        }
+        rootLayout.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            app.adBlockSync.syncIfDue(force = false)
+            GitHubUpdateManager.checkIfDueInBackground(this, app.prefs) { release ->
+                if (isFinishing || isDestroyed) return@checkIfDueInBackground
+                if (UpdateVersionPolicy.shouldAutoInstall(app.prefs.autoInstallUpdates, release)) {
+                    GitHubUpdateManager.autoDownloadAndInstall(this, release)
+                } else {
+                    SlideNotice.show(
+                        this,
+                        "Botova ${release.displayVersion} available · Tap to update",
+                        "download",
+                        onClick = {
+                            GitHubUpdateManager.showUpdateDialog(this, app, release) { url ->
+                                app.tabManager.createTab(url = url, isPrivate = false, select = true, delegateBinder = ::bindSessionDelegates)
+                                attachActiveTab(forceResume = true, animateKind = "create")
+                            }
+                        }
+                    )
+                }
+            }
+        }, 2800L)
     }
 
     private fun isLandscape(): Boolean =
@@ -208,6 +271,10 @@ class MainActivity : Activity() {
         super.onResume()
         SlideNotice.bindActivityWindow(window)
         applyImmersiveMode()
+        if (skipFirstResumeRefresh) {
+            skipFirstResumeRefresh = false
+            return
+        }
         app.adBlockSync.syncIfDue(force = false)
         attachActiveTab(forceResume = true, animateKind = "none")
         homeManager.refresh(forceRebuild = false)
@@ -232,8 +299,8 @@ class MainActivity : Activity() {
         searchSuggestionClient.shutdown()
         homeManager.destroy()
         try {
-            if (geckoView.session != null) {
-                geckoView.releaseSession()
+            _geckoView?.let { gv ->
+                if (gv.session != null) gv.releaseSession()
             }
         } catch (_: Exception) {}
         super.onDestroy()
@@ -682,13 +749,8 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
 
-        geckoView = GeckoView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        viewportContainer.addView(geckoView)
+        // GeckoView is created lazily on first web navigation so its SurfaceView never
+        // causes a 1-2s black screen on cold start.
 
         val dotSize = UiKit.dp(this, 42)
         restoreBarBtn = FrameLayout(this).apply {
@@ -766,6 +828,7 @@ class MainActivity : Activity() {
             onOpenPresets = { showOnboarding(isFirstRun = false) },
             onOpenUrl = { url -> navigateInput(url) },
             onImportPasswordsCsv = { onDone -> launchPasswordCsvImporter(onDone) },
+            onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) },
             onVisibilityChanged = { visible ->
                 if (!app.prefs.settingsFloatingMode) {
                     AnimKit.setBackdropBlur(rootLayout, visible, 12f)
@@ -1263,6 +1326,15 @@ class MainActivity : Activity() {
         app.tabManager.getActiveTab()?.session?.finder?.find(q, flags)
     }
 
+    private fun purgeGoogleAuthCookies() {
+        if (!app.isGeckoReady()) return
+        try {
+            val flags = org.mozilla.geckoview.StorageController.ClearFlags.COOKIES or org.mozilla.geckoview.StorageController.ClearFlags.AUTH_SESSIONS
+            app.geckoRuntime.storageController.clearDataFromHost("accounts.google.com", flags)
+            app.geckoRuntime.storageController.clearDataFromHost("google.com", flags)
+        } catch (_: Exception) {}
+    }
+
     private fun wireShieldCallbacks() {
         app.shieldBridge.onCredentialDetected = { url, title, username, password ->
             showSavePasswordPrompt(url, title, username, password)
@@ -1293,9 +1365,41 @@ class MainActivity : Activity() {
     }
 
     private fun showAddShortcutDialog(onAdded: (() -> Unit)? = null) {
+        val accent = app.prefs.accent.hex
+        val soft = app.prefs.accent.softHex
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val nameEt = UiKit.styledEditText(this, "Name (e.g. GitHub)")
         val urlEt = UiKit.styledEditText(this, "Address (e.g. https://github.com)")
+
+        // Quick-fill preset chips so adding common shortcuts takes 1 tap
+        box.addView(UiKit.label(this, "Quick fill", 11f, UiKit.TEXT_MUTED, bold = true))
+        box.addView(UiKit.spacer(this, 6))
+        val presetScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val presets = listOf(
+            "GitHub" to "https://github.com",
+            "YouTube" to "https://www.youtube.com",
+            "Reddit" to "https://www.reddit.com",
+            "Wikipedia" to "https://www.wikipedia.org",
+            "DuckDuckGo" to "https://duckduckgo.com"
+        )
+        presets.forEachIndexed { idx, (pName, pUrl) ->
+            presetRow.addView(UiKit.pillButton(this, pName, soft, accent) {
+                nameEt.setText(pName)
+                urlEt.setText(pUrl)
+                urlEt.setSelection(urlEt.text.length)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) marginStart = UiKit.dp(this@MainActivity, 6)
+                }
+            })
+        }
+        presetScroll.addView(presetRow)
+        box.addView(presetScroll)
+        box.addView(UiKit.spacer(this, 10))
         box.addView(nameEt)
         box.addView(UiKit.spacer(this, 8))
         box.addView(urlEt)
@@ -1305,7 +1409,7 @@ class MainActivity : Activity() {
             content = box,
             positiveText = "Add",
             negativeText = "Cancel",
-            accentColor = app.prefs.accent.hex,
+            accentColor = accent,
             onPositive = {
                 val u = urlEt.text.toString().trim()
                 if (u.isNotEmpty()) {
@@ -1436,7 +1540,8 @@ class MainActivity : Activity() {
 
     private fun captureActiveThumbnail(onDone: (() -> Unit)? = null) {
         val tab = app.tabManager.getActiveTab()
-        if (tab == null || tab.isHome || geckoView.visibility != View.VISIBLE) {
+        val gv = _geckoView
+        if (tab == null || tab.isHome || gv == null || gv.visibility != View.VISIBLE) {
             onDone?.invoke()
             return
         }
@@ -1622,17 +1727,38 @@ class MainActivity : Activity() {
                     }
                 }
                 val res = GeckoResult<Int>()
+                val waiterKey = "$origin|${perm.permission}|${perm.privateMode}"
                 runOnUiThread {
+                    // Re-check saved decision on UI thread in case a previous prompt just saved it
+                    if (!perm.privateMode) {
+                        app.prefs.sitePermissions.getDecision(origin, perm.permission)?.let { saved ->
+                            val value = if (saved) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                            else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                            try { app.geckoRuntime.storageController.setPermission(perm, value) } catch (_: Exception) {}
+                            res.complete(value)
+                            return@runOnUiThread
+                        }
+                    }
+                    // Coalesce concurrent requests for the exact same (origin, permission) so only one dialog shows
+                    val existingWaiters = pendingContentPermWaiters[waiterKey]
+                    if (existingWaiters != null) {
+                        existingWaiters.add(res)
+                        return@runOnUiThread
+                    }
+                    val waiters = mutableListOf(res)
+                    pendingContentPermWaiters[waiterKey] = waiters
+
                     val completed = java.util.concurrent.atomic.AtomicBoolean(false)
                     fun finishWith(allow: Boolean, remember: Boolean) {
                         if (completed.compareAndSet(false, true)) {
+                            val list = pendingContentPermWaiters.remove(waiterKey) ?: waiters
+                            val value = if (allow) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                            else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
                             if (remember && !perm.privateMode) {
                                 app.prefs.sitePermissions.saveDecision(origin, perm.permission, allow, perm.privateMode)
+                                try { app.geckoRuntime.storageController.setPermission(perm, value) } catch (_: Exception) {}
                             }
-                            res.complete(
-                                if (allow) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
-                                else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
-                            )
+                            list.forEach { it.complete(value) }
                         }
                     }
                     val box = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
@@ -1699,6 +1825,18 @@ class MainActivity : Activity() {
                     else -> "Microphone"
                 }
                 runOnUiThread {
+                    if (!isPriv) {
+                        val reVideo = if (wantsVideo) app.prefs.sitePermissions.getDecision(origin, SitePermissionStore.PERMISSION_MEDIA_CAMERA) else null
+                        val reAudio = if (wantsAudio) app.prefs.sitePermissions.getDecision(origin, SitePermissionStore.PERMISSION_MEDIA_MICROPHONE) else null
+                        if ((wantsVideo && reVideo == false) || (wantsAudio && reAudio == false)) {
+                            callback.reject()
+                            return@runOnUiThread
+                        }
+                        if ((!wantsVideo || reVideo == true) && (!wantsAudio || reAudio == true)) {
+                            callback.grant(video?.firstOrNull(), audio?.firstOrNull())
+                            return@runOnUiThread
+                        }
+                    }
                     val completed = java.util.concurrent.atomic.AtomicBoolean(false)
                     fun finishWith(allow: Boolean, remember: Boolean) {
                         if (completed.compareAndSet(false, true)) {
@@ -1842,6 +1980,23 @@ class MainActivity : Activity() {
                     tab.isSecure = u.startsWith("https://")
                     session.settings.useTrackingProtection = !app.prefs.isCookieCompatHost(u)
                     if (!tab.isPrivate) app.prefs.recordHistory(tab.title, u)
+
+                    // Isolate Google OAuth/SSO: when Google SSO blocking is active, signing into
+                    // a third-party site via accounts.google.com immediately purges Google's
+                    // first-party auth cookies once the redirect lands so Google Search & other
+                    // tabs remain completely signed out.
+                    if (app.prefs.blockGoogleSso) {
+                        if (GoogleSsoIsolationPolicy.isGoogleAuthUrl(u)) {
+                            tab.visitedGoogleAuth = true
+                            googleAuthSessionDirty = true
+                        } else if (GoogleSsoIsolationPolicy.shouldPurgeGoogleAuthCookies(true, tab.visitedGoogleAuth, u) ||
+                            (googleAuthSessionDirty && GoogleSsoIsolationPolicy.isGoogleSearchOrPortal(u))
+                        ) {
+                            tab.visitedGoogleAuth = false
+                            googleAuthSessionDirty = false
+                            purgeGoogleAuthCookies()
+                        }
+                    }
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
@@ -2059,6 +2214,15 @@ class MainActivity : Activity() {
 
     private fun attachActiveTab(forceResume: Boolean = false, animateKind: String = "switch") {
         val tab = app.tabManager.getActiveTab() ?: return
+        // Instant cold-start fast path: if we are on a native Home tab and GeckoRuntime
+        // has not finished warming up yet, paint Home immediately without blocking Frame 1.
+        if (tab.isHome && tab.session == null && !app.isGeckoReady()) {
+            if (!isBarCompressed || !app.prefs.lockHiddenToolbar) {
+                expandToolbar(animated = false)
+            }
+            updateChrome()
+            return
+        }
         var needsReload = false
         if (tab.session != null && !tab.session!!.isOpen) {
             try { tab.session?.close() } catch (_: Exception) {}
@@ -2346,7 +2510,16 @@ class MainActivity : Activity() {
             },
             onOpenExtensions = { openControlCenter(1, scrollToExtensions = true) },
             onEditHomeLayout = { enterHomeLayoutEditMode() },
-            onOpenSettings = { tabIdx -> openControlCenter(tabIdx) }
+            onOpenSettings = { tabIdx -> openControlCenter(tabIdx) },
+            onOpenUrl = { targetUrl ->
+                app.tabManager.createTab(
+                    url = targetUrl,
+                    isPrivate = false,
+                    select = true,
+                    delegateBinder = ::bindSessionDelegates
+                )
+                attachActiveTab(forceResume = true, animateKind = "create")
+            }
         ).show()
     }
 

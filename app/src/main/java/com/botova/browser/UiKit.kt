@@ -278,6 +278,93 @@ object UiKit {
         }
     }
 
+    /**
+     * Mutually exclusive two-option clock format selector ("12-hour" vs "24-hour").
+     * Both options cannot be active at once; tapping either selects it and deselects the other.
+     */
+    fun clockFormatPickerRow(
+        context: Context,
+        use24Hour: Boolean,
+        accentColor: Int,
+        softAccentColor: Int,
+        compact: Boolean = false,
+        onSelected: (use24Hour: Boolean) -> Unit
+    ): LinearLayout {
+        var selected24 = use24Hour
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val hPad = if (compact) dp(context, 10) else sdp(context, 13)
+            val vPad = if (compact) dp(context, 9) else sdp(context, 10)
+            setPadding(hPad, vPad, hPad, vPad)
+        }
+        container.addView(label(context, "Clock format", if (compact) 12.5f else 13.5f, TEXT_PRIMARY, bold = true))
+        if (!compact && showDescriptions) {
+            container.addView(label(context, "Choose 12-hour (3:00 PM) or 24-hour (15:00) for Home clock", 11.5f, TEXT_SECONDARY).apply {
+                setPadding(0, dp(context, 2), 0, 0)
+            })
+        }
+        container.addView(spacer(context, if (compact) 6 else 8))
+
+        val segWrap = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundedBg(context, BG_SURFACE, 10, BORDER_LIGHT)
+            setPadding(dp(context, 3), dp(context, 3), dp(context, 3), dp(context, 3))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        lateinit var btn12: TextView
+        lateinit var btn24: TextView
+
+        fun syncVisuals() {
+            val active12 = !selected24
+            btn12.background = if (active12) roundedBg(context, softAccentColor, 8, accentColor, 1) else null
+            btn12.setTextColor(if (active12) accentColor else TEXT_SECONDARY)
+            btn12.typeface = if (active12) fontBold(context) else font(context)
+
+            val active24 = selected24
+            btn24.background = if (active24) roundedBg(context, softAccentColor, 8, accentColor, 1) else null
+            btn24.setTextColor(if (active24) accentColor else TEXT_SECONDARY)
+            btn24.typeface = if (active24) fontBold(context) else font(context)
+        }
+
+        val btnPadV = if (compact) dp(context, 7) else dp(context, 8)
+        btn12 = label(context, if (compact) "12-hour" else "12-hour (3:00 PM)", if (compact) 11.5f else 12f, TEXT_SECONDARY, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(context, 6), btnPadV, dp(context, 6), btnPadV)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (selected24) {
+                    selected24 = false
+                    syncVisuals()
+                    animateTap(this) { onSelected(false) }
+                }
+            }
+        }
+        btn24 = label(context, if (compact) "24-hour" else "24-hour (15:00)", if (compact) 11.5f else 12f, TEXT_SECONDARY, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(context, 6), btnPadV, dp(context, 6), btnPadV)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (!selected24) {
+                    selected24 = true
+                    syncVisuals()
+                    animateTap(this) { onSelected(true) }
+                }
+            }
+        }
+
+        segWrap.addView(btn12)
+        segWrap.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(dp(context, 4), 1) })
+        segWrap.addView(btn24)
+        syncVisuals()
+
+        container.addView(segWrap)
+        return container
+    }
+
     fun toggleRow(
         context: Context,
         title: String,
@@ -723,6 +810,25 @@ object UiKit {
                         canvas.drawCircle(cx, cy, r, strokePaint)
                         canvas.drawLine(cx, cy - s * 0.16f, cx, cy, strokePaint)
                         canvas.drawLine(cx, cy, cx + s * 0.13f, cy + s * 0.09f, strokePaint)
+                    }
+                    "github" -> {
+                        val r = s * 0.34f
+                        if (duotone) canvas.drawCircle(cx, cy, r, tintFillPaint)
+                        canvas.drawCircle(cx, cy, r, strokePaint)
+                        // Stylized Octocat ears & shoulders silhouette
+                        val head = Path().apply {
+                            moveTo(cx - s * 0.14f, cy + s * 0.28f)
+                            lineTo(cx - s * 0.14f, cy + s * 0.14f)
+                            cubicTo(cx - s * 0.24f, cy + s * 0.08f, cx - s * 0.24f, cy - s * 0.10f, cx - s * 0.16f, cy - s * 0.18f)
+                            lineTo(cx - s * 0.18f, cy - s * 0.28f)
+                            lineTo(cx - s * 0.06f, cy - s * 0.22f)
+                            lineTo(cx + s * 0.06f, cy - s * 0.22f)
+                            lineTo(cx + s * 0.18f, cy - s * 0.28f)
+                            lineTo(cx + s * 0.16f, cy - s * 0.18f)
+                            cubicTo(cx + s * 0.24f, cy - s * 0.10f, cx + s * 0.24f, cy + s * 0.08f, cx + s * 0.14f, cy + s * 0.14f)
+                            lineTo(cx + s * 0.14f, cy + s * 0.28f)
+                        }
+                        canvas.drawPath(head, strokePaint)
                     }
                     "download" -> {
                         canvas.drawLine(cx, cy - s * 0.30f, cx, cy + s * 0.14f, strokePaint)

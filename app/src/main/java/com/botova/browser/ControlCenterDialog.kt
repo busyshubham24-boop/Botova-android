@@ -66,6 +66,7 @@ class ControlCenterDialog(
     private val onOpenPresets: () -> Unit,
     private val onOpenUrl: (String) -> Unit,
     private val onImportPasswordsCsv: (onDone: () -> Unit) -> Unit = {},
+    private val onAddShortcutRequested: (onAdded: () -> Unit) -> Unit = {},
     private val onVisibilityChanged: (visible: Boolean) -> Unit = {}
 ) {
     private val installingExtIds = mutableSetOf<String>()
@@ -75,6 +76,7 @@ class ControlCenterDialog(
     private var librarySubTab = "downloads"
     private var pendingScrollToExtensions = false
     private var extensionsAnchorView: View? = null
+    private var isCustomizeRemoveMode = false
     private val thumbExecutor = Executors.newSingleThreadExecutor()
     private val uiHandler = Handler(Looper.getMainLooper())
 
@@ -186,9 +188,10 @@ class ControlCenterDialog(
             dismiss(animated = false)
         }
         UiKit.syncTheme(context, app.prefs)
-        selectedTab = initialTab.coerceIn(0, 4)
+        selectedTab = initialTab.coerceIn(0, 5)
         librarySubTab = initialLibrarySection
         pendingScrollToExtensions = scrollToExtensions
+        isCustomizeRemoveMode = false
         isShowing = true
 
         val dm = context.resources.displayMetrics
@@ -237,6 +240,14 @@ class ControlCenterDialog(
         titleCol.addView(titleTv)
         titleCol.addView(modeSubtitle)
 
+        val declutterBtn = ImageView(context).apply {
+            contentDescription = "Hide unwanted settings"
+            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32)).apply {
+                marginEnd = UiKit.dp(context, 6)
+            }
+        }
+
         val floatToggleBtn = ImageView(context).apply {
             contentDescription = "Switch floating and standard mode"
             setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
@@ -250,6 +261,7 @@ class ControlCenterDialog(
         }
 
         header.addView(titleCol)
+        header.addView(declutterBtn)
         header.addView(floatToggleBtn)
         header.addView(doneBtn)
         root.addView(header)
@@ -297,7 +309,7 @@ class ControlCenterDialog(
             }
         }
 
-        val tabTitles = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists")
+        val tabTitles = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists", "Removed")
         val tabViewCache = HashMap<Int, LinearLayout>()
         val tabBtns = mutableListOf<TextView>()
 
@@ -464,8 +476,20 @@ class ControlCenterDialog(
             doneBtn.setTextColor(UiKit.TEXT_SECONDARY)
             tabRow.background = UiKit.roundedBg(context, UiKit.BG_BASE, 11, UiKit.BORDER_LIGHT)
 
+            declutterBtn.setImageDrawable(
+                UiKit.iconDrawable("eye_off", if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.TEXT_SECONDARY)
+            )
+            declutterBtn.background = UiKit.roundedBg(
+                context,
+                if (isCustomizeRemoveMode) Color.parseColor("#24E11D48") else UiKit.BG_CARD,
+                9,
+                if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.BORDER_LIGHT
+            )
+
+            val removedCount = app.prefs.getRemovedSettings().size
             tabBtns.forEachIndexed { idx, tv ->
-                tv.text = tabTitles[idx]
+                val baseTitle = tabTitles[idx]
+                tv.text = if (idx == 5 && removedCount > 0) "$baseTitle ($removedCount)" else baseTitle
                 if (idx == selectedTab) {
                     tv.setTextColor(accent)
                     tv.background = UiKit.roundedBg(context, soft, 8)
@@ -491,6 +515,7 @@ class ControlCenterDialog(
                         2 -> renderProfiles(container, accent, invalidateAndRefresh)
                         3 -> renderLibrary(container, accent, invalidateAndRefresh)
                         4 -> renderBlocklists(container, accent, invalidateAndRefresh)
+                        5 -> renderRemoved(container, accent, invalidateAndRefresh)
                     }
                 }
             }
@@ -501,6 +526,16 @@ class ControlCenterDialog(
             }
             if (slideDir != 0) {
                 AnimKit.animateSectionSlide(bodyScroll, slideDir)
+            }
+        }
+
+        declutterBtn.setOnClickListener {
+            AnimKit.animateTap(it) {
+                isCustomizeRemoveMode = !isCustomizeRemoveMode
+                render(0, true)
+                if (isCustomizeRemoveMode) {
+                    SlideNotice.show(context, "Tap any X to move setting to Removed", "eye_off")
+                }
             }
         }
 
@@ -569,22 +604,102 @@ class ControlCenterDialog(
 
     private fun addRemovableSetting(
         parent: LinearLayout,
-        @Suppress("UNUSED_PARAMETER") key: String,
+        key: String,
         content: View,
-        @Suppress("UNUSED_PARAMETER") refresh: () -> Unit
+        refresh: () -> Unit
     ): Boolean {
-        parent.addView(content)
+        if (app.prefs.isSettingRemoved(key)) return false
+        val meta = SETTING_REGISTRY.firstOrNull { it.key == key }
+        val wrapper = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        wrapper.addView(content)
+
+        fun triggerRemove() {
+            AnimKit.animateViewRemove(wrapper) {
+                app.prefs.removeSetting(key)
+                app.prefs.syncCurrentToActiveProfile()
+                refresh()
+                SlideNotice.show(context, "Moved ${meta?.title ?: "Setting"} to Removed", "eye_off")
+            }
+        }
+
+        content.setOnLongClickListener {
+            triggerRemove()
+            true
+        }
+
+        if (isCustomizeRemoveMode) {
+            val removePill = ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("close", Color.WHITE))
+                background = UiKit.roundedBg(context, UiKit.COLOR_DANGER, 11)
+                setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
+                layoutParams = FrameLayout.LayoutParams(
+                    UiKit.dp(context, 22),
+                    UiKit.dp(context, 22),
+                    Gravity.TOP or Gravity.END
+                ).apply {
+                    setMargins(0, UiKit.dp(context, 4), UiKit.dp(context, 4), 0)
+                }
+                setOnClickListener { triggerRemove() }
+            }
+            wrapper.addView(removePill)
+        }
+        parent.addView(wrapper)
         return true
     }
 
     private fun addRemovableGroupRow(
         group: LinearLayout,
-        @Suppress("UNUSED_PARAMETER") key: String,
+        key: String,
         row: View,
-        @Suppress("UNUSED_PARAMETER") refresh: () -> Unit
+        refresh: () -> Unit
     ) {
+        if (app.prefs.isSettingRemoved(key)) return
         if (group.childCount > 0) group.addView(UiKit.divider(context, 12))
-        group.addView(row)
+        val meta = SETTING_REGISTRY.firstOrNull { it.key == key }
+        val wrapper = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        wrapper.addView(row)
+
+        fun triggerRemove() {
+            AnimKit.animateViewRemove(wrapper) {
+                app.prefs.removeSetting(key)
+                app.prefs.syncCurrentToActiveProfile()
+                refresh()
+                SlideNotice.show(context, "Moved ${meta?.title ?: "Setting"} to Removed", "eye_off")
+            }
+        }
+
+        row.setOnLongClickListener {
+            triggerRemove()
+            true
+        }
+
+        if (isCustomizeRemoveMode) {
+            val removePill = ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("close", Color.WHITE))
+                background = UiKit.roundedBg(context, UiKit.COLOR_DANGER, 11)
+                setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
+                layoutParams = FrameLayout.LayoutParams(
+                    UiKit.dp(context, 22),
+                    UiKit.dp(context, 22),
+                    Gravity.TOP or Gravity.END
+                ).apply {
+                    setMargins(0, UiKit.dp(context, 4), UiKit.dp(context, 6), 0)
+                }
+                setOnClickListener { triggerRemove() }
+            }
+            wrapper.addView(removePill)
+        }
+        group.addView(wrapper)
     }
 
     // ==================== 0. PRIVACY ====================
@@ -598,7 +713,7 @@ class ControlCenterDialog(
             }, refresh
         )
         addRemovableGroupRow(shieldGroup, "privacy.google_sso",
-            UiKit.toggleRow(context, "Block Google sign-in prompts", "Can break Google sign-in and One Tap. Off by default.", app.prefs.blockGoogleSso, accent, grouped = true) {
+            UiKit.toggleRow(context, "Isolate & block Google SSO", "Blocks One Tap and clears Google auth cookies after 3rd-party sign-in so Google Search stays signed out.", app.prefs.blockGoogleSso, accent, grouped = true) {
                 app.prefs.blockGoogleSso = it
                 app.shieldBridge.pushConfig()
                 SlideNotice.show(context, if (it) "Sign-in popups blocked" else "Sign-in popups allowed", "shield")
@@ -879,6 +994,19 @@ class ControlCenterDialog(
                 SlideNotice.show(context, if (it) "Motion blur enabled" else "Motion blur disabled", "blur")
             }, refresh
         )
+        addRemovableGroupRow(motionGroup, "design.clock_24h",
+            UiKit.clockFormatPickerRow(
+                context = context,
+                use24Hour = app.prefs.clockUse24Hour,
+                accentColor = accent,
+                softAccentColor = soft,
+                compact = false
+            ) { use24 ->
+                app.prefs.clockUse24Hour = use24
+                onThemeOrLayoutChanged()
+                SlideNotice.show(context, if (use24) "Clock set to 24-hour" else "Clock set to 12-hour", "check")
+            }, refresh
+        )
         addRemovableGroupRow(motionGroup, "design.descriptions",
             UiKit.toggleRow(
                 context,
@@ -900,6 +1028,111 @@ class ControlCenterDialog(
             body.addView(UiKit.sectionHeader(context, "Motion & Readability"))
             body.addView(motionGroup)
         }
+
+        // Home Shortcuts & Display Mode
+        body.addView(UiKit.sectionHeader(context, "Home shortcuts"))
+        val shortcutCard = UiKit.groupCard(context)
+        val styleBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 13), UiKit.sdp(context, 10))
+        }
+        styleBox.addView(UiKit.label(context, "Shortcut display mode", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+        if (UiKit.showDescriptions) {
+            styleBox.addView(UiKit.label(context, "Switch between short horizontal pills, compact tiles, icon chips, or wide buttons", 11.5f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(0, UiKit.dp(context, 2), 0, 0)
+            })
+        }
+        styleBox.addView(UiKit.spacer(context, 8))
+        val styleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val activeStyle = app.prefs.shortcutStyle
+        ShortcutStyle.values().forEachIndexed { idx, st ->
+            val selected = st == activeStyle
+            val btn = UiKit.label(context, st.shortLabel, 12f, if (selected) accent else UiKit.TEXT_SECONDARY, bold = selected).apply {
+                gravity = Gravity.CENTER
+                background = if (selected) UiKit.roundedBg(context, soft, 9, accent, 1)
+                else UiKit.roundedBg(context, UiKit.BG_SURFACE, 9, UiKit.BORDER_LIGHT)
+                setPadding(UiKit.dp(context, 6), UiKit.dp(context, 8), UiKit.dp(context, 6), UiKit.dp(context, 8))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = UiKit.dp(context, 6)
+                }
+                setOnClickListener {
+                    if (app.prefs.shortcutStyle != st) {
+                        AnimKit.animateTap(this) {
+                            app.prefs.shortcutStyle = st
+                            app.prefs.tidyHomeLayout()
+                            app.prefs.syncCurrentToActiveProfile()
+                            onThemeOrLayoutChanged()
+                            refresh()
+                            SlideNotice.show(context, "Shortcuts: ${st.label}", "grid")
+                        }
+                    }
+                }
+            }
+            styleRow.addView(btn)
+        }
+        styleBox.addView(styleRow)
+        shortcutCard.addView(styleBox)
+        shortcutCard.addView(UiKit.divider(context, 12))
+
+        val scActionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+        }
+        val currentShortcuts = app.prefs.getHomeShortcuts()
+        scActionRow.addView(UiKit.label(context, "Pinned shortcuts (${currentShortcuts.size})", 13f, UiKit.TEXT_PRIMARY, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        scActionRow.addView(UiKit.pillButton(context, "+ Add shortcut", soft, accent, accent) {
+            onAddShortcutRequested {
+                app.prefs.syncCurrentToActiveProfile()
+                onThemeOrLayoutChanged()
+                refresh()
+            }
+        })
+        shortcutCard.addView(scActionRow)
+
+        currentShortcuts.forEach { sc ->
+            shortcutCard.addView(UiKit.divider(context, 12))
+            val scRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 8), UiKit.sdp(context, 10), UiKit.sdp(context, 8))
+            }
+            val scTextCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            scTextCol.addView(UiKit.label(context, sc.title, 12.5f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            scTextCol.addView(UiKit.label(context, ShortcutPolicy.displayHost(sc.url), 11f, UiKit.TEXT_MUTED).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            scRow.addView(scTextCol)
+            scRow.addView(ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("close", UiKit.COLOR_DANGER))
+                setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
+                setOnClickListener {
+                    app.prefs.removeHomeShortcutById(sc.id)
+                    app.prefs.syncCurrentToActiveProfile()
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "Removed ${sc.title}", "trash")
+                }
+            })
+            shortcutCard.addView(scRow)
+        }
+        body.addView(shortcutCard)
 
         // In-App Notifications
         if (true) {

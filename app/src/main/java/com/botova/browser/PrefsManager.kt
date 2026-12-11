@@ -94,6 +94,211 @@ enum class MenuSide(val id: String, val label: String) {
     }
 }
 
+enum class ShortcutStyle(val id: String, val label: String, val shortLabel: String) {
+    PILL("pill", "Horizontal pill", "Pill"),
+    TILE("tile", "Compact tile", "Tile"),
+    ICON_ONLY("icon", "Icon only", "Icon"),
+    WIDE_BAR("wide", "Wide button", "Wide");
+
+    companion object {
+        fun fromId(id: String?): ShortcutStyle = values().firstOrNull { it.id == id } ?: PILL
+    }
+}
+
+object ShortcutPolicy {
+    const val MAX_TITLE_LENGTH = 64
+    const val MAX_URL_LENGTH = 2048
+
+    fun normalizeUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim().take(MAX_URL_LENGTH)
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) trimmed else "https://$trimmed"
+    }
+
+    fun sanitizeTitle(rawTitle: String, normalizedUrl: String): String {
+        val cleaned = rawTitle
+            .map { if (it.code < 0x20 || it.code == 0x7F) ' ' else it }.joinToString("")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(MAX_TITLE_LENGTH)
+        return cleaned.ifBlank { displayHost(normalizedUrl).ifBlank { normalizedUrl.take(MAX_TITLE_LENGTH) } }
+    }
+
+    fun displayHost(url: String): String {
+        val noScheme = url.trim().substringAfter("://", url.trim())
+        val authority = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        val host = authority.substringBefore(':').lowercase()
+        return host.removePrefix("www.")
+    }
+
+    fun badgeLetter(title: String, url: String): String {
+        val fromTitle = title.trim().firstOrNull { it.isLetterOrDigit() }
+        if (fromTitle != null) return fromTitle.uppercase()
+        val fromHost = displayHost(url).firstOrNull { it.isLetterOrDigit() }
+        return fromHost?.uppercase() ?: "W"
+    }
+
+    fun defaultShortcuts(): List<HomeShortcutItem> = listOf(
+        HomeShortcutItem("sc_default_github", "GitHub", "https://github.com", 0.22f, 0.65f),
+        HomeShortcutItem("sc_default_youtube", "YouTube", "https://www.youtube.com", 0.50f, 0.65f),
+        HomeShortcutItem("sc_default_wiki", "Wikipedia", "https://www.wikipedia.org", 0.78f, 0.65f)
+    )
+
+    fun gridPositionForIndex(index: Int, style: ShortcutStyle, startY: Float = 0.65f): Pair<Float, Float> {
+        val idx = index.coerceAtLeast(0)
+        return when (style) {
+            ShortcutStyle.WIDE_BAR -> {
+                val col = idx % 2
+                val row = idx / 2
+                val x = if (col == 0) 0.27f else 0.73f
+                val y = (startY + row * 0.095f).coerceAtMost(0.92f)
+                x to y
+            }
+            ShortcutStyle.ICON_ONLY -> {
+                val col = idx % 4
+                val row = idx / 4
+                val x = 0.20f + col * 0.20f
+                val y = (startY + row * 0.10f).coerceAtMost(0.92f)
+                x to y
+            }
+            ShortcutStyle.PILL -> {
+                val col = idx % 3
+                val row = idx / 3
+                val x = 0.20f + col * 0.30f
+                val y = (startY + row * 0.085f).coerceAtMost(0.92f)
+                x to y
+            }
+            ShortcutStyle.TILE -> {
+                val col = idx % 3
+                val row = idx / 3
+                val x = 0.20f + col * 0.30f
+                val y = (startY + row * 0.13f).coerceAtMost(0.92f)
+                x to y
+            }
+        }
+    }
+}
+
+/**
+ * Pure, unit-testable Google SSO cross-site session isolation policy.
+ * When Google SSO blocking is enabled, signing into a third-party site (like GitHub)
+ * via accounts.google.com immediately purges Google's first-party auth cookies once
+ * the OAuth redirect completes so Google Search and other tabs stay signed out.
+ */
+object GoogleSsoIsolationPolicy {
+    fun extractHost(rawUrl: String?): String {
+        val u = rawUrl?.trim().orEmpty()
+        if (u.isEmpty()) return ""
+        val noScheme = u.substringAfter("://", u)
+        val authority = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        return authority.substringBefore(':').lowercase()
+    }
+
+    fun isGoogleAuthUrl(rawUrl: String?): Boolean {
+        val host = extractHost(rawUrl)
+        return host == "accounts.google.com" || host.endsWith(".accounts.google.com")
+    }
+
+    fun isGoogleSearchOrPortal(rawUrl: String?): Boolean {
+        val host = extractHost(rawUrl)
+        return host == "google.com" ||
+            host == "www.google.com" ||
+            host.endsWith(".google.com") && !isGoogleAuthUrl(rawUrl)
+    }
+
+    fun shouldPurgeGoogleAuthCookies(
+        blockGoogleSso: Boolean,
+        tabVisitedGoogleAuth: Boolean,
+        newUrl: String?
+    ): Boolean {
+        if (!blockGoogleSso || !tabVisitedGoogleAuth) return false
+        val host = extractHost(newUrl)
+        if (host.isEmpty()) return false
+        // Purge as soon as the tab leaves accounts.google.com (either returning to a 3rd-party
+        // site like GitHub after OAuth, or navigating to google.com search).
+        return !isGoogleAuthUrl(newUrl)
+    }
+}
+
+/**
+ * Pure, unit-testable layout model for movable Browser Menu items and client-side
+ * customizable section titles.
+ */
+object MenuLayoutPolicy {
+    const val SECTION_QUICK = "quick"
+    const val SECTION_LIBRARY = "library"
+    const val SECTION_TOGGLES = "toggles"
+    const val SECTION_TOOLS = "tools"
+
+    val SECTION_IDS = listOf(SECTION_QUICK, SECTION_LIBRARY, SECTION_TOGGLES, SECTION_TOOLS)
+
+    val DEFAULT_SECTION_TITLES = mapOf(
+        SECTION_QUICK to "QUICK ACTIONS",
+        SECTION_LIBRARY to "LIBRARY",
+        SECTION_TOGGLES to "TOGGLES",
+        SECTION_TOOLS to "TOOLS"
+    )
+
+    val DEFAULT_SECTION_ITEMS = mapOf(
+        SECTION_QUICK to listOf("qa_new_tab", "qa_private", "qa_share", "qa_find"),
+        SECTION_LIBRARY to listOf("lib_history", "lib_bookmarks", "lib_downloads", "lib_passwords"),
+        SECTION_TOGGLES to listOf("tog_shield", "tog_desktop", "tog_dark", "tog_nsfw"),
+        SECTION_TOOLS to listOf("tool_devtools", "tool_extensions", "tool_edit_home")
+    )
+
+    val ALL_ITEM_KEYS: List<String> = SECTION_IDS.flatMap { DEFAULT_SECTION_ITEMS[it].orEmpty() }
+
+    fun normalizeLayout(raw: Map<String, List<String>>): LinkedHashMap<String, MutableList<String>> {
+        val out = linkedMapOf<String, MutableList<String>>()
+        val seen = HashSet<String>()
+        SECTION_IDS.forEach { sec ->
+            val list = mutableListOf<String>()
+            raw[sec].orEmpty().forEach { key ->
+                if (key in ALL_ITEM_KEYS && seen.add(key)) {
+                    list.add(key)
+                }
+            }
+            out[sec] = list
+        }
+        // Ensure no valid menu item is ever lost
+        SECTION_IDS.forEach { sec ->
+            DEFAULT_SECTION_ITEMS[sec].orEmpty().forEach { key ->
+                if (seen.add(key)) {
+                    out[sec]!!.add(key)
+                }
+            }
+        }
+        return out
+    }
+
+    fun moveItem(
+        layout: Map<String, List<String>>,
+        itemKey: String,
+        targetSection: String,
+        targetIndex: Int? = null
+    ): LinkedHashMap<String, MutableList<String>> {
+        val normalized = normalizeLayout(layout)
+        if (itemKey !in ALL_ITEM_KEYS || targetSection !in SECTION_IDS) return normalized
+        SECTION_IDS.forEach { sec -> normalized[sec]?.remove(itemKey) }
+        val dest = normalized[targetSection]!!
+        val idx = (targetIndex ?: dest.size).coerceIn(0, dest.size)
+        dest.add(idx, itemKey)
+        return normalized
+    }
+
+    fun sanitizeSectionTitle(raw: String, sectionId: String): String {
+        val cleaned = raw
+            .map { if (it.code < 0x20 || it.code == 0x7F) ' ' else it }
+            .joinToString("")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(32)
+        return cleaned.ifBlank { DEFAULT_SECTION_TITLES[sectionId] ?: sectionId.uppercase() }
+    }
+}
+
 enum class WallpaperOption(
     val id: String,
     val label: String,
@@ -280,6 +485,30 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getString("selected_preset", "everyday") ?: "everyday"
         set(v) = prefs.edit().putString("selected_preset", v).apply()
 
+    var clockUse24Hour: Boolean
+        get() = prefs.getBoolean("clock_use_24h", true)
+        set(v) = prefs.edit().putBoolean("clock_use_24h", v).apply()
+
+    var autoCheckUpdates: Boolean
+        get() = prefs.getBoolean("auto_check_updates", true)
+        set(v) = prefs.edit().putBoolean("auto_check_updates", v).apply()
+
+    var autoInstallUpdates: Boolean
+        get() = prefs.getBoolean("auto_install_updates", false)
+        set(v) = prefs.edit().putBoolean("auto_install_updates", v).apply()
+
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong("last_update_check_ms", 0L)
+        set(v) = prefs.edit().putLong("last_update_check_ms", v).apply()
+
+    var shortcutStyle: ShortcutStyle
+        get() = ShortcutStyle.fromId(prefs.getString("home_shortcut_style", ShortcutStyle.PILL.id))
+        set(v) = prefs.edit().putString("home_shortcut_style", v.id).apply()
+
+    var showHomeShortcutPill: Boolean
+        get() = prefs.getBoolean("show_home_shortcut_pill", true)
+        set(v) = prefs.edit().putBoolean("show_home_shortcut_pill", v).apply()
+
     var cookiePolicy: CookiePolicy
         get() = CookiePolicy.fromId(prefs.getString("cookie_policy_v1", null) ?: CookiePolicy.defaultForPreset(selectedPresetId).id)
         set(v) = prefs.edit().putString("cookie_policy_v1", v.id).apply()
@@ -310,7 +539,7 @@ class PrefsManager(private val appContext: Context) {
         when (presetId) {
             "privacy" -> {
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -324,7 +553,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "developer" -> {
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = false
                 autoHibernateTabs = false
@@ -339,7 +568,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "reading" -> {
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -355,7 +584,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "family" -> {
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -369,7 +598,7 @@ class PrefsManager(private val appContext: Context) {
             }
             else -> { // everyday
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -392,7 +621,7 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putBoolean("ad_block", v).apply()
 
     var blockGoogleSso: Boolean
-        get() = prefs.getBoolean("block_google_sso", false)
+        get() = prefs.getBoolean("block_google_sso", true)
         set(v) = prefs.edit().putBoolean("block_google_sso", v).apply()
 
     var stripTrackingParams: Boolean
@@ -665,21 +894,22 @@ class PrefsManager(private val appContext: Context) {
     fun getHomeShortcuts(): MutableList<HomeShortcutItem> {
         val raw = prefs.getString("home_shortcuts_v24_json", null)
         if (raw == null) {
-            // Migrate legacy url_shortcuts_json once
+            // Migrate legacy url_shortcuts_json once, or seed crisp starter shortcuts on fresh install
             val legacy = getUrlShortcuts()
-            val migrated = legacy.mapIndexed { idx, sc ->
-                val col = idx % 3
-                val row = idx / 3
-                val xf = 0.20f + col * 0.30f
-                val yf = (0.64f + row * 0.14f).coerceAtMost(0.90f)
-                HomeShortcutItem(
-                    id = "sc_${idx}_${UUID.randomUUID().toString().take(6)}",
-                    title = sc.title,
-                    url = sc.url,
-                    xFrac = xf,
-                    yFrac = yf
-                )
-            }.toMutableList()
+            val migrated = if (legacy.isNotEmpty()) {
+                legacy.mapIndexed { idx, sc ->
+                    val (xf, yf) = ShortcutPolicy.gridPositionForIndex(idx, shortcutStyle, 0.65f)
+                    HomeShortcutItem(
+                        id = "sc_${idx}_${UUID.randomUUID().toString().take(6)}",
+                        title = ShortcutPolicy.sanitizeTitle(sc.title, sc.url),
+                        url = ShortcutPolicy.normalizeUrl(sc.url),
+                        xFrac = xf,
+                        yFrac = yf
+                    )
+                }.toMutableList()
+            } else {
+                ShortcutPolicy.defaultShortcuts().toMutableList()
+            }
             saveHomeShortcuts(migrated)
             return migrated
         }
@@ -718,16 +948,13 @@ class PrefsManager(private val appContext: Context) {
     }
 
     fun addHomeShortcut(title: String, rawUrl: String): HomeShortcutItem {
-        val url = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) rawUrl else "https://$rawUrl"
+        val url = ShortcutPolicy.normalizeUrl(rawUrl)
+        val cleanTitle = ShortcutPolicy.sanitizeTitle(title, url)
         val list = getHomeShortcuts()
-        val idx = list.size
-        val col = idx % 3
-        val row = idx / 3
-        val xf = 0.20f + col * 0.30f
-        val yf = (0.65f + row * 0.13f).coerceAtMost(0.90f)
+        val (xf, yf) = ShortcutPolicy.gridPositionForIndex(list.size, shortcutStyle, 0.65f)
         val item = HomeShortcutItem(
             id = "sc_${UUID.randomUUID().toString().take(8)}",
-            title = title.ifBlank { url },
+            title = cleanTitle,
             url = url,
             xFrac = xf,
             yFrac = yf
@@ -779,13 +1006,10 @@ class PrefsManager(private val appContext: Context) {
 
         val shortcuts = getHomeShortcuts()
         val startY = (y + 0.05f).coerceIn(0.32f, 0.72f)
+        val style = shortcutStyle
         val updatedS = shortcuts.mapIndexed { idx, sc ->
-            val col = idx % 3
-            val row = idx / 3
-            sc.copy(
-                xFrac = 0.20f + col * 0.30f,
-                yFrac = (startY + row * 0.13f).coerceAtMost(0.92f)
-            )
+            val (nx, ny) = ShortcutPolicy.gridPositionForIndex(idx, style, startY)
+            sc.copy(xFrac = nx, yFrac = ny)
         }
         saveHomeShortcuts(updatedS)
     }
@@ -1549,4 +1773,63 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putString("notif_origin", v.id).apply()
 
     val sitePermissions: SitePermissionStore by lazy { SitePermissionStore(prefs) }
+
+    // ==================== MOVABLE MENU LAYOUT & CUSTOM SECTION NAMES ====================
+    fun getMenuLayout(): LinkedHashMap<String, MutableList<String>> {
+        val raw = prefs.getString("menu_layout_v1_json", null)
+        if (raw.isNullOrBlank()) {
+            return MenuLayoutPolicy.normalizeLayout(MenuLayoutPolicy.DEFAULT_SECTION_ITEMS)
+        }
+        val parsed = mutableMapOf<String, List<String>>()
+        try {
+            val obj = JSONObject(raw)
+            MenuLayoutPolicy.SECTION_IDS.forEach { sec ->
+                val arr = obj.optJSONArray(sec)
+                if (arr != null) {
+                    val items = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        items.add(arr.optString(i))
+                    }
+                    parsed[sec] = items
+                }
+            }
+        } catch (_: Exception) {}
+        return MenuLayoutPolicy.normalizeLayout(parsed)
+    }
+
+    fun saveMenuLayout(layout: Map<String, List<String>>) {
+        val normalized = MenuLayoutPolicy.normalizeLayout(layout)
+        val obj = JSONObject()
+        MenuLayoutPolicy.SECTION_IDS.forEach { sec ->
+            val arr = JSONArray()
+            normalized[sec].orEmpty().forEach { arr.put(it) }
+            obj.put(sec, arr)
+        }
+        prefs.edit().putString("menu_layout_v1_json", obj.toString()).apply()
+    }
+
+    fun moveMenuItem(itemKey: String, targetSection: String, targetIndex: Int? = null) {
+        val updated = MenuLayoutPolicy.moveItem(getMenuLayout(), itemKey, targetSection, targetIndex)
+        saveMenuLayout(updated)
+    }
+
+    fun getMenuSectionTitle(sectionId: String): String {
+        val saved = prefs.getString("menu_sec_title_$sectionId", null)
+        return if (saved.isNullOrBlank()) {
+            MenuLayoutPolicy.DEFAULT_SECTION_TITLES[sectionId] ?: sectionId.uppercase()
+        } else {
+            saved
+        }
+    }
+
+    fun setMenuSectionTitle(sectionId: String, rawTitle: String) {
+        val clean = MenuLayoutPolicy.sanitizeSectionTitle(rawTitle, sectionId)
+        prefs.edit().putString("menu_sec_title_$sectionId", clean).apply()
+    }
+
+    fun resetMenuLayout() {
+        val ed = prefs.edit().remove("menu_layout_v1_json")
+        MenuLayoutPolicy.SECTION_IDS.forEach { sec -> ed.remove("menu_sec_title_$sec") }
+        ed.apply()
+    }
 }

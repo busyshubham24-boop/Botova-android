@@ -61,7 +61,7 @@ data class PageAuditInfo(
 )
 
 class ShieldBridge(
-    private val runtime: GeckoRuntime,
+    private val runtimeProvider: () -> GeckoRuntime,
     private val prefs: PrefsManager
 ) {
     companion object {
@@ -114,7 +114,7 @@ class ShieldBridge(
     }
 
     fun install() {
-        runtime.webExtensionController
+        runtimeProvider().webExtensionController
             .installBuiltIn("resource://android/assets/extensions/botova_shield/")
             .accept(
                 { ext ->

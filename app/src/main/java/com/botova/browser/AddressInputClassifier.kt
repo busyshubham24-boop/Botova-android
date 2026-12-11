@@ -100,6 +100,7 @@ object AddressInputClassifier {
         if (authority.contains('@')) return false
 
         val hostPart = authority.substringBefore(':')
+        if (hostPart.length > 253) return false
         val portPart = if (authority.contains(':')) authority.substringAfter(':') else null
         if (portPart != null) {
             val port = portPart.toIntOrNull() ?: return false
