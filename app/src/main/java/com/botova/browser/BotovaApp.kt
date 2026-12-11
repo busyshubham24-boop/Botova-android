@@ -365,13 +365,14 @@ class BotovaApp : Application() {
 
     private fun buildContentBlockingSettings(): ContentBlocking.Settings {
         val strict = isStrictPrivacyPreset()
+        val policy = prefs.cookiePolicy
         return ContentBlocking.Settings.Builder()
             .antiTracking(if (strict) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.DEFAULT)
             .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
-            .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
+            .cookieBehavior(policy.geckoBehavior)
             .enhancedTrackingProtectionLevel(if (strict) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.DEFAULT)
             .strictSocialTrackingProtection(strict)
-            .cookiePurging(strict)
+            .cookiePurging(CookiePolicy.cookiePurgingForPreset(prefs.selectedPresetId, policy))
             .build()
     }
 
@@ -409,16 +410,17 @@ class BotovaApp : Application() {
             if (prefs.httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY
             else GeckoRuntimeSettings.ALLOW_ALL
         val strict = isStrictPrivacyPreset()
+        val policy = prefs.cookiePolicy
         settings.contentBlocking.setAntiTracking(
             if (strict) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.DEFAULT
         )
         settings.contentBlocking.setSafeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
-        settings.contentBlocking.cookieBehavior =
-            ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS
+        settings.contentBlocking.cookieBehavior = policy.geckoBehavior
         settings.contentBlocking.enhancedTrackingProtectionLevel =
             if (strict) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.DEFAULT
         settings.contentBlocking.strictSocialTrackingProtection = strict
-        settings.contentBlocking.cookiePurging = strict
+        settings.contentBlocking.cookiePurging =
+            CookiePolicy.cookiePurgingForPreset(prefs.selectedPresetId, policy)
         if (::nsfwGuardBridge.isInitialized) {
             nsfwGuardBridge.pushState()
         }

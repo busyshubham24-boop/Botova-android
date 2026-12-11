@@ -18,6 +18,8 @@ data class TabItem(
     var isHomePage: Boolean = true,
     var isLoading: Boolean = false,
     var isHibernated: Boolean = false,
+    var isCrashed: Boolean = false,
+    var lastCrashTimeMs: Long = 0L,
     var blockedOnTab: Int = 0,
     var canGoBack: Boolean = false,
     var canGoForward: Boolean = false,
@@ -52,23 +54,32 @@ class TabManager(
     }
 
     fun persistTabs() {
-        val nonPrivate = tabs.filter { !it.isPrivate && !it.isHomePage && it.url.startsWith("http") }
-        if (nonPrivate.isEmpty()) {
+        val candidates = tabs.map {
+            PersistableTabCandidate(
+                id = it.id,
+                url = it.url,
+                title = it.title,
+                isPrivate = it.isPrivate,
+                isHomePage = it.isHomePage
+            )
+        }
+        val (records, activeIdx) = SessionRestorePolicy.filterPersistableTabs(candidates, activeTabId)
+        if (records.isEmpty()) {
             prefs.clearSavedSessionTabs()
             return
         }
-        val activeIdx = nonPrivate.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
-        prefs.saveSessionTabs(nonPrivate.map { SavedTabRecord(it.url, it.title) }, activeIdx)
+        prefs.saveSessionTabs(records, activeIdx)
     }
 
     fun restoreSavedTabs(openFreshTab: Boolean, delegateBinder: (TabItem, GeckoSession) -> Unit) {
-        val (saved, savedActiveIdx) = prefs.getSavedSessionTabs()
+        val (rawSaved, rawActiveIdx) = prefs.getSavedSessionTabs()
+        val (saved, savedActiveIdx) = SessionRestorePolicy.sanitizeRestoredTabs(rawSaved, rawActiveIdx)
         if (saved.isNotEmpty()) {
             saved.forEach { rec ->
                 tabs.add(
                     TabItem(
                         url = rec.url,
-                        title = rec.title.ifBlank { rec.url },
+                        title = rec.title,
                         isPrivate = false,
                         isHomePage = false,
                         isHibernated = true
@@ -82,6 +93,7 @@ class TabManager(
                 selectTab(target.id, delegateBinder)
             }
         } else {
+            if (rawSaved.isNotEmpty()) prefs.clearSavedSessionTabs()
             createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
         }
     }
@@ -120,9 +132,10 @@ class TabManager(
             hibernateBackgroundTabs(exceptId = tabId)
         }
         activeTabId = target.id
-        val wasHibernated = target.isHibernated || target.session == null
+        val wasHibernatedOrCrashed = target.isHibernated || target.isCrashed || target.session == null
+        target.isCrashed = false
         ensureSession(target, delegateBinder)
-        if (wasHibernated && !target.isHomePage && target.url.isNotBlank()) {
+        if (wasHibernatedOrCrashed && !target.isHomePage && target.url.isNotBlank()) {
             target.isLoading = true
             target.session?.loadUri(target.url)
         }
@@ -138,9 +151,10 @@ class TabManager(
             tab.isHibernated = false
             return existing
         }
+        val compatHost = prefs.isCookieCompatHost(tab.url)
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(tab.isPrivate)
-            .useTrackingProtection(true)
+            .useTrackingProtection(!compatHost)
             .allowJavascript(prefs.jsEnabled)
             .userAgentMode(
                 if (prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
