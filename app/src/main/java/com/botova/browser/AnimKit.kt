@@ -449,6 +449,39 @@ object AnimKit {
             .start()
     }
 
+    const val COLD_START_REVEAL_DURATION_MS = 160L
+    const val COLD_START_START_ALPHA = 0.88f
+    const val COLD_START_START_SCALE = 0.985f
+
+    /** Single lightweight, non-blocking cold-start reveal (never starts at alpha 0). */
+    fun animateColdStartReveal(root: View) {
+        root.animate().cancel()
+        if (reducedMotionEnabled) {
+            root.alpha = 1f
+            root.scaleX = 1f
+            root.scaleY = 1f
+            root.translationY = 0f
+            return
+        }
+        val shiftPx = 12f * root.resources.displayMetrics.density
+        root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        root.alpha = COLD_START_START_ALPHA
+        root.scaleX = COLD_START_START_SCALE
+        root.scaleY = COLD_START_START_SCALE
+        root.translationY = shiftPx
+        root.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .setDuration(COLD_START_REVEAL_DURATION_MS)
+            .setInterpolator(STANDARD_FAST_SPATIAL)
+            .withEndAction {
+                root.setLayerType(View.LAYER_TYPE_NONE, null)
+            }
+            .start()
+    }
+
     fun animateViewRemove(view: View, onEnd: () -> Unit) {
         view.animate().cancel()
         view.animate()
