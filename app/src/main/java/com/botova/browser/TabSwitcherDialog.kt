@@ -1,5 +1,6 @@
 package com.botova.browser
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
@@ -18,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
 /**
@@ -115,7 +117,7 @@ class TabSwitcherDialog(
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (context.resources.displayMetrics.heightPixels * 0.56f).toInt()
+                (context.resources.displayMetrics.heightPixels * 0.50f).toInt()
             )
         }
         val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -195,16 +197,50 @@ class TabSwitcherDialog(
         })
         root.addView(actions)
 
-        ViewCompat.setOnApplyWindowInsetsListener(scrim) { v, insets ->
+        // Compute guaranteed safe-area insets from both the host Activity's live root insets
+        // and Android system bar dimens so 3-button and gesture nav bars never overlap the
+        // bottom action row even if a Dialog window reports zero insets on OEM Android 15/16.
+        val hostActivityInsets = (context as? Activity)?.window?.decorView?.let { decor ->
+            ViewCompat.getRootWindowInsets(decor)?.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+        }
+        val statusResId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        val navResId = context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        val fallbackTop = if (statusResId > 0) context.resources.getDimensionPixelSize(statusResId) else UiKit.dp(context, 32)
+        val fallbackBottom = if (navResId > 0) context.resources.getDimensionPixelSize(navResId) else UiKit.dp(context, 48)
+        val extraBottomBreath = UiKit.dp(context, 10)
+
+        fun applySafePadding(left: Int, top: Int, right: Int, bottom: Int) {
+            val safeTop = maxOf(top, hostActivityInsets?.top ?: 0, fallbackTop)
+            val safeBottom = maxOf(bottom, hostActivityInsets?.bottom ?: 0, fallbackBottom) + extraBottomBreath
+            val safeLeft = maxOf(left, hostActivityInsets?.left ?: 0)
+            val safeRight = maxOf(right, hostActivityInsets?.right ?: 0)
+            scrim.setPadding(safeLeft, safeTop, safeRight, safeBottom)
+            if (savedPos != null && scrim.width > 0 && root.height > 0) {
+                val minX = safeLeft.toFloat()
+                val maxX = (scrim.width - safeRight - root.width).coerceAtLeast(safeLeft).toFloat()
+                val minY = safeTop.toFloat()
+                val maxY = (scrim.height - safeBottom - root.height).coerceAtLeast(safeTop).toFloat()
+                root.x = savedPos.first.coerceIn(minX, maxX)
+                root.y = savedPos.second.coerceIn(minY, maxY)
+            }
+        }
+
+        applySafePadding(0, 0, 0, 0)
+        ViewCompat.setOnApplyWindowInsetsListener(scrim) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            applySafePadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
         scrim.addView(root)
         dialog.setContentView(scrim)
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        dialog.window?.let { win ->
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
         dialog.setOnShowListener {
             SlideNotice.bindDialogWindow(dialog.window)
             ViewCompat.requestApplyInsets(scrim)
@@ -213,10 +249,12 @@ class TabSwitcherDialog(
         dialog.show()
         if (savedPos != null) {
             root.post {
-                val maxX = (scrim.width - root.width).coerceAtLeast(0).toFloat()
-                val maxY = (scrim.height - root.height).coerceAtLeast(0).toFloat()
-                root.x = savedPos.first.coerceIn(0f, maxX)
-                root.y = savedPos.second.coerceIn(0f, maxY)
+                val minX = scrim.paddingLeft.toFloat()
+                val maxX = (scrim.width - scrim.paddingRight - root.width).coerceAtLeast(scrim.paddingLeft).toFloat()
+                val minY = scrim.paddingTop.toFloat()
+                val maxY = (scrim.height - scrim.paddingBottom - root.height).coerceAtLeast(scrim.paddingTop).toFloat()
+                root.x = savedPos.first.coerceIn(minX, maxX)
+                root.y = savedPos.second.coerceIn(minY, maxY)
             }
         } else {
             UiKit.animateSheetEntry(root)
