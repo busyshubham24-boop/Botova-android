@@ -51,7 +51,8 @@ class BrowserMenuDialog(
     private val onOpenDevTools: () -> Unit,
     private val onOpenExtensions: () -> Unit,
     private val onEditHomeLayout: () -> Unit,
-    private val onOpenSettings: (tab: Int) -> Unit
+    private val onOpenSettings: (tab: Int) -> Unit,
+    private val onOpenUrl: (String) -> Unit
 ) {
     private data class MenuItemMeta(val key: String, val label: String)
 
@@ -435,6 +436,163 @@ class BrowserMenuDialog(
                 body.addView(sectionLabel("TOOLS"))
                 addFlatGroup(body, toolRows)
             }
+
+            // ---- ABOUT BOTOVA (End of menu: GitHub repo + Update + Auto-update tick) ----
+            body.addView(UiKit.spacer(context, 10))
+            body.addView(sectionLabel("ABOUT BOTOVA"))
+            val currentVer = GitHubUpdateManager.currentVersionName(context)
+            val aboutRows = mutableListOf<View>()
+
+            // Row 1: Botova version + short GitHub icon chip
+            val brandRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.dp(context, 12), UiKit.dp(context, 9), UiKit.dp(context, 10), UiKit.dp(context, 9))
+            }
+            val verCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            verCol.addView(UiKit.label(context, "Botova v$currentVer", 13f, UiKit.TEXT_PRIMARY, bold = true))
+            val updateStatusTv = UiKit.label(context, "Checks every 3 days", 10.5f, UiKit.TEXT_MUTED)
+            verCol.addView(updateStatusTv)
+            brandRow.addView(verCol)
+
+            val githubChip = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 10, UiKit.BORDER_LIGHT)
+                setPadding(UiKit.dp(context, 9), UiKit.dp(context, 6), UiKit.dp(context, 10), UiKit.dp(context, 6))
+                contentDescription = "Open Botova GitHub repository"
+                setOnClickListener {
+                    AnimKit.animateTap(this) {
+                        closeThen { onOpenUrl(UpdateVersionPolicy.REPO_URL) }
+                    }
+                }
+                addView(ImageView(context).apply {
+                    setImageDrawable(UiKit.iconDrawable("github", UiKit.TEXT_PRIMARY))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 15), UiKit.dp(context, 15)).apply {
+                        marginEnd = UiKit.dp(context, 5)
+                    }
+                })
+                addView(UiKit.label(context, "GitHub", 11.5f, UiKit.TEXT_PRIMARY, bold = true))
+            }
+            brandRow.addView(githubChip)
+            aboutRows.add(brandRow)
+
+            // Row 2: Update button + Auto-update tick right beneath it
+            val updateWrap = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(UiKit.dp(context, 12), UiKit.dp(context, 9), UiKit.dp(context, 12), UiKit.dp(context, 10))
+            }
+            lateinit var updateBtnText: TextView
+            val updateBtn = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                background = UiKit.roundedBg(context, soft, 10, accent, 1)
+                setPadding(UiKit.dp(context, 12), UiKit.dp(context, 9), UiKit.dp(context, 12), UiKit.dp(context, 9))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                addView(ImageView(context).apply {
+                    setImageDrawable(UiKit.iconDrawable("download", accent))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 15), UiKit.dp(context, 15)).apply {
+                        marginEnd = UiKit.dp(context, 7)
+                    }
+                })
+                updateBtnText = UiKit.label(context, "Update", 12.5f, accent, bold = true)
+                addView(updateBtnText)
+            }
+            updateBtn.setOnClickListener {
+                if (!updateBtn.isEnabled) return@setOnClickListener
+                AnimKit.animateTap(updateBtn) {
+                    updateBtn.isEnabled = false
+                    updateBtnText.text = "Checking..."
+                    updateStatusTv.text = "Checking GitHub Releases..."
+                    GitHubUpdateManager.checkForUpdates(context, app.prefs) { result ->
+                        updateBtn.isEnabled = true
+                        updateBtnText.text = "Update"
+                        when (result) {
+                            is UpdateCheckResult.UpdateAvailable -> {
+                                updateStatusTv.text = "Update available: ${result.release.displayVersion}"
+                                val act = context as? android.app.Activity
+                                if (act != null) {
+                                    closeThen {
+                                        GitHubUpdateManager.showUpdateDialog(act, app, result.release) { url ->
+                                            onOpenUrl(url)
+                                        }
+                                    }
+                                }
+                            }
+                            is UpdateCheckResult.UpToDate -> {
+                                updateStatusTv.text = "Up to date (${result.latestTag})"
+                                SlideNotice.show(context, "Botova v${result.currentVersion} is up to date", "check")
+                            }
+                            is UpdateCheckResult.Error -> {
+                                updateStatusTv.text = result.message
+                                SlideNotice.show(context, "Update check failed: ${result.message}", "close", UiKit.COLOR_DANGER)
+                            }
+                        }
+                    }
+                }
+            }
+            updateWrap.addView(updateBtn)
+            updateWrap.addView(UiKit.spacer(context, 8))
+
+            // Compact tickable Auto-update row JUST beneath the Update button
+            var autoTicked = app.prefs.autoInstallUpdates
+            val checkBoxIcon = ImageView(context).apply {
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 18), UiKit.dp(context, 18)).apply {
+                    marginEnd = UiKit.dp(context, 8)
+                }
+                setPadding(UiKit.dp(context, 3), UiKit.dp(context, 3), UiKit.dp(context, 3), UiKit.dp(context, 3))
+            }
+            val autoLabel = UiKit.label(context, "Auto-update", 12f, UiKit.TEXT_PRIMARY, bold = true)
+            val autoSub = UiKit.label(
+                context,
+                "Install new releases automatically (checks every 3 days)",
+                10f,
+                UiKit.TEXT_MUTED
+            )
+            fun syncAutoCheckUi() {
+                if (autoTicked) {
+                    checkBoxIcon.background = UiKit.roundedBg(context, accent, 5, accent, 1)
+                    checkBoxIcon.setImageDrawable(UiKit.iconDrawable("check", UiKit.ON_ACCENT))
+                } else {
+                    checkBoxIcon.background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 5, UiKit.BORDER_LIGHT, 1)
+                    checkBoxIcon.setImageDrawable(null)
+                }
+            }
+            syncAutoCheckUi()
+
+            val autoRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.dp(context, 2), UiKit.dp(context, 3), UiKit.dp(context, 2), UiKit.dp(context, 2))
+                setOnClickListener {
+                    autoTicked = !autoTicked
+                    app.prefs.autoInstallUpdates = autoTicked
+                    syncAutoCheckUi()
+                    AnimKit.animateTap(checkBoxIcon) {}
+                    SlideNotice.show(
+                        context,
+                        if (autoTicked) "Auto-update enabled" else "Auto-update off (manual prompt every 3 days)",
+                        "check"
+                    )
+                }
+                addView(checkBoxIcon)
+                val txtCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                txtCol.addView(autoLabel)
+                txtCol.addView(autoSub)
+                addView(txtCol)
+            }
+            updateWrap.addView(autoRow)
+            aboutRows.add(updateWrap)
+            addFlatGroup(body, aboutRows)
 
             // Hidden Items Restore Section (visible in Edit Mode)
             val hiddenKeys = app.prefs.getHiddenMenuItems()

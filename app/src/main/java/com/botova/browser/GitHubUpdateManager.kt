@@ -46,10 +46,21 @@ object ClockFormatPolicy {
 object UpdateVersionPolicy {
     const val REPO_OWNER = "busyshubham24-boop"
     const val REPO_NAME = "Botova-android"
+    const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
     const val MAX_APK_BYTES = 250L * 1024L * 1024L
-    const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
+    const val AUTO_CHECK_INTERVAL_MS = 3L * 24L * 60L * 60L * 1000L
+
+    fun isCheckDue(lastCheckMs: Long, nowMs: Long): Boolean {
+        if (lastCheckMs <= 0L) return true
+        return (nowMs - lastCheckMs) >= AUTO_CHECK_INTERVAL_MS
+    }
+
+    fun shouldAutoInstall(autoInstallEnabled: Boolean, release: GitHubReleaseInfo): Boolean {
+        val asset = release.apkAsset ?: return false
+        return autoInstallEnabled && isAllowedDownloadUrl(asset.downloadUrl)
+    }
 
     private val SEMVER_REGEX = Regex("""(\d+)\.(\d+)(?:\.(\d+))?""")
     private val ALLOWED_DOWNLOAD_HOSTS = setOf(
@@ -158,14 +169,33 @@ object GitHubUpdateManager {
         prefs: PrefsManager,
         onUpdateAvailable: (GitHubReleaseInfo) -> Unit
     ) {
-        if (!prefs.autoCheckUpdates) return
         val now = System.currentTimeMillis()
-        if (now - prefs.lastUpdateCheckMs < UpdateVersionPolicy.AUTO_CHECK_INTERVAL_MS) return
+        if (!UpdateVersionPolicy.isCheckDue(prefs.lastUpdateCheckMs, now)) return
         checkForUpdates(context, prefs) { result ->
             if (result is UpdateCheckResult.UpdateAvailable) {
                 onUpdateAvailable(result.release)
             }
         }
+    }
+
+    fun autoDownloadAndInstall(
+        activity: Activity,
+        release: GitHubReleaseInfo
+    ) {
+        val apk = release.apkAsset ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        SlideNotice.show(activity, "Downloading Botova ${release.displayVersion}...", "download")
+        downloadAndInstallApk(
+            activity = activity,
+            asset = apk,
+            onProgress = { _, _ -> },
+            onReady = {
+                SlideNotice.show(activity, "Botova ${release.displayVersion} ready to install", "check")
+            },
+            onError = { err ->
+                SlideNotice.show(activity, "Auto-update failed: $err", "close", UiKit.COLOR_DANGER)
+            }
+        )
     }
 
     fun checkForUpdates(

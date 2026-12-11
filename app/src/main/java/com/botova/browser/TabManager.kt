@@ -39,7 +39,7 @@ data class RamSnapshot(
 )
 
 class TabManager(
-    private val runtime: GeckoRuntime,
+    private val runtimeProvider: () -> GeckoRuntime,
     private val prefs: PrefsManager
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -148,7 +148,7 @@ class TabManager(
     fun ensureSession(tab: TabItem, delegateBinder: (TabItem, GeckoSession) -> Unit): GeckoSession {
         tab.session?.let { existing ->
             if (!existing.isOpen) {
-                existing.open(runtime)
+                existing.open(runtimeProvider())
             }
             tab.isHibernated = false
             return existing
@@ -169,7 +169,7 @@ class TabManager(
             .build()
         val session = GeckoSession(settings)
         delegateBinder(tab, session)
-        session.open(runtime)
+        session.open(runtimeProvider())
         tab.session = session
         tab.isHibernated = false
         return session
@@ -256,7 +256,7 @@ class TabManager(
         tabs.clear()
         prefs.clearSavedSessionTabs()
         try {
-            runtime.storageController.clearData(StorageController.ClearFlags.ALL)
+            runtimeProvider().storageController.clearData(StorageController.ClearFlags.ALL)
         } catch (_: Exception) {}
         prefs.clearHistory()
         return createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
@@ -298,7 +298,7 @@ class TabManager(
         }
 
         try {
-            runtime.storageController.clearData(StorageController.ClearFlags.ALL_CACHES)
+            runtimeProvider().storageController.clearData(StorageController.ClearFlags.ALL_CACHES)
                 .accept({ finishCleanup() }, { finishCleanup() })
         } catch (_: Exception) {
             finishCleanup()

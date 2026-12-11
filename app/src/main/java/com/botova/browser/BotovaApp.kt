@@ -41,8 +41,14 @@ class BotovaApp : Application() {
 
     lateinit var prefs: PrefsManager
         private set
-    lateinit var geckoRuntime: GeckoRuntime
-        private set
+    @Volatile
+    private var _geckoRuntime: GeckoRuntime? = null
+    private val runtimeBootScheduled = AtomicBoolean(false)
+
+    val geckoRuntime: GeckoRuntime
+        get() = ensureGeckoRuntime()
+
+    fun isGeckoReady(): Boolean = _geckoRuntime != null
     lateinit var adBlockSync: AdBlockSyncManager
         private set
     lateinit var shieldBridge: ShieldBridge
@@ -67,8 +73,26 @@ class BotovaApp : Application() {
         prefs = PrefsManager(this)
         UiKit.syncTheme(this, prefs)
 
-        val contentBlocking = buildContentBlockingSettings()
+        // Zero GeckoRuntime / libxul work in Application.onCreate() so MainActivity draws
+        // Frame 1 immediately (Search bar, Engine switcher, Shortcuts, Clock are interactive
+        // right away while GeckoRuntime warms up on post-Frame-1 idle or first navigation).
+        nsfwGuardBridge = NsfwGuardBridge(::ensureGeckoRuntime, prefs)
+        shieldBridge = ShieldBridge(::ensureGeckoRuntime, prefs)
+        adBlockSync = AdBlockSyncManager(this, prefs)
+        adBlockSync.addListener { _, domains ->
+            if (domains != null) {
+                shieldBridge.pushDomains(domains)
+            }
+        }
+        tabManager = TabManager(::ensureGeckoRuntime, prefs)
+        isMainProcessInitialized = true
+    }
 
+    @Synchronized
+    fun ensureGeckoRuntime(): GeckoRuntime {
+        _geckoRuntime?.let { return it }
+
+        val contentBlocking = buildContentBlockingSettings()
         val runtimeSettings = GeckoRuntimeSettings.Builder()
             .contentBlocking(contentBlocking)
             .javaScriptEnabled(prefs.jsEnabled)
@@ -85,9 +109,8 @@ class BotovaApp : Application() {
             .automaticFontSizeAdjustment(true)
             .build()
 
-        geckoRuntime = GeckoRuntime.create(this, runtimeSettings)
-
-        geckoRuntime.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
+        val created = GeckoRuntime.create(this, runtimeSettings)
+        created.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
             override fun onInstallPromptRequest(
                 extension: WebExtension,
                 permissions: Array<out String>,
@@ -137,27 +160,18 @@ class BotovaApp : Application() {
                 return result
             }
         })
+        _geckoRuntime = created
 
-        nsfwGuardBridge = NsfwGuardBridge(geckoRuntime, prefs)
-        shieldBridge = ShieldBridge(geckoRuntime, prefs)
-        adBlockSync = AdBlockSyncManager(this, prefs)
-        adBlockSync.addListener { _, domains ->
-            if (domains != null) {
-                shieldBridge.pushDomains(domains)
+        if (runtimeBootScheduled.compareAndSet(false, true)) {
+            mainHandler.post {
+                nsfwGuardBridge.install()
+                shieldBridge.install()
+                adBlockSync.loadInitialAsync { domains ->
+                    shieldBridge.pushDomains(domains)
+                }
             }
         }
-        tabManager = TabManager(geckoRuntime, prefs)
-        isMainProcessInitialized = true
-
-        // Defer WebExtension installation & adblock host loading past Application.onCreate()
-        // so MainActivity draws its first frame immediately on cold start.
-        mainHandler.post {
-            nsfwGuardBridge.install()
-            shieldBridge.install()
-            adBlockSync.loadInitialAsync { domains ->
-                shieldBridge.pushDomains(domains)
-            }
-        }
+        return created
     }
 
     private fun registerForegroundActivityTracker() {
@@ -399,7 +413,7 @@ class BotovaApp : Application() {
     }
 
     fun applyRuntimePrivacySettings() {
-        if (!::geckoRuntime.isInitialized) return
+        if (!isGeckoReady()) return
         UiKit.syncTheme(this, prefs)
         val settings = geckoRuntime.settings
         settings.javaScriptEnabled = prefs.jsEnabled

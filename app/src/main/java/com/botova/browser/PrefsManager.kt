@@ -94,6 +94,93 @@ enum class MenuSide(val id: String, val label: String) {
     }
 }
 
+enum class ShortcutStyle(val id: String, val label: String, val shortLabel: String) {
+    PILL("pill", "Horizontal pill", "Pill"),
+    TILE("tile", "Compact tile", "Tile"),
+    ICON_ONLY("icon", "Icon only", "Icon"),
+    WIDE_BAR("wide", "Wide button", "Wide");
+
+    companion object {
+        fun fromId(id: String?): ShortcutStyle = values().firstOrNull { it.id == id } ?: PILL
+    }
+}
+
+object ShortcutPolicy {
+    const val MAX_TITLE_LENGTH = 64
+    const val MAX_URL_LENGTH = 2048
+
+    fun normalizeUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim().take(MAX_URL_LENGTH)
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) trimmed else "https://$trimmed"
+    }
+
+    fun sanitizeTitle(rawTitle: String, normalizedUrl: String): String {
+        val cleaned = rawTitle
+            .map { if (it.code < 0x20 || it.code == 0x7F) ' ' else it }.joinToString("")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(MAX_TITLE_LENGTH)
+        return cleaned.ifBlank { displayHost(normalizedUrl).ifBlank { normalizedUrl.take(MAX_TITLE_LENGTH) } }
+    }
+
+    fun displayHost(url: String): String {
+        val noScheme = url.trim().substringAfter("://", url.trim())
+        val authority = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        val host = authority.substringBefore(':').lowercase()
+        return host.removePrefix("www.")
+    }
+
+    fun badgeLetter(title: String, url: String): String {
+        val fromTitle = title.trim().firstOrNull { it.isLetterOrDigit() }
+        if (fromTitle != null) return fromTitle.uppercase()
+        val fromHost = displayHost(url).firstOrNull { it.isLetterOrDigit() }
+        return fromHost?.uppercase() ?: "W"
+    }
+
+    fun defaultShortcuts(): List<HomeShortcutItem> = listOf(
+        HomeShortcutItem("sc_default_github", "GitHub", "https://github.com", 0.22f, 0.65f),
+        HomeShortcutItem("sc_default_youtube", "YouTube", "https://www.youtube.com", 0.50f, 0.65f),
+        HomeShortcutItem("sc_default_wiki", "Wikipedia", "https://www.wikipedia.org", 0.78f, 0.65f)
+    )
+
+    fun gridPositionForIndex(index: Int, style: ShortcutStyle, startY: Float = 0.65f): Pair<Float, Float> {
+        val idx = index.coerceAtLeast(0)
+        return when (style) {
+            ShortcutStyle.WIDE_BAR -> {
+                val col = idx % 2
+                val row = idx / 2
+                val x = if (col == 0) 0.27f else 0.73f
+                val y = (startY + row * 0.095f).coerceAtMost(0.92f)
+                x to y
+            }
+            ShortcutStyle.ICON_ONLY -> {
+                val col = idx % 4
+                val row = idx / 4
+                val x = 0.20f + col * 0.20f
+                val y = (startY + row * 0.10f).coerceAtMost(0.92f)
+                x to y
+            }
+            ShortcutStyle.PILL -> {
+                val col = idx % 3
+                val row = idx / 3
+                val x = 0.20f + col * 0.30f
+                val y = (startY + row * 0.085f).coerceAtMost(0.92f)
+                x to y
+            }
+            ShortcutStyle.TILE -> {
+                val col = idx % 3
+                val row = idx / 3
+                val x = 0.20f + col * 0.30f
+                val y = (startY + row * 0.13f).coerceAtMost(0.92f)
+                x to y
+            }
+        }
+    }
+}
+
 enum class WallpaperOption(
     val id: String,
     val label: String,
@@ -288,9 +375,21 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getBoolean("auto_check_updates", true)
         set(v) = prefs.edit().putBoolean("auto_check_updates", v).apply()
 
+    var autoInstallUpdates: Boolean
+        get() = prefs.getBoolean("auto_install_updates", false)
+        set(v) = prefs.edit().putBoolean("auto_install_updates", v).apply()
+
     var lastUpdateCheckMs: Long
         get() = prefs.getLong("last_update_check_ms", 0L)
         set(v) = prefs.edit().putLong("last_update_check_ms", v).apply()
+
+    var shortcutStyle: ShortcutStyle
+        get() = ShortcutStyle.fromId(prefs.getString("home_shortcut_style", ShortcutStyle.PILL.id))
+        set(v) = prefs.edit().putString("home_shortcut_style", v.id).apply()
+
+    var showHomeShortcutPill: Boolean
+        get() = prefs.getBoolean("show_home_shortcut_pill", true)
+        set(v) = prefs.edit().putBoolean("show_home_shortcut_pill", v).apply()
 
     var cookiePolicy: CookiePolicy
         get() = CookiePolicy.fromId(prefs.getString("cookie_policy_v1", null) ?: CookiePolicy.defaultForPreset(selectedPresetId).id)
@@ -677,21 +776,22 @@ class PrefsManager(private val appContext: Context) {
     fun getHomeShortcuts(): MutableList<HomeShortcutItem> {
         val raw = prefs.getString("home_shortcuts_v24_json", null)
         if (raw == null) {
-            // Migrate legacy url_shortcuts_json once
+            // Migrate legacy url_shortcuts_json once, or seed crisp starter shortcuts on fresh install
             val legacy = getUrlShortcuts()
-            val migrated = legacy.mapIndexed { idx, sc ->
-                val col = idx % 3
-                val row = idx / 3
-                val xf = 0.20f + col * 0.30f
-                val yf = (0.64f + row * 0.14f).coerceAtMost(0.90f)
-                HomeShortcutItem(
-                    id = "sc_${idx}_${UUID.randomUUID().toString().take(6)}",
-                    title = sc.title,
-                    url = sc.url,
-                    xFrac = xf,
-                    yFrac = yf
-                )
-            }.toMutableList()
+            val migrated = if (legacy.isNotEmpty()) {
+                legacy.mapIndexed { idx, sc ->
+                    val (xf, yf) = ShortcutPolicy.gridPositionForIndex(idx, shortcutStyle, 0.65f)
+                    HomeShortcutItem(
+                        id = "sc_${idx}_${UUID.randomUUID().toString().take(6)}",
+                        title = ShortcutPolicy.sanitizeTitle(sc.title, sc.url),
+                        url = ShortcutPolicy.normalizeUrl(sc.url),
+                        xFrac = xf,
+                        yFrac = yf
+                    )
+                }.toMutableList()
+            } else {
+                ShortcutPolicy.defaultShortcuts().toMutableList()
+            }
             saveHomeShortcuts(migrated)
             return migrated
         }
@@ -730,16 +830,13 @@ class PrefsManager(private val appContext: Context) {
     }
 
     fun addHomeShortcut(title: String, rawUrl: String): HomeShortcutItem {
-        val url = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) rawUrl else "https://$rawUrl"
+        val url = ShortcutPolicy.normalizeUrl(rawUrl)
+        val cleanTitle = ShortcutPolicy.sanitizeTitle(title, url)
         val list = getHomeShortcuts()
-        val idx = list.size
-        val col = idx % 3
-        val row = idx / 3
-        val xf = 0.20f + col * 0.30f
-        val yf = (0.65f + row * 0.13f).coerceAtMost(0.90f)
+        val (xf, yf) = ShortcutPolicy.gridPositionForIndex(list.size, shortcutStyle, 0.65f)
         val item = HomeShortcutItem(
             id = "sc_${UUID.randomUUID().toString().take(8)}",
-            title = title.ifBlank { url },
+            title = cleanTitle,
             url = url,
             xFrac = xf,
             yFrac = yf
@@ -791,13 +888,10 @@ class PrefsManager(private val appContext: Context) {
 
         val shortcuts = getHomeShortcuts()
         val startY = (y + 0.05f).coerceIn(0.32f, 0.72f)
+        val style = shortcutStyle
         val updatedS = shortcuts.mapIndexed { idx, sc ->
-            val col = idx % 3
-            val row = idx / 3
-            sc.copy(
-                xFrac = 0.20f + col * 0.30f,
-                yFrac = (startY + row * 0.13f).coerceAtMost(0.92f)
-            )
+            val (nx, ny) = ShortcutPolicy.gridPositionForIndex(idx, style, startY)
+            sc.copy(xFrac = nx, yFrac = ny)
         }
         saveHomeShortcuts(updatedS)
     }

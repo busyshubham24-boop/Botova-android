@@ -171,32 +171,49 @@ class MainActivity : Activity() {
             rootLayout.post { showOnboarding(isFirstRun = true) }
         }
 
-        // Pre-warm GeckoSession after Frame 1 draws if we landed on a pure native Home tab,
-        // and defer network sync / GitHub update check so zero background work slows cold start.
+        // Frame 1 is already interactive (Search bar, Engine switcher, Shortcuts, Clock).
+        // Warm up GeckoRuntime + active Home tab session ONLY once the UI thread is idle
+        // after initial paint so dead cold start stays instantaneous.
         rootLayout.post {
-            val active = app.tabManager.getActiveTab()
-            if (active != null && active.isHome && active.session == null && !isFinishing && !isDestroyed) {
-                app.tabManager.ensureSession(active, ::bindSessionDelegates)
+            android.os.Looper.myQueue().addIdleHandler {
+                if (!isFinishing && !isDestroyed) {
+                    rootLayout.postDelayed({
+                        if (isFinishing || isDestroyed) return@postDelayed
+                        app.ensureGeckoRuntime()
+                        val active = app.tabManager.getActiveTab()
+                        if (active != null && active.isHome && active.session == null) {
+                            app.tabManager.ensureSession(active, ::bindSessionDelegates)
+                            if (geckoView.session == null) {
+                                active.session?.let { geckoView.setSession(it) }
+                            }
+                        }
+                    }, 120L)
+                }
+                false
             }
         }
         rootLayout.postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
             app.adBlockSync.syncIfDue(force = false)
             GitHubUpdateManager.checkIfDueInBackground(this, app.prefs) { release ->
-                if (!isFinishing && !isDestroyed) {
+                if (isFinishing || isDestroyed) return@checkIfDueInBackground
+                if (UpdateVersionPolicy.shouldAutoInstall(app.prefs.autoInstallUpdates, release)) {
+                    GitHubUpdateManager.autoDownloadAndInstall(this, release)
+                } else {
                     SlideNotice.show(
                         this,
                         "Botova ${release.displayVersion} available · Tap to update",
                         "download",
                         onClick = {
                             GitHubUpdateManager.showUpdateDialog(this, app, release) { url ->
-                                app.tabManager.createTab(url = url, isPrivate = false, select = true, delegateBinder = ::bindSessionDelegates); attachActiveTab(forceResume = true, animateKind = "create")
+                                app.tabManager.createTab(url = url, isPrivate = false, select = true, delegateBinder = ::bindSessionDelegates)
+                                attachActiveTab(forceResume = true, animateKind = "create")
                             }
                         }
                     )
                 }
             }
-        }, 2500L)
+        }, 2800L)
     }
 
     private fun isLandscape(): Boolean =
@@ -798,6 +815,7 @@ class MainActivity : Activity() {
             onOpenPresets = { showOnboarding(isFirstRun = false) },
             onOpenUrl = { url -> navigateInput(url) },
             onImportPasswordsCsv = { onDone -> launchPasswordCsvImporter(onDone) },
+            onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) },
             onVisibilityChanged = { visible ->
                 if (!app.prefs.settingsFloatingMode) {
                     AnimKit.setBackdropBlur(rootLayout, visible, 12f)
@@ -1325,9 +1343,41 @@ class MainActivity : Activity() {
     }
 
     private fun showAddShortcutDialog(onAdded: (() -> Unit)? = null) {
+        val accent = app.prefs.accent.hex
+        val soft = app.prefs.accent.softHex
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val nameEt = UiKit.styledEditText(this, "Name (e.g. GitHub)")
         val urlEt = UiKit.styledEditText(this, "Address (e.g. https://github.com)")
+
+        // Quick-fill preset chips so adding common shortcuts takes 1 tap
+        box.addView(UiKit.label(this, "Quick fill", 11f, UiKit.TEXT_MUTED, bold = true))
+        box.addView(UiKit.spacer(this, 6))
+        val presetScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val presets = listOf(
+            "GitHub" to "https://github.com",
+            "YouTube" to "https://www.youtube.com",
+            "Reddit" to "https://www.reddit.com",
+            "Wikipedia" to "https://www.wikipedia.org",
+            "DuckDuckGo" to "https://duckduckgo.com"
+        )
+        presets.forEachIndexed { idx, (pName, pUrl) ->
+            presetRow.addView(UiKit.pillButton(this, pName, soft, accent) {
+                nameEt.setText(pName)
+                urlEt.setText(pUrl)
+                urlEt.setSelection(urlEt.text.length)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) marginStart = UiKit.dp(this@MainActivity, 6)
+                }
+            })
+        }
+        presetScroll.addView(presetRow)
+        box.addView(presetScroll)
+        box.addView(UiKit.spacer(this, 10))
         box.addView(nameEt)
         box.addView(UiKit.spacer(this, 8))
         box.addView(urlEt)
@@ -1337,7 +1387,7 @@ class MainActivity : Activity() {
             content = box,
             positiveText = "Add",
             negativeText = "Cancel",
-            accentColor = app.prefs.accent.hex,
+            accentColor = accent,
             onPositive = {
                 val u = urlEt.text.toString().trim()
                 if (u.isNotEmpty()) {
@@ -2091,6 +2141,15 @@ class MainActivity : Activity() {
 
     private fun attachActiveTab(forceResume: Boolean = false, animateKind: String = "switch") {
         val tab = app.tabManager.getActiveTab() ?: return
+        // Instant cold-start fast path: if we are on a native Home tab and GeckoRuntime
+        // has not finished warming up yet, paint Home immediately without blocking Frame 1.
+        if (tab.isHome && tab.session == null && !app.isGeckoReady()) {
+            if (!isBarCompressed || !app.prefs.lockHiddenToolbar) {
+                expandToolbar(animated = false)
+            }
+            updateChrome()
+            return
+        }
         var needsReload = false
         if (tab.session != null && !tab.session!!.isOpen) {
             try { tab.session?.close() } catch (_: Exception) {}
@@ -2378,7 +2437,16 @@ class MainActivity : Activity() {
             },
             onOpenExtensions = { openControlCenter(1, scrollToExtensions = true) },
             onEditHomeLayout = { enterHomeLayoutEditMode() },
-            onOpenSettings = { tabIdx -> openControlCenter(tabIdx) }
+            onOpenSettings = { tabIdx -> openControlCenter(tabIdx) },
+            onOpenUrl = { targetUrl ->
+                app.tabManager.createTab(
+                    url = targetUrl,
+                    isPrivate = false,
+                    select = true,
+                    delegateBinder = ::bindSessionDelegates
+                )
+                attachActiveTab(forceResume = true, animateKind = "create")
+            }
         ).show()
     }
 

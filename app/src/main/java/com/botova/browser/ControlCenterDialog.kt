@@ -66,6 +66,7 @@ class ControlCenterDialog(
     private val onOpenPresets: () -> Unit,
     private val onOpenUrl: (String) -> Unit,
     private val onImportPasswordsCsv: (onDone: () -> Unit) -> Unit = {},
+    private val onAddShortcutRequested: (onAdded: () -> Unit) -> Unit = {},
     private val onVisibilityChanged: (visible: Boolean) -> Unit = {}
 ) {
     private val installingExtIds = mutableSetOf<String>()
@@ -786,72 +787,6 @@ class ControlCenterDialog(
         cookieCard.addView(clearDataRow)
         body.addView(cookieCard)
 
-        // App Updates (GitHub Releases)
-        body.addView(UiKit.sectionHeader(context, "App updates"))
-        val updateCard = UiKit.groupCard(context)
-        val currentVer = GitHubUpdateManager.currentVersionName(context)
-        val updateRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
-        }
-        val uCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        uCol.addView(UiKit.label(context, "Botova v$currentVer", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
-        val updateStatusTv = UiKit.label(context, "Checks GitHub Releases for newer APKs", 11.5f, UiKit.TEXT_SECONDARY)
-        uCol.addView(updateStatusTv)
-        updateRow.addView(uCol)
-        lateinit var checkBtn: TextView
-        checkBtn = UiKit.pillButton(context, "Check now", app.prefs.accent.softHex, accent) {
-            checkBtn.isEnabled = false
-            checkBtn.text = "Checking..."
-            updateStatusTv.text = "Contacting GitHub Releases..."
-            GitHubUpdateManager.checkForUpdates(context, app.prefs) { result ->
-                checkBtn.isEnabled = true
-                checkBtn.text = "Check now"
-                when (result) {
-                    is UpdateCheckResult.UpdateAvailable -> {
-                        updateStatusTv.text = "Update available: ${result.release.displayVersion}"
-                        val act = context as? android.app.Activity
-                        if (act != null) {
-                            GitHubUpdateManager.showUpdateDialog(act, app, result.release) { url ->
-                                dismiss(animated = false)
-                                val tab = app.tabManager.getActiveTab()
-                                if (tab != null) tab.session?.loadUri(url)
-                            }
-                        }
-                    }
-                    is UpdateCheckResult.UpToDate -> {
-                        updateStatusTv.text = "Up to date (latest: ${result.latestTag})"
-                        SlideNotice.show(context, "Botova v${result.currentVersion} is up to date", "check")
-                    }
-                    is UpdateCheckResult.Error -> {
-                        updateStatusTv.text = result.message
-                        SlideNotice.show(context, "Update check failed: ${result.message}", "close", UiKit.COLOR_DANGER)
-                    }
-                }
-            }
-        }
-        updateRow.addView(checkBtn)
-        updateCard.addView(updateRow)
-        updateCard.addView(UiKit.divider(context, 12))
-        updateCard.addView(
-            UiKit.toggleRow(
-                context,
-                "Auto-check for updates",
-                "Quietly checks GitHub Releases in the background (every 12 hours)",
-                app.prefs.autoCheckUpdates,
-                accent,
-                grouped = true
-            ) {
-                app.prefs.autoCheckUpdates = it
-                SlideNotice.show(context, if (it) "Auto update checks enabled" else "Auto update checks disabled", "check")
-            }
-        )
-        body.addView(updateCard)
-
         // Site Permissions Manager
         val allSitePerms = app.prefs.sitePermissions.listAll()
         body.addView(UiKit.sectionHeader(context, "Site permissions (${allSitePerms.size})"))
@@ -946,17 +881,16 @@ class ControlCenterDialog(
             }, refresh
         )
         addRemovableGroupRow(motionGroup, "design.clock_24h",
-            UiKit.toggleRow(
-                context,
-                "24-hour clock widget",
-                "Use 24-hour time (15:00) instead of 12-hour time (3:00 PM) on Home",
-                app.prefs.clockUse24Hour,
-                accent,
-                grouped = true
-            ) {
-                app.prefs.clockUse24Hour = it
+            UiKit.clockFormatPickerRow(
+                context = context,
+                use24Hour = app.prefs.clockUse24Hour,
+                accentColor = accent,
+                softAccentColor = soft,
+                compact = false
+            ) { use24 ->
+                app.prefs.clockUse24Hour = use24
                 onThemeOrLayoutChanged()
-                SlideNotice.show(context, if (it) "24-hour clock enabled" else "12-hour clock enabled", "check")
+                SlideNotice.show(context, if (use24) "Clock set to 24-hour" else "Clock set to 12-hour", "check")
             }, refresh
         )
         addRemovableGroupRow(motionGroup, "design.descriptions",
@@ -980,6 +914,111 @@ class ControlCenterDialog(
             body.addView(UiKit.sectionHeader(context, "Motion & Readability"))
             body.addView(motionGroup)
         }
+
+        // Home Shortcuts & Display Mode
+        body.addView(UiKit.sectionHeader(context, "Home shortcuts"))
+        val shortcutCard = UiKit.groupCard(context)
+        val styleBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 13), UiKit.sdp(context, 10))
+        }
+        styleBox.addView(UiKit.label(context, "Shortcut display mode", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+        if (UiKit.showDescriptions) {
+            styleBox.addView(UiKit.label(context, "Switch between short horizontal pills, compact tiles, icon chips, or wide buttons", 11.5f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(0, UiKit.dp(context, 2), 0, 0)
+            })
+        }
+        styleBox.addView(UiKit.spacer(context, 8))
+        val styleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val activeStyle = app.prefs.shortcutStyle
+        ShortcutStyle.values().forEachIndexed { idx, st ->
+            val selected = st == activeStyle
+            val btn = UiKit.label(context, st.shortLabel, 12f, if (selected) accent else UiKit.TEXT_SECONDARY, bold = selected).apply {
+                gravity = Gravity.CENTER
+                background = if (selected) UiKit.roundedBg(context, soft, 9, accent, 1)
+                else UiKit.roundedBg(context, UiKit.BG_SURFACE, 9, UiKit.BORDER_LIGHT)
+                setPadding(UiKit.dp(context, 6), UiKit.dp(context, 8), UiKit.dp(context, 6), UiKit.dp(context, 8))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = UiKit.dp(context, 6)
+                }
+                setOnClickListener {
+                    if (app.prefs.shortcutStyle != st) {
+                        AnimKit.animateTap(this) {
+                            app.prefs.shortcutStyle = st
+                            app.prefs.tidyHomeLayout()
+                            app.prefs.syncCurrentToActiveProfile()
+                            onThemeOrLayoutChanged()
+                            refresh()
+                            SlideNotice.show(context, "Shortcuts: ${st.label}", "grid")
+                        }
+                    }
+                }
+            }
+            styleRow.addView(btn)
+        }
+        styleBox.addView(styleRow)
+        shortcutCard.addView(styleBox)
+        shortcutCard.addView(UiKit.divider(context, 12))
+
+        val scActionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+        }
+        val currentShortcuts = app.prefs.getHomeShortcuts()
+        scActionRow.addView(UiKit.label(context, "Pinned shortcuts (${currentShortcuts.size})", 13f, UiKit.TEXT_PRIMARY, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        scActionRow.addView(UiKit.pillButton(context, "+ Add shortcut", soft, accent, accent) {
+            onAddShortcutRequested {
+                app.prefs.syncCurrentToActiveProfile()
+                onThemeOrLayoutChanged()
+                refresh()
+            }
+        })
+        shortcutCard.addView(scActionRow)
+
+        currentShortcuts.forEach { sc ->
+            shortcutCard.addView(UiKit.divider(context, 12))
+            val scRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 8), UiKit.sdp(context, 10), UiKit.sdp(context, 8))
+            }
+            val scTextCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            scTextCol.addView(UiKit.label(context, sc.title, 12.5f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            scTextCol.addView(UiKit.label(context, ShortcutPolicy.displayHost(sc.url), 11f, UiKit.TEXT_MUTED).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            scRow.addView(scTextCol)
+            scRow.addView(ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("close", UiKit.COLOR_DANGER))
+                setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
+                setOnClickListener {
+                    app.prefs.removeHomeShortcutById(sc.id)
+                    app.prefs.syncCurrentToActiveProfile()
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "Removed ${sc.title}", "trash")
+                }
+            })
+            shortcutCard.addView(scRow)
+        }
+        body.addView(shortcutCard)
 
         // In-App Notifications
         if (true) {
