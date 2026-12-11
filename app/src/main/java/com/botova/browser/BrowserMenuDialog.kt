@@ -17,6 +17,11 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.ViewConfiguration
+import android.view.MotionEvent
+import android.view.HapticFeedbackConstants
+import android.os.Looper
+import android.os.Handler
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -416,8 +421,165 @@ class BrowserMenuDialog(
             }
         }
 
+        data class DragItemBinding(
+            val key: String,
+            val label: String,
+            val sectionId: String,
+            val index: Int,
+            val view: View
+        )
+
+        val dragHandler = Handler(Looper.getMainLooper())
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        val dragBindings = mutableListOf<DragItemBinding>()
+
+        fun attachHoldToDrag(itemView: View, entry: MenuEntryDef, originSec: String, originIdx: Int) {
+            var downRawX = 0f
+            var downRawY = 0f
+            var isDragging = false
+            var holdFired = false
+            var slots: List<MenuDragSlot> = emptyList()
+            var lastTarget: Pair<String, Int>? = null
+            val loc = IntArray(2)
+            var originCenterX = 0f
+            var originCenterY = 0f
+
+            fun animateReflow(target: Pair<String, Int>?) {
+                val shiftRowPx = UiKit.dp(context, 48).toFloat()
+                val shiftTilePx = UiKit.dp(context, 52).toFloat()
+                val dropCuePx = UiKit.dp(context, 14).toFloat()
+
+                dragBindings.forEach { b ->
+                    if (b.view === itemView) return@forEach
+                    var tx = 0f
+                    var ty = 0f
+                    if (target != null) {
+                        val (tSec, tIdx) = target
+                        if (tSec == originSec && b.sectionId == originSec) {
+                            val step = if (originSec == MenuLayoutPolicy.SECTION_QUICK) shiftTilePx else shiftRowPx
+                            if (originIdx < tIdx && b.index in (originIdx + 1)..tIdx) {
+                                ty = -step * 0.45f
+                            } else if (originIdx > tIdx && b.index in tIdx until originIdx) {
+                                ty = step * 0.45f
+                            }
+                        } else if (tSec != originSec && b.sectionId == tSec) {
+                            if (b.index >= tIdx) {
+                                ty = dropCuePx
+                            }
+                        }
+                    }
+                    b.view.animate()
+                        .translationX(tx)
+                        .translationY(ty)
+                        .setDuration(165L)
+                        .setInterpolator(AnimKit.STANDARD_FAST_SPATIAL)
+                        .start()
+                }
+            }
+
+            val holdRunnable = Runnable {
+                holdFired = true
+                isDragging = true
+                lastTarget = originSec to originIdx
+                itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                scroll.requestDisallowInterceptTouchEvent(true)
+                slots = dragBindings.map { b ->
+                    b.view.getLocationOnScreen(loc)
+                    MenuDragSlot(
+                        sectionId = b.sectionId,
+                        index = b.index,
+                        left = loc[0].toFloat(),
+                        top = loc[1].toFloat(),
+                        right = (loc[0] + b.view.width).toFloat(),
+                        bottom = (loc[1] + b.view.height).toFloat()
+                    )
+                }
+                itemView.getLocationOnScreen(loc)
+                originCenterX = loc[0] + itemView.width * 0.5f
+                originCenterY = loc[1] + itemView.height * 0.5f
+
+                itemView.elevation = UiKit.dp(context, 14).toFloat()
+                itemView.bringToFront()
+                itemView.animate()
+                    .scaleX(1.04f)
+                    .scaleY(1.04f)
+                    .alpha(0.95f)
+                    .setDuration(130L)
+                    .setInterpolator(AnimKit.STANDARD_FAST_SPATIAL)
+                    .start()
+            }
+
+            itemView.setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = ev.rawX
+                        downRawY = ev.rawY
+                        isDragging = false
+                        holdFired = false
+                        dragHandler.removeCallbacks(holdRunnable)
+                        dragHandler.postDelayed(holdRunnable, 260L)
+                        false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - downRawX
+                        val dy = ev.rawY - downRawY
+                        if (!isDragging) {
+                            if (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop) {
+                                dragHandler.removeCallbacks(holdRunnable)
+                            }
+                            false
+                        } else {
+                            v.translationX = dx
+                            v.translationY = dy
+                            val target = MenuDragLayoutPolicy.resolveTargetSlot(
+                                dragCenterX = originCenterX + dx,
+                                dragCenterY = originCenterY + dy,
+                                slots = slots
+                            )
+                            if (target != null && target != lastTarget) {
+                                lastTarget = target
+                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                animateReflow(target)
+                            }
+                            true
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        dragHandler.removeCallbacks(holdRunnable)
+                        if (isDragging) {
+                            isDragging = false
+                            scroll.requestDisallowInterceptTouchEvent(false)
+                            val finalTarget = if (ev.actionMasked == MotionEvent.ACTION_UP) lastTarget else null
+                            if (finalTarget != null && finalTarget != (originSec to originIdx)) {
+                                app.prefs.moveMenuItem(entry.key, finalTarget.first, finalTarget.second)
+                                renderBody()
+                                SlideNotice.show(context, "Moved ${entry.label}", "check")
+                            } else {
+                                animateReflow(null)
+                                v.animate()
+                                    .translationX(0f)
+                                    .translationY(0f)
+                                    .scaleX(1f)
+                                    .scaleY(1f)
+                                    .alpha(if (entry.enabled) 1f else 0.4f)
+                                    .setDuration(170L)
+                                    .setInterpolator(AnimKit.STANDARD_FAST_SPATIAL)
+                                    .withEndAction { v.elevation = 0f }
+                                    .start()
+                            }
+                            true
+                        } else {
+                            holdFired
+                        }
+                    }
+                    else -> false
+                }
+            }
+        }
+
         renderBody = {
             body.removeAllViews()
+            dragBindings.clear()
 
             // Compact Navigation Strip
             val navWrap = LinearLayout(context).apply {
@@ -500,11 +662,9 @@ class BrowserMenuDialog(
                                     enabled = item.enabled,
                                     onClick = item.onClick,
                                     onRemove = null
-                                ).apply {
-                                    setOnLongClickListener {
-                                        showMoveItemDialog(item, secId, idx, secItems.size)
-                                        true
-                                    }
+                                ).also { tileView ->
+                                    dragBindings.add(DragItemBinding(item.key, item.label, secId, idx, tileView))
+                                    attachHoldToDrag(tileView, item, secId, idx)
                                 }
                                 tile.layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(context, 44), 1f).apply {
                                     if (c == 0) marginEnd = UiKit.dp(context, 8)
@@ -535,10 +695,8 @@ class BrowserMenuDialog(
                             if (item.enabled) item.onClick()
                         }.apply {
                             alpha = if (item.enabled) 1f else 0.4f
-                            setOnLongClickListener {
-                                showMoveItemDialog(item, secId, idx, secItems.size)
-                                true
-                            }
+                            dragBindings.add(DragItemBinding(item.key, item.label, secId, idx, this))
+                            attachHoldToDrag(this, item, secId, idx)
                         }
                     }
                     addFlatGroup(body, rows)
@@ -546,10 +704,24 @@ class BrowserMenuDialog(
                 }
             }
 
-            // Subtle hint for long-press move & tap section rename
-            body.addView(UiKit.label(context, "Long-press any button to move · Tap a section title to rename", 10f, UiKit.TEXT_MUTED).apply {
+            // Hold-to-drag hint + one-tap Reset layout action
+            val hintRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(UiKit.dp(context, 6), 0, UiKit.dp(context, 6), UiKit.dp(context, 4))
-            })
+                addView(UiKit.label(context, "Hold & drag any item to reorder · Tap title to rename", 10f, UiKit.TEXT_MUTED).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(UiKit.label(context, "Reset", 10.5f, accent, bold = true).apply {
+                    setPadding(UiKit.dp(context, 8), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
+                    setOnClickListener {
+                        app.prefs.resetMenuLayout()
+                        renderBody()
+                        SlideNotice.show(context, "Menu layout reset", "restore")
+                    }
+                })
+            }
+            body.addView(hintRow)
 
             // ---- ABOUT BOTOVA (End of menu: GitHub repo + Update + Auto-update tick) ----
             body.addView(UiKit.spacer(context, 10))

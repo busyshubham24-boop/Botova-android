@@ -713,7 +713,13 @@ class ControlCenterDialog(
             }, refresh
         )
         addRemovableGroupRow(shieldGroup, "privacy.google_sso",
-            UiKit.toggleRow(context, "Isolate & block Google SSO", "Blocks One Tap and clears Google auth cookies after 3rd-party sign-in so Google Search stays signed out.", app.prefs.blockGoogleSso, accent, grouped = true) {
+            UiKit.toggleRow(context, "Keep Google sign-in per site", "Stay logged into websites signed into with Google, while clearing Google's own session cookies afterward so Google can't auto-sign you in everywhere.", app.prefs.isolateGoogleAuthToSite, accent, grouped = true) {
+                app.prefs.isolateGoogleAuthToSite = it
+                SlideNotice.show(context, if (it) "Per-site Google sign-in isolation on" else "Per-site Google sign-in isolation off", "shield")
+            }, refresh
+        )
+        addRemovableGroupRow(shieldGroup, "privacy.google_sso",
+            UiKit.toggleRow(context, "Hide Google One Tap prompts", "Blocks passive Google One Tap sign-in popups on third-party sites.", app.prefs.blockGoogleSso, accent, grouped = true) {
                 app.prefs.blockGoogleSso = it
                 app.shieldBridge.pushConfig()
                 SlideNotice.show(context, if (it) "Sign-in popups blocked" else "Sign-in popups allowed", "shield")

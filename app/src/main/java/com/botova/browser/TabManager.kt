@@ -47,7 +47,7 @@ object ColdStartLaunchPolicy {
         !isHome && hasGeckoViewInstance
 
     fun postFrameWarmupDelayMs(isHome: Boolean): Long =
-        if (isHome) 550L else 0L
+        if (isHome) 800L else 0L
 }
 
 class TabManager(
