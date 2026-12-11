@@ -1,7 +1,6 @@
 package com.botova.browser
 
 import android.content.Context
-import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import org.json.JSONArray
@@ -10,17 +9,18 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.net.URI
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
-
+import java.util.Base64
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
 
 data class SavedCredential(
     val id: String,
@@ -32,12 +32,7 @@ data class SavedCredential(
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     val host: String
-        get() = try {
-            val raw = if (url.contains("://")) url else "https://$url"
-            (Uri.parse(raw).host ?: "").removePrefix("www.").lowercase()
-        } catch (_: Exception) {
-            url.lowercase()
-        }
+        get() = PasswordManager.normalizeHost(url)
 }
 
 data class CsvImportResult(
@@ -46,13 +41,21 @@ data class CsvImportResult(
     val skipped: Int
 )
 
-/**
- * Hardware-backed encrypted local password vault using Android Keystore (AES-256-GCM).
- * Zero external dependencies, zero cloud sync, atomic encrypted storage in filesDir/botova_passwords.enc.
- * Supports RFC-4180 CSV import from Chrome, Firefox, Edge, Brave, Safari, and Bitwarden exports.
- */
-class PasswordManager(private val appContext: Context) {
+enum class VaultHealth {
+    HEALTHY,
+    CORRUPTED_OR_KEY_INVALIDATED
+}
 
+/**
+ * Encryption abstraction for the local vault so Android Keystore AES-256-GCM is used in
+ * production while deterministic AES-256-GCM providers can exercise the full data layer in JVM tests.
+ */
+interface VaultCrypto {
+    fun encrypt(plainBytes: ByteArray): ByteArray
+    fun decrypt(payload: ByteArray): ByteArray
+}
+
+class AndroidKeyStoreVaultCrypto : VaultCrypto {
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "botova_password_vault_v1"
@@ -60,13 +63,7 @@ class PasswordManager(private val appContext: Context) {
         private const val GCM_TAG_BITS = 128
         private const val IV_LENGTH = 12
         private const val FORMAT_VERSION: Byte = 1
-        private const val VAULT_FILENAME = "botova_passwords.enc"
     }
-
-    private val vaultFile: File
-        get() = File(appContext.filesDir, VAULT_FILENAME)
-
-    private var cache: MutableList<SavedCredential>? = null
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -87,54 +84,163 @@ class PasswordManager(private val appContext: Context) {
         return kg.generateKey()
     }
 
+    override fun encrypt(plainBytes: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(plainBytes)
+        val out = ByteArray(1 + iv.size + encrypted.size)
+        out[0] = FORMAT_VERSION
+        System.arraycopy(iv, 0, out, 1, iv.size)
+        System.arraycopy(encrypted, 0, out, 1 + iv.size, encrypted.size)
+        return out
+    }
+
+    override fun decrypt(payload: ByteArray): ByteArray {
+        if (payload.size <= 1 + IV_LENGTH || payload[0] != FORMAT_VERSION) {
+            throw IllegalArgumentException("Unsupported or truncated vault format")
+        }
+        val iv = payload.copyOfRange(1, 1 + IV_LENGTH)
+        val cipherBytes = payload.copyOfRange(1 + IV_LENGTH, payload.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return cipher.doFinal(cipherBytes)
+    }
+}
+
+/**
+ * Hardware-backed encrypted local password vault using Android Keystore (AES-256-GCM).
+ * Enforces Master Key lock in the data layer on every read/write operation and preserves
+ * encrypted vault files on decrypt/key-invalidation failures instead of silently overwriting them.
+ */
+class PasswordManager(
+    private val storageDir: File,
+    private val crypto: VaultCrypto = AndroidKeyStoreVaultCrypto()
+) {
+    constructor(appContext: Context) : this(appContext.filesDir, AndroidKeyStoreVaultCrypto())
+
+    companion object {
+        private const val VAULT_FILENAME = "botova_passwords.enc"
+        private const val VAULT_BACKUP_FILENAME = "botova_passwords.enc.bak"
+        private const val MASTER_KEY_FILENAME = "botova_mk.enc"
+        const val MIN_PASSPHRASE_LENGTH = 8
+        private const val PBKDF2_ITERATIONS_LEGACY = 100_000
+        private const val PBKDF2_ITERATIONS_CURRENT = 210_000
+
+        fun normalizeHost(url: String): String {
+            return try {
+                val raw = if (url.contains("://")) url else "https://$url"
+                val parsedHost = URI(raw).host ?: ""
+                parsedHost.removePrefix("www.").lowercase()
+            } catch (_: Exception) {
+                url.lowercase()
+            }
+        }
+    }
+
+    private val vaultFile: File
+        get() = File(storageDir, VAULT_FILENAME)
+
+    private val vaultBackupFile: File
+        get() = File(storageDir, VAULT_BACKUP_FILENAME)
+
+    private val masterKeyFile: File
+        get() = File(storageDir, MASTER_KEY_FILENAME)
+
+    private var cache: MutableList<SavedCredential>? = null
+
+    @Volatile
+    var vaultHealth: VaultHealth = VaultHealth.HEALTHY
+        private set
+
+    @Volatile
+    var lastVaultError: String? = null
+        private set
+
+    @Volatile
+    var isVaultUnlocked: Boolean = false
+        private set
+
+    fun hasMasterKey(): Boolean = masterKeyFile.exists() && masterKeyFile.length() > 13
+
+    @Synchronized
+    fun lockVault() {
+        isVaultUnlocked = false
+        cache = null
+    }
+
+    fun isAccessAllowed(): Boolean = !hasMasterKey() || isVaultUnlocked
+
+    private fun requireAccess() {
+        if (!isAccessAllowed()) {
+            throw IllegalStateException("Password vault is locked")
+        }
+    }
+
     @Synchronized
     private fun loadUnlocked(): MutableList<SavedCredential> {
+        requireAccess()
         cache?.let { return it }
+
         val list = mutableListOf<SavedCredential>()
         val f = vaultFile
-        if (!f.exists() || f.length() <= 1 + IV_LENGTH) {
+        if (!f.exists() || f.length() == 0L) {
+            vaultHealth = VaultHealth.HEALTHY
+            lastVaultError = null
             cache = list
             return list
         }
+
         try {
             val raw = f.readBytes()
-            if (raw.size > 1 + IV_LENGTH && raw[0] == FORMAT_VERSION) {
-                val iv = raw.copyOfRange(1, 1 + IV_LENGTH)
-                val cipherBytes = raw.copyOfRange(1 + IV_LENGTH, raw.size)
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-                val plain = String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-                val arr = JSONArray(plain)
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id", UUID.randomUUID().toString())
-                    val url = o.optString("url", "")
-                    val user = o.optString("username", "")
-                    val pass = o.optString("password", "")
-                    if (url.isBlank() && user.isBlank() && pass.isBlank()) continue
-                    val name = o.optString("siteName", "").ifBlank { deriveSiteName(url) }
-                    list.add(
-                        SavedCredential(
-                            id = id,
-                            siteName = name,
-                            url = url,
-                            username = user,
-                            password = pass,
-                            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                            updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
-                        )
+            val plain = String(crypto.decrypt(raw), Charsets.UTF_8)
+            val arr = JSONArray(plain)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", UUID.randomUUID().toString())
+                val url = o.optString("url", "")
+                val user = o.optString("username", "")
+                val pass = o.optString("password", "")
+                if (url.isBlank() && user.isBlank() && pass.isBlank()) continue
+                val name = o.optString("siteName", "").ifBlank { deriveSiteName(url) }
+                list.add(
+                    SavedCredential(
+                        id = id,
+                        siteName = name,
+                        url = url,
+                        username = user,
+                        password = pass,
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
                     )
-                }
+                )
             }
-        } catch (_: Exception) {
-            // Corrupt or key-invalidated vault starts clean without crashing
+            vaultHealth = VaultHealth.HEALTHY
+            lastVaultError = null
+            cache = list
+            return list
+        } catch (e: Exception) {
+            // Preserve the encrypted file so a transient or keystore error never silently wipes saved logins.
+            vaultHealth = VaultHealth.CORRUPTED_OR_KEY_INVALIDATED
+            lastVaultError = e.message ?: e.javaClass.simpleName
+            try {
+                if (!vaultBackupFile.exists() && f.exists()) {
+                    f.copyTo(vaultBackupFile, overwrite = false)
+                }
+            } catch (_: Exception) {}
+            cache = null
+            return mutableListOf()
         }
-        cache = list
-        return list
     }
 
     @Synchronized
     private fun persistLocked(list: List<SavedCredential>) {
+        requireAccess()
+        if (vaultHealth == VaultHealth.CORRUPTED_OR_KEY_INVALIDATED) {
+            throw IllegalStateException(
+                "Vault file could not be decrypted; original file preserved. Reset the vault explicitly before saving."
+            )
+        }
         val arr = JSONArray()
         list.forEach { c ->
             arr.put(
@@ -148,35 +254,56 @@ class PasswordManager(private val appContext: Context) {
                     .put("updatedAt", c.updatedAt)
             )
         }
-        val plainBytes = arr.toString().toByteArray(Charsets.UTF_8)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val iv = cipher.iv
-        val encrypted = cipher.doFinal(plainBytes)
+        val out = crypto.encrypt(arr.toString().toByteArray(Charsets.UTF_8))
+        writeFileAtomically(vaultFile, out)
+    }
 
-        val out = ByteArray(1 + iv.size + encrypted.size)
-        out[0] = FORMAT_VERSION
-        System.arraycopy(iv, 0, out, 1, iv.size)
-        System.arraycopy(encrypted, 0, out, 1 + iv.size, encrypted.size)
-
-        val tmp = File(appContext.filesDir, "$VAULT_FILENAME.tmp")
-        tmp.writeBytes(out)
-        if (!tmp.renameTo(vaultFile)) {
-            vaultFile.writeBytes(out)
+    private fun writeFileAtomically(target: File, data: ByteArray) {
+        val parent = target.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        val tmp = File(storageDir, "${target.name}.tmp")
+        tmp.writeBytes(data)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(data)
             tmp.delete()
         }
     }
 
+    /**
+     * Explicit user-initiated recovery after a corrupted or key-invalidated vault.
+     * Preserves the existing encrypted file as a `.bak` copy before starting a fresh vault.
+     */
+    @Synchronized
+    fun resetCorruptedVault() {
+        requireAccess()
+        if (vaultFile.exists()) {
+            try {
+                if (!vaultBackupFile.exists()) {
+                    vaultFile.copyTo(vaultBackupFile, overwrite = false)
+                }
+            } catch (_: Exception) {}
+            vaultFile.delete()
+        }
+        vaultHealth = VaultHealth.HEALTHY
+        lastVaultError = null
+        cache = mutableListOf()
+    }
+
     @Synchronized
     fun getAll(): List<SavedCredential> {
+        if (!isAccessAllowed()) return emptyList()
         return loadUnlocked().sortedBy { it.siteName.lowercase() }
     }
 
     @Synchronized
-    fun count(): Int = loadUnlocked().size
+    fun count(): Int {
+        if (!isAccessAllowed()) return 0
+        return loadUnlocked().size
+    }
 
     @Synchronized
     fun search(query: String): List<SavedCredential> {
+        if (!isAccessAllowed()) return emptyList()
         val q = query.trim().lowercase()
         val all = getAll()
         if (q.isEmpty()) return all
@@ -188,8 +315,18 @@ class PasswordManager(private val appContext: Context) {
     }
 
     @Synchronized
-    fun addOrUpdate(siteName: String, url: String, username: String, password: String, existingId: String? = null): SavedCredential {
+    fun addOrUpdate(
+        siteName: String,
+        url: String,
+        username: String,
+        password: String,
+        existingId: String? = null
+    ): SavedCredential {
+        requireAccess()
         val list = loadUnlocked()
+        if (vaultHealth == VaultHealth.CORRUPTED_OR_KEY_INVALIDATED) {
+            throw IllegalStateException("Vault could not be decrypted; reset explicitly before saving.")
+        }
         val cleanUrl = url.trim().let {
             if (it.isNotEmpty() && !it.contains("://") && it.contains(".")) "https://$it" else it
         }
@@ -229,26 +366,38 @@ class PasswordManager(private val appContext: Context) {
     }
 
     @Synchronized
-    fun delete(id: String) {
+    fun delete(id: String): Boolean {
+        if (!isAccessAllowed()) return false
         val list = loadUnlocked()
-        if (list.removeAll { it.id == id }) {
+        if (vaultHealth == VaultHealth.CORRUPTED_OR_KEY_INVALIDATED) return false
+        val removed = list.removeAll { it.id == id }
+        if (removed) {
             persistLocked(list)
         }
+        return removed
     }
 
     @Synchronized
-    fun clearAll() {
+    fun clearAll(): Boolean {
+        if (!isAccessAllowed()) return false
         val list = loadUnlocked()
+        if (vaultHealth == VaultHealth.CORRUPTED_OR_KEY_INVALIDATED) return false
         list.clear()
         persistLocked(list)
+        return true
     }
 
     /**
      * Imports passwords from a standard browser CSV export (Chrome, Firefox, Edge, Brave, Bitwarden, Safari).
-     * Encrypts and persists immediately into the Android Keystore AES-256-GCM vault.
+     * Requires an unlocked vault and encrypts immediately into the local vault.
      */
     @Synchronized
     fun importCsv(inputStream: InputStream): CsvImportResult {
+        requireAccess()
+        val list = loadUnlocked()
+        if (vaultHealth == VaultHealth.CORRUPTED_OR_KEY_INVALIDATED) {
+            throw IllegalStateException("Vault could not be decrypted; reset explicitly before importing.")
+        }
         val content = BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8)).use { it.readText() }
         val cleanContent = content.removePrefix("\uFEFF")
         val rows = parseCsv(cleanContent)
@@ -264,14 +413,12 @@ class PasswordManager(private val appContext: Context) {
         val userIdx = findCol(header, listOf("username", "login_username", "user", "email", "login"))
         val passIdx = findCol(header, listOf("password", "login_password", "pass", "secret"))
 
-        // Fallback positional indices if CSV has no recognized header (Chrome default: name,url,username,password)
         val effNameIdx = if (hasHeader) nameIdx else 0
         val effUrlIdx = if (hasHeader) urlIdx else 1
         val effUserIdx = if (hasHeader) userIdx else 2
         val effPassIdx = if (hasHeader) passIdx else 3
 
         val dataRows = if (hasHeader) rows.drop(1) else rows
-        val list = loadUnlocked()
         var imported = 0
         var updated = 0
         var skipped = 0
@@ -341,15 +488,6 @@ class PasswordManager(private val appContext: Context) {
         return -1
     }
 
-    private fun normalizeHost(url: String): String {
-        return try {
-            val raw = if (url.contains("://")) url else "https://$url"
-            (Uri.parse(raw).host ?: "").removePrefix("www.").lowercase()
-        } catch (_: Exception) {
-            url.lowercase()
-        }
-    }
-
     private fun deriveSiteName(url: String): String {
         val h = normalizeHost(url)
         if (h.isBlank()) return "Saved login"
@@ -413,48 +551,22 @@ class PasswordManager(private val appContext: Context) {
     }
 
     // ==================== MASTER KEY LOCK (PBKDF2-HMAC-SHA256 + KEYSTORE AES-GCM) ====================
-    private val masterKeyFile: File
-        get() = File(appContext.filesDir, "botova_mk.enc")
-
-    @Volatile
-    var isVaultUnlocked: Boolean = false
-        private set
-
-    fun hasMasterKey(): Boolean = masterKeyFile.exists() && masterKeyFile.length() > 1 + IV_LENGTH
-
-    fun lockVault() {
-        isVaultUnlocked = false
-    }
-
-    fun isAccessAllowed(): Boolean = !hasMasterKey() || isVaultUnlocked
 
     @Synchronized
     fun setMasterKey(passphrase: String): Boolean {
         val clean = passphrase.trim()
-        if (clean.length < 4) return false
+        if (clean.length < MIN_PASSPHRASE_LENGTH) return false
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val hash = derivePbkdf2(clean, salt)
+        val hash = derivePbkdf2(clean, salt, PBKDF2_ITERATIONS_CURRENT)
         val payload = JSONObject()
-            .put("salt", android.util.Base64.encodeToString(salt, android.util.Base64.NO_WRAP))
-            .put("hash", android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP))
+            .put("salt", Base64.getEncoder().encodeToString(salt))
+            .put("hash", Base64.getEncoder().encodeToString(hash))
+            .put("iterations", PBKDF2_ITERATIONS_CURRENT)
             .toString()
             .toByteArray(Charsets.UTF_8)
 
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val iv = cipher.iv
-        val enc = cipher.doFinal(payload)
-        val out = ByteArray(1 + iv.size + enc.size)
-        out[0] = FORMAT_VERSION
-        System.arraycopy(iv, 0, out, 1, iv.size)
-        System.arraycopy(enc, 0, out, 1 + iv.size, enc.size)
-
-        val tmp = File(appContext.filesDir, "botova_mk.enc.tmp")
-        tmp.writeBytes(out)
-        if (!tmp.renameTo(masterKeyFile)) {
-            masterKeyFile.writeBytes(out)
-            tmp.delete()
-        }
+        val out = crypto.encrypt(payload)
+        writeFileAtomically(masterKeyFile, out)
         isVaultUnlocked = true
         return true
     }
@@ -462,24 +574,22 @@ class PasswordManager(private val appContext: Context) {
     @Synchronized
     fun verifyMasterKey(passphrase: String): Boolean {
         val f = masterKeyFile
-        if (!f.exists() || f.length() <= 1 + IV_LENGTH) return true
+        if (!f.exists() || f.length() <= 13) return true
         return try {
             val raw = f.readBytes()
-            if (raw[0] != FORMAT_VERSION) return false
-            val iv = raw.copyOfRange(1, 1 + IV_LENGTH)
-            val enc = raw.copyOfRange(1 + IV_LENGTH, raw.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            val obj = JSONObject(String(cipher.doFinal(enc), Charsets.UTF_8))
-            val salt = android.util.Base64.decode(obj.getString("salt"), android.util.Base64.NO_WRAP)
-            val expected = android.util.Base64.decode(obj.getString("hash"), android.util.Base64.NO_WRAP)
-            val actual = derivePbkdf2(passphrase.trim(), salt)
+            val plain = String(crypto.decrypt(raw), Charsets.UTF_8)
+            val obj = JSONObject(plain)
+            val salt = Base64.getDecoder().decode(obj.getString("salt"))
+            val expected = Base64.getDecoder().decode(obj.getString("hash"))
+            val iterations = obj.optInt("iterations", PBKDF2_ITERATIONS_LEGACY).coerceAtLeast(10_000)
+            val actual = derivePbkdf2(passphrase.trim(), salt, iterations)
             MessageDigest.isEqual(expected, actual)
         } catch (_: Exception) {
             false
         }
     }
 
+    @Synchronized
     fun unlockVault(passphrase: String): Boolean {
         val ok = verifyMasterKey(passphrase)
         if (ok) isVaultUnlocked = true
@@ -494,8 +604,8 @@ class PasswordManager(private val appContext: Context) {
         return true
     }
 
-    private fun derivePbkdf2(passphrase: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(passphrase.toCharArray(), salt, 100_000, 256)
+    private fun derivePbkdf2(passphrase: String, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, 256)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         } finally {

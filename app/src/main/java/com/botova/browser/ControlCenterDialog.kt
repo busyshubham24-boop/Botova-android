@@ -41,12 +41,6 @@ data class SettingMeta(
     val section: String
 )
 
-data class SettingsSectionMeta(
-    val key: String,
-    val defaultTitle: String,
-    val tabId: Int
-)
-
 /**
  * Interactive Settings Controller hosted directly in MainActivity's overlay FrameLayout:
  * - Floating, draggable, and corner-resizable window mode with 100% live browser interaction behind it.
@@ -79,7 +73,6 @@ class ControlCenterDialog(
     private var pendingScrollToExtensions = false
     private var extensionsAnchorView: View? = null
     private var isCustomizeRemoveMode = false
-    private var isSettingsLayoutEditorOpen = false
 
     private var scrimView: View? = null
     private var panelContainer: FrameLayout? = null
@@ -113,28 +106,6 @@ class ControlCenterDialog(
             SettingMeta("blocklists.anudeep", "AnudeepND servers", "Blocklists"),
             SettingMeta("blocklists.stevenblack", "StevenBlack unified", "Blocklists"),
             SettingMeta("blocklists.custom_url", "Custom list URL", "Blocklists")
-        )
-
-        val DEFAULT_TAB_TITLES = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists", "Removed")
-
-        val SECTION_REGISTRY = listOf(
-            SettingsSectionMeta("privacy.protection", "Protection", 0),
-            SettingsSectionMeta("privacy.startup", "Startup & Tabs", 0),
-            SettingsSectionMeta("privacy.setup", "Setup", 0),
-            SettingsSectionMeta("design.motion", "Motion & Readability", 1),
-            SettingsSectionMeta("design.notifications", "Notifications", 1),
-            SettingsSectionMeta("design.home", "Home Screen", 1),
-            SettingsSectionMeta("design.theme", "Color Theme", 1),
-            SettingsSectionMeta("design.density", "Control Size", 1),
-            SettingsSectionMeta("design.icons_menu", "Icons & Side Menu", 1),
-            SettingsSectionMeta("design.wallpaper", "Home Wallpaper", 1),
-            SettingsSectionMeta("design.accent", "Accent Color", 1),
-            SettingsSectionMeta("design.app_icon", "App Icon", 1),
-            SettingsSectionMeta("design.toolbar", "Toolbar", 1),
-            SettingsSectionMeta("design.search_engine", "Search Engine", 1),
-            SettingsSectionMeta("design.extensions", "Extensions", 1),
-            SettingsSectionMeta("blocklists.lists", "Lists", 4),
-            SettingsSectionMeta("blocklists.custom_url", "Custom List URL", 4)
         )
     }
 
@@ -215,7 +186,6 @@ class ControlCenterDialog(
         librarySubTab = initialLibrarySection
         pendingScrollToExtensions = scrollToExtensions
         isCustomizeRemoveMode = false
-        isSettingsLayoutEditorOpen = false
         isShowing = true
 
         val dm = context.resources.displayMetrics
@@ -259,18 +229,10 @@ class ControlCenterDialog(
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val titleTv = UiKit.label(context, app.prefs.settingsWindowTitle, 17f, UiKit.TEXT_PRIMARY, bold = true)
+        val titleTv = UiKit.label(context, "Settings", 17f, UiKit.TEXT_PRIMARY, bold = true)
         val modeSubtitle = UiKit.label(context, "", 10.5f, UiKit.TEXT_MUTED)
         titleCol.addView(titleTv)
         titleCol.addView(modeSubtitle)
-
-        val customizeLayoutBtn = ImageView(context).apply {
-            contentDescription = "Customize settings titles and sections"
-            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
-            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32)).apply {
-                marginEnd = UiKit.dp(context, 6)
-            }
-        }
 
         val declutterBtn = ImageView(context).apply {
             contentDescription = "Hide unwanted settings"
@@ -293,7 +255,6 @@ class ControlCenterDialog(
         }
 
         header.addView(titleCol)
-        header.addView(customizeLayoutBtn)
         header.addView(declutterBtn)
         header.addView(floatToggleBtn)
         header.addView(doneBtn)
@@ -499,22 +460,11 @@ class ControlCenterDialog(
                 if (app.prefs.settingsFloatingMode) accent else UiKit.BORDER_SUBTLE,
                 if (app.prefs.settingsFloatingMode) 1 else 1
             )
-            titleTv.text = if (isSettingsLayoutEditorOpen) "Customize Settings" else app.prefs.settingsWindowTitle
             titleTv.setTextColor(UiKit.TEXT_PRIMARY)
             modeSubtitle.setTextColor(UiKit.TEXT_MUTED)
             doneBtn.background = UiKit.roundedBg(context, UiKit.BG_CARD, 10, UiKit.BORDER_LIGHT)
             doneBtn.setTextColor(UiKit.TEXT_SECONDARY)
             tabRow.background = UiKit.roundedBg(context, UiKit.BG_BASE, 11, UiKit.BORDER_LIGHT)
-
-            customizeLayoutBtn.setImageDrawable(
-                UiKit.iconDrawable("edit", if (isSettingsLayoutEditorOpen) accent else UiKit.TEXT_SECONDARY)
-            )
-            customizeLayoutBtn.background = UiKit.roundedBg(
-                context,
-                if (isSettingsLayoutEditorOpen) soft else UiKit.BG_CARD,
-                9,
-                if (isSettingsLayoutEditorOpen) accent else UiKit.BORDER_LIGHT
-            )
 
             declutterBtn.setImageDrawable(
                 UiKit.iconDrawable("eye_off", if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.TEXT_SECONDARY)
@@ -526,74 +476,36 @@ class ControlCenterDialog(
                 if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.BORDER_LIGHT
             )
 
-            val orderedTabs = app.prefs.getSettingsTabOrder()
-            val hiddenTabs = app.prefs.getHiddenSettingsTabs()
-            val visibleTabs = orderedTabs.filter { it !in hiddenTabs }.ifEmpty { listOf(0) }
-            if (selectedTab !in visibleTabs) {
-                selectedTab = visibleTabs.first()
-            }
-
-            tabScroll.visibility = if (isSettingsLayoutEditorOpen) View.GONE else View.VISIBLE
-            tabRow.removeAllViews()
-            tabBtns.clear()
             val removedCount = app.prefs.getRemovedSettings().size
-            visibleTabs.forEach { tabId ->
-                val baseTitle = app.prefs.getCustomTabTitle(tabId, DEFAULT_TAB_TITLES[tabId])
-                val label = if (tabId == 5 && removedCount > 0) "$baseTitle ($removedCount)" else baseTitle
-                val btn = UiKit.label(context, label, 11.8f, if (tabId == selectedTab) accent else UiKit.TEXT_SECONDARY, bold = true).apply {
-                    gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                    setPadding(UiKit.dp(context, 11), UiKit.sdp(context, 7), UiKit.dp(context, 11), UiKit.sdp(context, 7))
-                    background = if (tabId == selectedTab) UiKit.roundedBg(context, soft, 8) else null
-                    setOnClickListener {
-                        if (selectedTab != tabId) {
-                            val curPos = visibleTabs.indexOf(selectedTab)
-                            val newPos = visibleTabs.indexOf(tabId)
-                            val dir = if (newPos > curPos) 1 else -1
-                            selectedTab = tabId
-                            bodyScroll.scrollTo(0, 0)
-                            render(dir)
-                        }
-                    }
+            tabBtns.forEachIndexed { idx, tv ->
+                val baseTitle = tabTitles[idx]
+                tv.text = if (idx == 5 && removedCount > 0) "$baseTitle ($removedCount)" else baseTitle
+                if (idx == selectedTab) {
+                    tv.setTextColor(accent)
+                    tv.background = UiKit.roundedBg(context, soft, 8)
+                } else {
+                    tv.setTextColor(UiKit.TEXT_SECONDARY)
+                    tv.background = null
                 }
-                tabBtns.add(btn)
-                tabRow.addView(btn)
             }
 
             extensionsAnchorView = null
             body.removeAllViews()
-            if (isSettingsLayoutEditorOpen) {
-                renderSettingsCustomizer(body, accent) { render(0) }
-            } else {
-                when (selectedTab) {
-                    0 -> renderPrivacy(body, accent) { render(0) }
-                    1 -> renderDesign(body, bodyScroll, accent) { render(0) }
-                    2 -> renderProfiles(body, accent) { render(0) }
-                    3 -> renderLibrary(body, accent) { render(0) }
-                    4 -> renderBlocklists(body, accent) { render(0) }
-                    5 -> renderRemoved(body, accent) { render(0) }
-                }
+            when (selectedTab) {
+                0 -> renderPrivacy(body, accent) { render(0) }
+                1 -> renderDesign(body, bodyScroll, accent) { render(0) }
+                2 -> renderProfiles(body, accent) { render(0) }
+                3 -> renderLibrary(body, accent) { render(0) }
+                4 -> renderBlocklists(body, accent) { render(0) }
+                5 -> renderRemoved(body, accent) { render(0) }
             }
             if (slideDir != 0) {
                 AnimKit.animateSectionSlide(bodyScroll, slideDir)
             }
         }
 
-        customizeLayoutBtn.setOnClickListener {
-            AnimKit.animateTap(it) {
-                isSettingsLayoutEditorOpen = !isSettingsLayoutEditorOpen
-                if (isSettingsLayoutEditorOpen) isCustomizeRemoveMode = false
-                bodyScroll.scrollTo(0, 0)
-                render(0)
-            }
-        }
-
         declutterBtn.setOnClickListener {
             AnimKit.animateTap(it) {
-                isSettingsLayoutEditorOpen = false
                 isCustomizeRemoveMode = !isCustomizeRemoveMode
                 render(0)
                 if (isCustomizeRemoveMode) {
@@ -616,7 +528,26 @@ class ControlCenterDialog(
             }
         }
 
-        // Tab pills are rendered dynamically in render() based on custom order, titles, and visibility
+        tabTitles.forEachIndexed { idx, name ->
+            val btn = UiKit.label(context, name, 11.8f, UiKit.TEXT_SECONDARY, bold = true).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                setPadding(UiKit.dp(context, 11), UiKit.sdp(context, 7), UiKit.dp(context, 11), UiKit.sdp(context, 7))
+                setOnClickListener {
+                    if (selectedTab != idx) {
+                        val dir = if (idx > selectedTab) 1 else -1
+                        selectedTab = idx
+                        bodyScroll.scrollTo(0, 0)
+                        render(dir)
+                    }
+                }
+            }
+            tabBtns.add(btn)
+            tabRow.addView(btn)
+        }
 
         root.addView(tabScroll)
         root.addView(bodyScroll)
@@ -722,7 +653,7 @@ class ControlCenterDialog(
             }, refresh
         )
         addRemovableGroupRow(shieldGroup, "privacy.google_sso",
-            UiKit.toggleRow(context, "Hide sign-in popups", "Blocks Google One Tap and SSO boxes", app.prefs.blockGoogleSso, accent, grouped = true) {
+            UiKit.toggleRow(context, "Block Google sign-in prompts", "Can break Google sign-in and One Tap. Off by default.", app.prefs.blockGoogleSso, accent, grouped = true) {
                 app.prefs.blockGoogleSso = it
                 app.shieldBridge.pushConfig()
                 SlideNotice.show(context, if (it) "Sign-in popups blocked" else "Sign-in popups allowed", "shield")
@@ -743,12 +674,12 @@ class ControlCenterDialog(
             }, refresh
         )
         addRemovableGroupRow(shieldGroup, "privacy.nsfw",
-            UiKit.toggleRow(context, "Block adult content", "Filters NSFW sites and turns on SafeSearch", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
+            UiKit.toggleRow(context, "Block adult content", "Blocks known adult domains and applies provider SafeSearch where supported", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
                 onNsfwChanged(it)
             }, refresh
         )
-        if (shieldGroup.childCount > 0 && !app.prefs.isSettingsSectionHidden("privacy.protection")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("privacy.protection", "Protection")))
+        if (shieldGroup.childCount > 0) {
+            body.addView(UiKit.sectionHeader(context, "Protection"))
             body.addView(shieldGroup)
         }
 
@@ -772,13 +703,13 @@ class ControlCenterDialog(
                 onForceDarkChanged()
             }, refresh
         )
-        if (startupGroup.childCount > 0 && !app.prefs.isSettingsSectionHidden("privacy.startup")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("privacy.startup", "Startup & Tabs")))
+        if (startupGroup.childCount > 0) {
+            body.addView(UiKit.sectionHeader(context, "Startup & Tabs"))
             body.addView(startupGroup)
         }
 
-        if (!app.prefs.isSettingRemoved("privacy.presets") && !app.prefs.isSettingsSectionHidden("privacy.setup")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("privacy.setup", "Setup")))
+        if (!app.prefs.isSettingRemoved("privacy.presets")) {
+            body.addView(UiKit.sectionHeader(context, "Setup"))
             val presetRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -850,14 +781,14 @@ class ControlCenterDialog(
                 SlideNotice.show(context, if (it) "Descriptions shown" else "Descriptions hidden", "sliders")
             }, refresh
         )
-        if (motionGroup.childCount > 0 && !app.prefs.isSettingsSectionHidden("design.motion")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.motion", "Motion & Readability")))
+        if (motionGroup.childCount > 0) {
+            body.addView(UiKit.sectionHeader(context, "Motion & Readability"))
             body.addView(motionGroup)
         }
 
         // In-App Notifications
-        if (!app.prefs.isSettingRemoved("design.notifications") && !app.prefs.isSettingsSectionHidden("design.notifications")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.notifications", "Notifications")))
+        if (!app.prefs.isSettingRemoved("design.notifications")) {
+            body.addView(UiKit.sectionHeader(context, "Notifications"))
             val noticeGroup = UiKit.groupCard(context)
             noticeGroup.addView(UiKit.toggleRow(
                 context,
@@ -961,8 +892,8 @@ class ControlCenterDialog(
         }
 
         // Home Screen Editing Sidebar & Reset
-        if (!app.prefs.isSettingRemoved("design.home_placement") && !app.prefs.isSettingsSectionHidden("design.home")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.home", "Home Screen")))
+        if (!app.prefs.isSettingRemoved("design.home_placement")) {
+            body.addView(UiKit.sectionHeader(context, "Home Screen"))
             val placeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             placeRow.addView(UiKit.pillButton(context, "Customize home", soft, accent) {
                 if (!app.prefs.settingsFloatingMode) dismiss()
@@ -984,8 +915,8 @@ class ControlCenterDialog(
         }
 
         // Theme Mode
-        if (!app.prefs.isSettingRemoved("design.theme") && !app.prefs.isSettingsSectionHidden("design.theme")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.theme", "Color Theme")))
+        if (!app.prefs.isSettingRemoved("design.theme")) {
+            body.addView(UiKit.sectionHeader(context, "Color Theme"))
             val themeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             ThemeMode.values().forEachIndexed { idx, mode ->
                 val sel = app.prefs.themeMode == mode
@@ -1016,8 +947,8 @@ class ControlCenterDialog(
         }
 
         // Control Size / Spacing
-        if (!app.prefs.isSettingRemoved("design.density") && !app.prefs.isSettingsSectionHidden("design.density")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.density", "Control Size")))
+        if (!app.prefs.isSettingRemoved("design.density")) {
+            body.addView(UiKit.sectionHeader(context, "Control Size"))
             val densityRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             UiDensity.values().forEachIndexed { idx, d ->
                 val sel = app.prefs.uiDensity == d
@@ -1042,8 +973,8 @@ class ControlCenterDialog(
         }
 
         // Icon Style & Side Menu
-        if (!app.prefs.isSettingRemoved("design.icons_menu") && !app.prefs.isSettingsSectionHidden("design.icons_menu")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.icons_menu", "Icons & Side Menu")))
+        if (!app.prefs.isSettingRemoved("design.icons_menu")) {
+            body.addView(UiKit.sectionHeader(context, "Icons & Side Menu"))
             val iconCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val iconThemeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             IconTheme.values().forEachIndexed { idx, itm ->
@@ -1092,8 +1023,8 @@ class ControlCenterDialog(
         }
 
         // Home Wallpaper
-        if (!app.prefs.isSettingRemoved("design.wallpaper") && !app.prefs.isSettingsSectionHidden("design.wallpaper")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.wallpaper", "Home Wallpaper")))
+        if (!app.prefs.isSettingRemoved("design.wallpaper")) {
+            body.addView(UiKit.sectionHeader(context, "Home Wallpaper"))
             val wpScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val wpRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
 
@@ -1192,8 +1123,8 @@ class ControlCenterDialog(
         }
 
         // Accent Colors
-        if (!app.prefs.isSettingRemoved("design.accent") && !app.prefs.isSettingsSectionHidden("design.accent")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.accent", "Accent Color")))
+        if (!app.prefs.isSettingRemoved("design.accent")) {
+            body.addView(UiKit.sectionHeader(context, "Accent Color"))
             val accScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val accRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             AccentOption.values().forEach { opt ->
@@ -1224,8 +1155,8 @@ class ControlCenterDialog(
         }
 
         // App Launcher Icons
-        if (!app.prefs.isSettingRemoved("design.app_icon") && !app.prefs.isSettingsSectionHidden("design.app_icon")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.app_icon", "App Icon")))
+        if (!app.prefs.isSettingRemoved("design.app_icon")) {
+            body.addView(UiKit.sectionHeader(context, "App Icon"))
             val iconScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val iconRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             AppIconOption.values().forEach { ico ->
@@ -1256,8 +1187,8 @@ class ControlCenterDialog(
         }
 
         // Toolbar Buttons
-        if (!app.prefs.isSettingRemoved("design.toolbar") && !app.prefs.isSettingsSectionHidden("design.toolbar")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.toolbar", "Toolbar")))
+        if (!app.prefs.isSettingRemoved("design.toolbar")) {
+            body.addView(UiKit.sectionHeader(context, "Toolbar"))
             val barGroup = UiKit.groupCard(context)
             fun addBarToggle(title: String, sub: String, cur: Boolean, onSet: (Boolean) -> Unit) {
                 if (barGroup.childCount > 0) barGroup.addView(UiKit.divider(context, 12))
@@ -1280,8 +1211,8 @@ class ControlCenterDialog(
         }
 
         // Search Engine
-        if (!app.prefs.isSettingRemoved("design.search_engine") && !app.prefs.isSettingsSectionHidden("design.search_engine")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.search_engine", "Search Engine")))
+        if (!app.prefs.isSettingRemoved("design.search_engine")) {
+            body.addView(UiKit.sectionHeader(context, "Search Engine"))
             val engWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val engScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
             val engRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1317,8 +1248,8 @@ class ControlCenterDialog(
         }
 
         // Extensions
-        if (!app.prefs.isSettingRemoved("design.extensions") && !app.prefs.isSettingsSectionHidden("design.extensions")) {
-            val extHeader = UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("design.extensions", "Extensions"))
+        if (!app.prefs.isSettingRemoved("design.extensions")) {
+            val extHeader = UiKit.sectionHeader(context, "Extensions")
             extensionsAnchorView = extHeader
             body.addView(extHeader)
             val extWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -1846,24 +1777,9 @@ class ControlCenterDialog(
     }
 
     private fun switchAppIcon(chosen: AppIconOption) {
-        val pm = context.packageManager
-        val pkg = context.packageName
-        AppIconOption.values().forEach { opt ->
-            val state = if (opt == chosen) {
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            } else {
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            }
-            try {
-                pm.setComponentEnabledSetting(
-                    ComponentName(pkg, opt.aliasName),
-                    state,
-                    PackageManager.DONT_KILL_APP
-                )
-            } catch (_: Exception) {}
-        }
         app.prefs.appIcon = chosen
-        SlideNotice.show(context, "App icon: ${chosen.label}", "check")
+        app.scheduleAppIconSwitch(chosen)
+        SlideNotice.show(context, "App icon: ${chosen.label} (updates when you exit)", "check")
     }
 
     // ==================== 3. LIBRARY ====================
@@ -2064,14 +1980,14 @@ class ControlCenterDialog(
                 SlideNotice.show(context, "StevenBlack list ${if (it) "enabled" else "disabled"}", "shield")
             }, refresh
         )
-        if (repoGroup.childCount > 0 && !app.prefs.isSettingsSectionHidden("blocklists.lists")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("blocklists.lists", "Lists")))
+        if (repoGroup.childCount > 0) {
+            body.addView(UiKit.sectionHeader(context, "Lists"))
             body.addView(repoGroup)
         }
 
         var customInput: android.widget.EditText? = null
-        if (!app.prefs.isSettingRemoved("blocklists.custom_url") && !app.prefs.isSettingsSectionHidden("blocklists.custom_url")) {
-            body.addView(UiKit.sectionHeader(context, app.prefs.getCustomSectionTitle("blocklists.custom_url", "Custom List URL")))
+        if (!app.prefs.isSettingRemoved("blocklists.custom_url")) {
+            body.addView(UiKit.sectionHeader(context, "Custom List URL"))
             customInput = UiKit.styledEditText(context, "https://raw.githubusercontent.com/...", app.prefs.customRepoUrl)
             addRemovableSetting(body, "blocklists.custom_url", customInput, refresh)
         }
@@ -2142,6 +2058,24 @@ class ControlCenterDialog(
             return
         }
 
+        if (app.passwordManager.vaultHealth == VaultHealth.CORRUPTED_OR_KEY_INVALIDATED) {
+            val warnCard = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiKit.roundedBg(context, UiKit.BG_CARD, 14, UiKit.COLOR_DANGER, 1)
+                setPadding(UiKit.dp(context, 14), UiKit.dp(context, 12), UiKit.dp(context, 14), UiKit.dp(context, 12))
+            }
+            warnCard.addView(UiKit.label(context, "Vault could not be decrypted", 13.5f, UiKit.COLOR_DANGER, bold = true))
+            warnCard.addView(UiKit.label(context, "Your encrypted vault file was preserved (backed up) and was not overwritten. Reset only if the Android keystore key was invalidated.", 11.5f, UiKit.TEXT_SECONDARY))
+            warnCard.addView(UiKit.spacer(context, 8))
+            warnCard.addView(UiKit.pillButton(context, "Reset corrupted vault", UiKit.COLOR_DANGER, 0xFFFFFFFF.toInt()) {
+                app.passwordManager.resetCorruptedVault()
+                refresh()
+                SlideNotice.show(context, "Vault reset (backup kept)", "check")
+            })
+            body.addView(warnCard)
+            body.addView(UiKit.spacer(context, 10))
+        }
+
         val allCount = app.passwordManager.count()
         val hdr = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2175,11 +2109,12 @@ class ControlCenterDialog(
         body.addView(UiKit.toggleRow(
             context,
             "Auto-detect & save passwords",
-            "Prompt to encrypt logins locally with zero breadcrumbs",
+            "Off by default. When enabled, login fields are read to offer local encrypted saving.",
             app.prefs.passwordAutoSaveEnabled,
             accent
         ) { enabled ->
             app.prefs.passwordAutoSaveEnabled = enabled
+            app.shieldBridge.pushConfig()
             SlideNotice.show(context, if (enabled) "Password detection enabled" else "Password detection off", "lock")
         })
         body.addView(UiKit.spacer(context, 8))
@@ -2384,13 +2319,13 @@ class ControlCenterDialog(
             "privacy.https" -> UiKit.toggleRow(context, "HTTPS-Only mode", "", app.prefs.httpsOnly, accent, grouped = true) {
                 app.prefs.httpsOnly = it; app.applyRuntimePrivacySettings(); refresh()
             }
-            "privacy.sso" -> UiKit.toggleRow(context, "Block Google sign-in prompts", "", app.prefs.blockGoogleSso, accent, grouped = true) {
+            "privacy.sso" -> UiKit.toggleRow(context, "Block Google sign-in prompts", "Optional; may break Google sign-in.", app.prefs.blockGoogleSso, accent, grouped = true) {
                 app.prefs.blockGoogleSso = it; app.shieldBridge.pushConfig(); refresh()
             }
             "privacy.tracking" -> UiKit.toggleRow(context, "Strip tracking parameters", "", app.prefs.stripTrackingParams, accent, grouped = true) {
                 app.prefs.stripTrackingParams = it; refresh()
             }
-            "privacy.nsfw" -> UiKit.toggleRow(context, "NSFW & SafeSearch filter", "", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
+            "privacy.nsfw" -> UiKit.toggleRow(context, "Adult-content filter", "Provider SafeSearch is applied where the search engine supports a documented URL setting", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
                 onNsfwChanged(it); refresh()
             }
             "privacy.js" -> UiKit.toggleRow(context, "JavaScript", "", app.prefs.jsEnabled, accent, grouped = true) {
@@ -2420,7 +2355,7 @@ class ControlCenterDialog(
 
     private fun showSetMasterKeyDialog(refresh: () -> Unit) {
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(UiKit.label(context, "Create a private Master Key (at least 4 characters). Only someone who knows this key can view your passwords.", 12f, UiKit.TEXT_SECONDARY))
+        box.addView(UiKit.label(context, "Create a private Master Key (at least ${PasswordManager.MIN_PASSPHRASE_LENGTH} characters). Only someone who knows this key can view your passwords.", 12f, UiKit.TEXT_SECONDARY))
         box.addView(UiKit.spacer(context, 10))
         val k1 = UiKit.styledEditText(context, "New Master Key").apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -2443,7 +2378,7 @@ class ControlCenterDialog(
                 val a = k1.text.toString().trim()
                 val b = k2.text.toString().trim()
                 when {
-                    a.length < 4 -> SlideNotice.show(context, "Key must be at least 4 characters", "close", UiKit.COLOR_WARN)
+                    a.length < PasswordManager.MIN_PASSPHRASE_LENGTH -> SlideNotice.show(context, "Key must be at least ${PasswordManager.MIN_PASSPHRASE_LENGTH} characters", "close", UiKit.COLOR_WARN)
                     a != b -> SlideNotice.show(context, "Keys do not match", "close", UiKit.COLOR_DANGER)
                     app.passwordManager.setMasterKey(a) -> {
                         refresh()
@@ -2481,8 +2416,8 @@ class ControlCenterDialog(
                 val next = newEt.text.toString().trim()
                 if (!app.passwordManager.verifyMasterKey(cur)) {
                     SlideNotice.show(context, "Current key is incorrect", "close", UiKit.COLOR_DANGER)
-                } else if (next.length < 4) {
-                    SlideNotice.show(context, "New key must be at least 4 characters", "close", UiKit.COLOR_WARN)
+                } else if (next.length < PasswordManager.MIN_PASSPHRASE_LENGTH) {
+                    SlideNotice.show(context, "New key must be at least ${PasswordManager.MIN_PASSPHRASE_LENGTH} characters", "close", UiKit.COLOR_WARN)
                 } else {
                     app.passwordManager.setMasterKey(next)
                     refresh()
@@ -2499,223 +2434,5 @@ class ControlCenterDialog(
                 }
             }
         )
-    }
-
-    // ==================== FULL SETTINGS CUSTOMIZER (TITLES, TABS & SECTIONS) ====================
-    private fun renderSettingsCustomizer(body: LinearLayout, accent: Int, refresh: () -> Unit) {
-        val soft = app.prefs.accent.softHex
-
-        // Top info banner + Back button
-        val topRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.roundedBg(context, UiKit.BG_CARD, 13, UiKit.BORDER_LIGHT)
-            setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
-        }
-        val infoCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        infoCol.addView(UiKit.label(context, "Tailor Settings to your workflow", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
-        infoCol.addView(UiKit.label(context, "Rename window, tab, or section titles, reorder tabs, and hide sections you don't use.", 11.2f, UiKit.TEXT_SECONDARY))
-        topRow.addView(infoCol)
-        topRow.addView(UiKit.pillButton(context, "Back", soft, accent) {
-            isSettingsLayoutEditorOpen = false
-            refresh()
-        })
-        body.addView(topRow)
-
-        // 1. Settings Window Title
-        body.addView(UiKit.sectionHeader(context, "Window Title"))
-        val winCard = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.roundedBg(context, UiKit.BG_CARD, 13, UiKit.BORDER_LIGHT)
-            setPadding(UiKit.sdp(context, 10), UiKit.sdp(context, 8), UiKit.sdp(context, 10), UiKit.sdp(context, 8))
-        }
-        val winInput = UiKit.styledEditText(context, "Settings", app.prefs.settingsWindowTitle).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiKit.dp(context, 8)
-            }
-        }
-        winCard.addView(winInput)
-        winCard.addView(UiKit.pillButton(context, "Save", soft, accent) {
-            app.prefs.settingsWindowTitle = winInput.text?.toString() ?: "Settings"
-            SlideNotice.show(context, "Window title saved", "check")
-            refresh()
-        })
-        body.addView(winCard)
-
-        // 2. Top-Level Tabs: Reorder, Rename, Show/Hide
-        body.addView(UiKit.sectionHeader(context, "Tabs (Order, Title & Visibility)"))
-        val tabOrder = app.prefs.getSettingsTabOrder().toMutableList()
-        val tabsCard = UiKit.groupCard(context)
-        tabOrder.forEachIndexed { pos, tabId ->
-            if (pos > 0) tabsCard.addView(UiKit.divider(context, 10))
-            val defaultName = DEFAULT_TAB_TITLES[tabId]
-            val curName = app.prefs.getCustomTabTitle(tabId, defaultName)
-            val isHidden = app.prefs.isSettingsTabHidden(tabId)
-
-            val rowWrap = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 9), UiKit.sdp(context, 12), UiKit.sdp(context, 9))
-            }
-
-            val controlsRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val metaTv = UiKit.label(
-                context,
-                "Default: $defaultName",
-                11f,
-                if (isHidden) UiKit.TEXT_MUTED else UiKit.TEXT_SECONDARY,
-                bold = true
-            ).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            controlsRow.addView(metaTv)
-
-            // Reorder up
-            if (pos > 0) {
-                val upBtn = UiKit.pillButton(context, "↑", UiKit.BG_BASE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
-                    val tmp = tabOrder[pos - 1]
-                    tabOrder[pos - 1] = tabOrder[pos]
-                    tabOrder[pos] = tmp
-                    app.prefs.setSettingsTabOrder(tabOrder)
-                    refresh()
-                }.apply {
-                    (layoutParams as? LinearLayout.LayoutParams)?.marginEnd = UiKit.dp(context, 4)
-                }
-                controlsRow.addView(upBtn)
-            }
-            // Reorder down
-            if (pos < tabOrder.size - 1) {
-                val downBtn = UiKit.pillButton(context, "↓", UiKit.BG_BASE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
-                    val tmp = tabOrder[pos + 1]
-                    tabOrder[pos + 1] = tabOrder[pos]
-                    tabOrder[pos] = tmp
-                    app.prefs.setSettingsTabOrder(tabOrder)
-                    refresh()
-                }.apply {
-                    (layoutParams as? LinearLayout.LayoutParams)?.marginEnd = UiKit.dp(context, 6)
-                }
-                controlsRow.addView(downBtn)
-            }
-
-            controlsRow.addView(
-                UiKit.pillButton(
-                    context,
-                    if (isHidden) "Hidden" else "Shown",
-                    if (isHidden) Color.parseColor("#24E11D48") else soft,
-                    if (isHidden) UiKit.COLOR_DANGER else accent
-                ) {
-                    val ok = app.prefs.setSettingsTabHidden(tabId, !isHidden)
-                    if (!ok) {
-                        SlideNotice.show(context, "Keep at least one tab visible", "shield")
-                    } else {
-                        refresh()
-                    }
-                }
-            )
-            rowWrap.addView(controlsRow)
-            rowWrap.addView(UiKit.spacer(context, 6))
-
-            val editRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val input = UiKit.styledEditText(context, defaultName, curName).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = UiKit.dp(context, 8)
-                }
-            }
-            editRow.addView(input)
-            editRow.addView(UiKit.pillButton(context, "Rename", UiKit.BG_BASE, accent, UiKit.BORDER_LIGHT) {
-                app.prefs.setCustomTabTitle(tabId, input.text?.toString() ?: "")
-                SlideNotice.show(context, "Tab title updated", "check")
-                refresh()
-            })
-            rowWrap.addView(editRow)
-            tabsCard.addView(rowWrap)
-        }
-        body.addView(tabsCard)
-
-        // 3. Sub-Sections: Rename & Show/Hide grouped by parent tab
-        body.addView(UiKit.sectionHeader(context, "Section Headers & Visibility"))
-        val sectionsCard = UiKit.groupCard(context)
-        SECTION_REGISTRY.forEachIndexed { idx, sec ->
-            if (idx > 0) sectionsCard.addView(UiKit.divider(context, 10))
-            val curTitle = app.prefs.getCustomSectionTitle(sec.key, sec.defaultTitle)
-            val isHidden = app.prefs.isSettingsSectionHidden(sec.key)
-            val parentTabTitle = app.prefs.getCustomTabTitle(sec.tabId, DEFAULT_TAB_TITLES[sec.tabId])
-
-            val wrap = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 8), UiKit.sdp(context, 12), UiKit.sdp(context, 8))
-            }
-            val headRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            headRow.addView(
-                UiKit.label(
-                    context,
-                    "$parentTabTitle  •  ${sec.defaultTitle}",
-                    11f,
-                    if (isHidden) UiKit.TEXT_MUTED else UiKit.TEXT_SECONDARY,
-                    bold = true
-                ).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-            )
-            headRow.addView(
-                UiKit.pillButton(
-                    context,
-                    if (isHidden) "Hidden" else "Shown",
-                    if (isHidden) Color.parseColor("#24E11D48") else soft,
-                    if (isHidden) UiKit.COLOR_DANGER else accent
-                ) {
-                    app.prefs.setSettingsSectionHidden(sec.key, !isHidden)
-                    refresh()
-                }
-            )
-            wrap.addView(headRow)
-            wrap.addView(UiKit.spacer(context, 6))
-
-            val editRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val input = UiKit.styledEditText(context, sec.defaultTitle, curTitle).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = UiKit.dp(context, 8)
-                }
-            }
-            editRow.addView(input)
-            editRow.addView(UiKit.pillButton(context, "Rename", UiKit.BG_BASE, accent, UiKit.BORDER_LIGHT) {
-                app.prefs.setCustomSectionTitle(sec.key, input.text?.toString() ?: "")
-                SlideNotice.show(context, "Section title updated", "check")
-                refresh()
-            })
-            wrap.addView(editRow)
-            sectionsCard.addView(wrap)
-        }
-        body.addView(sectionsCard)
-
-        // 4. Reset All Customizations
-        body.addView(UiKit.spacer(context, 14))
-        val resetRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        resetRow.addView(
-            UiKit.pillButton(context, "Reset All Settings Titles & Layout", Color.parseColor("#24E11D48"), UiKit.COLOR_DANGER, UiKit.COLOR_DANGER) {
-                app.prefs.resetSettingsCustomization()
-                SlideNotice.show(context, "Settings layout restored to defaults", "check")
-                refresh()
-            }
-        )
-        body.addView(resetRow)
     }
 }

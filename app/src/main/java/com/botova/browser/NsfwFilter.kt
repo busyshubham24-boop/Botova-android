@@ -60,10 +60,8 @@ object NsfwFilter {
                     builder.appendQueryParameter("adlt", "strict").build().toString()
                 host.contains("duckduckgo.com") && uri.getQueryParameter("kp") == null ->
                     builder.appendQueryParameter("kp", "1").build().toString()
-                host.contains("search.brave.com") && uri.getQueryParameter("safesearch") == null ->
-                    builder.appendQueryParameter("safesearch", "strict").build().toString()
-                host.contains("ecosia.org") && uri.getQueryParameter("safesearch") == null ->
-                    builder.appendQueryParameter("safesearch", "strict").build().toString()
+                host.contains("mojeek.com") && uri.getQueryParameter("safe") == null ->
+                    builder.appendQueryParameter("safe", "1").build().toString()
                 else -> url
             }
         } catch (_: Exception) {

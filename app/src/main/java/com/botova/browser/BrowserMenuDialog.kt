@@ -370,8 +370,9 @@ class BrowserMenuDialog(
                 }) { closeThen { onOpenLibrary("downloads") } })
             }
             if (!app.prefs.isMenuItemHidden("lib_passwords")) {
-                val pwCount = app.passwordManager.count()
-                libRows.add(flatMenuRow("lock", "Passwords", if (pwCount > 0) "$pwCount" else null, null, isEditMode, {
+                val pwBadge = if (!app.passwordManager.isAccessAllowed()) "Locked"
+                else app.passwordManager.count().let { if (it > 0) "$it" else null }
+                libRows.add(flatMenuRow("lock", "Passwords", pwBadge, null, isEditMode, {
                     app.prefs.setMenuItemHidden("lib_passwords", true); renderBody()
                 }) { closeThen { onOpenLibrary("passwords") } })
             }

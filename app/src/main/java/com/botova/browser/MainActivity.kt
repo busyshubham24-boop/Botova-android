@@ -60,6 +60,7 @@ class MainActivity : Activity() {
         private const val REQ_VISUAL_CAMERA = 4015
         private const val REQ_WEB_FILE_UPLOAD = 4016
         private const val REQ_IMPORT_PASSWORDS_CSV = 4017
+        private const val REQ_GECKO_ANDROID_PERMS = 4018
     }
 
     private lateinit var app: BotovaApp
@@ -101,6 +102,7 @@ class MainActivity : Activity() {
     private var stagedVisualUploadFile: File? = null
     private var pendingFilePromptResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
     private var pendingFilePromptObj: GeckoSession.PromptDelegate.FilePrompt? = null
+    private var pendingAndroidPermCallback: GeckoSession.PermissionDelegate.Callback? = null
     private var lastChromeIconKey: String = ""
 
     @Suppress("DEPRECATION")
@@ -199,13 +201,11 @@ class MainActivity : Activity() {
         app.adBlockSync.syncIfDue(force = false)
         attachActiveTab(forceResume = true, animateKind = "none")
         homeManager.refresh(forceRebuild = false)
-        homeManager.startClockUpdates()
         homeManager.refreshStatsAndClock()
     }
 
     override fun onPause() {
         super.onPause()
-        homeManager.stopClockUpdates()
         captureActiveThumbnail()
         app.tabManager.persistTabs()
         try {
@@ -1048,7 +1048,11 @@ class MainActivity : Activity() {
         reloadBtn = barIconButton("reload", UiKit.TEXT_PRIMARY,
             onClick = {
                 val tab = app.tabManager.getActiveTab() ?: return@barIconButton
-                if (tab.isHome) homeManager.refresh(forceRebuild = true) else tab.session?.reload()
+                when {
+                    tab.isHome -> homeManager.refresh(forceRebuild = true)
+                    tab.isLoading -> tab.session?.stop()
+                    else -> tab.session?.reload()
+                }
             },
             onLongRemove = {
                 app.prefs.showBarReloadBtn = false
@@ -1129,6 +1133,13 @@ class MainActivity : Activity() {
         bar.addView(newTabBtn)
         bar.addView(tabCountBtn)
         bar.addView(menuBtn)
+        UiKit.setA11yLabel(backBtn, "Go back")
+        UiKit.setA11yLabel(hideBarBtn, "Hide address bar")
+        UiKit.setA11yLabel(homeBtn, "Home")
+        UiKit.setA11yLabel(bookmarkBtn, "Bookmark page")
+        UiKit.setA11yLabel(devToolsBtn, "Developer tools")
+        UiKit.setA11yLabel(newTabBtn, "New tab")
+        UiKit.setA11yLabel(menuBtn, "Browser menu")
         return bar
     }
 
@@ -1366,6 +1377,8 @@ class MainActivity : Activity() {
     private fun buildErrorPageDataUri(failedUrl: String, errorCode: Int): String {
         val safeUrl = TextUtils.htmlEncode(failedUrl)
         val reason = TextUtils.htmlEncode(errorReasonLabel(errorCode))
+        val guidance = TextUtils.htmlEncode(BrowserUiLabels.errorGuidance(errorCode))
+        val accentHex = String.format("#%06X", 0xFFFFFF and app.prefs.accent.hex)
         val bg = if (UiKit.isLightMode) "#F3F4F8" else "#0D0F14"
         val cardBg = if (UiKit.isLightMode) "#FFFFFF" else "#161923"
         val txt = if (UiKit.isLightMode) "#111622" else "#E6E9F0"
@@ -1374,17 +1387,35 @@ class MainActivity : Activity() {
             <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
             <style>
             body{margin:0;background:$bg;color:$txt;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}
-            .card{max-width:400px;width:100%;background:$cardBg;border:1px solid rgba(128,128,128,0.18);border-radius:16px;padding:24px}
+            .card{max-width:420px;width:100%;background:$cardBg;border:1px solid rgba(128,128,128,0.2);border-radius:16px;padding:24px}
             h2{margin:0 0 8px;font-size:19px;color:#E11D48}
-            p{margin:0 0 16px;color:$sub;font-size:13.5px;line-height:1.5;word-break:break-word}
-            a.btn{display:inline-block;background:#6366F1;color:#FFFFFF;font-weight:600;text-decoration:none;padding:9px 18px;border-radius:10px;font-size:13.5px}
-            </style></head><body><div class="card">
+            p{margin:0 0 12px;color:$sub;font-size:14px;line-height:1.55;word-break:break-word}
+            .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+            a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;background:$accentHex;color:#FFFFFF;font-weight:600;text-decoration:none;padding:0 18px;border-radius:10px;font-size:14px}
+            a.btn-sec{background:transparent;color:$txt;border:1px solid rgba(128,128,128,0.35)}
+            </style></head><body><div class="card" role="alert">
             <h2>$reason</h2>
-            <p>Unable to reach <b>$safeUrl</b></p>
-            <a class="btn" href="$safeUrl">Try again</a>
+            <p>$guidance</p>
+            <p>Address: <b>$safeUrl</b></p>
+            <div class="actions">
+              <a class="btn" href="$safeUrl">Try again</a>
+              <a class="btn btn-sec" href="javascript:history.back()">Go back</a>
+            </div>
             </div></body></html>
         """.trimIndent()
         return "data:text/html;charset=utf-8," + Uri.encode(html)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_GECKO_ANDROID_PERMS) {
+            val cb = pendingAndroidPermCallback
+            pendingAndroidPermCallback = null
+            if (cb != null) {
+                val allGranted = grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+                if (allGranted) cb.grant() else cb.reject()
+            }
+        }
     }
 
     private fun bindSessionDelegates(tab: TabItem, session: GeckoSession) {
@@ -1421,6 +1452,325 @@ class MainActivity : Activity() {
                     res.complete(prompt.dismiss())
                 }
                 return res
+            }
+
+            override fun onSelectIdentityCredentialProvider(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.IdentityCredential.ProviderSelectorPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val providers = prompt.providers
+                if (providers.isNullOrEmpty() || isFinishing || isDestroyed) {
+                    res.complete(prompt.dismiss())
+                    return res
+                }
+                runOnUiThread {
+                    val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+                    fun finishWith(r: GeckoSession.PromptDelegate.PromptResponse) {
+                        if (completed.compareAndSet(false, true)) res.complete(r)
+                    }
+                    val siteHost = extractHost(tab.url).ifBlank { "this website" }
+                    val box = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+                    box.addView(UiKit.label(this@MainActivity, "$siteHost wants to sign you in using an identity provider:", 12f, UiKit.TEXT_SECONDARY))
+                    box.addView(UiKit.spacer(this@MainActivity, 10))
+                    var dialogRef: android.app.Dialog? = null
+                    providers.forEach { p ->
+                        val title = p.name.ifBlank { p.domain.ifBlank { "Identity provider" } }.take(80)
+                        val domain = p.domain.take(120)
+                        val row = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = UiKit.roundedBg(this@MainActivity, UiKit.BG_CARD, 12, UiKit.BORDER_SUBTLE, 1)
+                            setPadding(UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 10))
+                            setOnClickListener {
+                                finishWith(prompt.confirm(p.id))
+                                dialogRef?.dismiss()
+                            }
+                        }
+                        row.addView(UiKit.label(this@MainActivity, title, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+                        if (domain.isNotBlank()) {
+                            row.addView(UiKit.label(this@MainActivity, domain, 11.5f, UiKit.TEXT_MUTED))
+                        }
+                        box.addView(row)
+                        box.addView(UiKit.spacer(this@MainActivity, 8))
+                    }
+                    val scroll = android.widget.ScrollView(this@MainActivity).apply { addView(box) }
+                    dialogRef = UiKit.showModalDialog(
+                        context = this@MainActivity,
+                        title = "Choose sign-in provider",
+                        content = scroll,
+                        positiveText = "Cancel",
+                        accentColor = app.prefs.accent.hex,
+                        onPositive = { finishWith(prompt.dismiss()) }
+                    )
+                    dialogRef.setOnDismissListener { finishWith(prompt.dismiss()) }
+                }
+                return res
+            }
+
+            override fun onSelectIdentityCredentialAccount(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.IdentityCredential.AccountSelectorPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val accounts = prompt.accounts
+                if (accounts.isNullOrEmpty() || isFinishing || isDestroyed) {
+                    res.complete(prompt.dismiss())
+                    return res
+                }
+                runOnUiThread {
+                    val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+                    fun finishWith(r: GeckoSession.PromptDelegate.PromptResponse) {
+                        if (completed.compareAndSet(false, true)) res.complete(r)
+                    }
+                    val providerLabel = prompt.provider.name.ifBlank { prompt.provider.domain.ifBlank { "identity provider" } }.take(80)
+                    val siteHost = extractHost(tab.url).ifBlank { "this website" }
+                    val box = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+                    box.addView(UiKit.label(this@MainActivity, "Sign in to $siteHost with $providerLabel:", 12f, UiKit.TEXT_SECONDARY))
+                    box.addView(UiKit.spacer(this@MainActivity, 10))
+                    var dialogRef: android.app.Dialog? = null
+                    accounts.forEach { acc ->
+                        val displayName = acc.name.ifBlank { acc.email.ifBlank { "Account" } }.take(80)
+                        val email = acc.email.take(120)
+                        val row = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = UiKit.roundedBg(this@MainActivity, UiKit.BG_CARD, 12, UiKit.BORDER_SUBTLE, 1)
+                            setPadding(UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 10))
+                            setOnClickListener {
+                                finishWith(prompt.confirm(acc.id))
+                                dialogRef?.dismiss()
+                            }
+                        }
+                        row.addView(UiKit.label(this@MainActivity, displayName, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+                        if (email.isNotBlank() && email != displayName) {
+                            row.addView(UiKit.label(this@MainActivity, email, 11.5f, UiKit.TEXT_MUTED))
+                        }
+                        box.addView(row)
+                        box.addView(UiKit.spacer(this@MainActivity, 8))
+                    }
+                    val scroll = android.widget.ScrollView(this@MainActivity).apply { addView(box) }
+                    dialogRef = UiKit.showModalDialog(
+                        context = this@MainActivity,
+                        title = "Choose an account",
+                        content = scroll,
+                        positiveText = "Cancel",
+                        accentColor = app.prefs.accent.hex,
+                        onPositive = { finishWith(prompt.dismiss()) }
+                    )
+                    dialogRef.setOnDismissListener { finishWith(prompt.dismiss()) }
+                }
+                return res
+            }
+
+            override fun onShowPrivacyPolicyIdentityCredential(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.IdentityCredential.PrivacyPolicyPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                if (isFinishing || isDestroyed) {
+                    res.complete(prompt.confirm(false))
+                    return res
+                }
+                runOnUiThread {
+                    val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+                    fun finishWith(allow: Boolean) {
+                        if (completed.compareAndSet(false, true)) res.complete(prompt.confirm(allow))
+                    }
+                    val host = prompt.host.ifBlank { extractHost(tab.url) }.ifBlank { "This website" }.take(120)
+                    val providerDomain = prompt.providerDomain.ifBlank { "your identity provider" }.take(120)
+                    val box = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+                    box.addView(UiKit.label(this@MainActivity, "To continue signing in, $providerDomain will share your account details with $host.", 12.5f, UiKit.TEXT_SECONDARY))
+                    val pp = prompt.privacyPolicyUrl.takeIf { it.startsWith("https://") }
+                    val tos = prompt.termsOfServiceUrl.takeIf { it.startsWith("https://") }
+                    if (pp != null) {
+                        box.addView(UiKit.spacer(this@MainActivity, 8))
+                        box.addView(UiKit.label(this@MainActivity, "Privacy policy: $pp", 11.5f, app.prefs.accent.hex).apply {
+                            setOnClickListener { app.tabManager.createTab(url = pp, isPrivate = tab.isPrivate, select = true, delegateBinder = ::bindSessionDelegates) }
+                        })
+                    }
+                    if (tos != null) {
+                        box.addView(UiKit.spacer(this@MainActivity, 6))
+                        box.addView(UiKit.label(this@MainActivity, "Terms of service: $tos", 11.5f, app.prefs.accent.hex).apply {
+                            setOnClickListener { app.tabManager.createTab(url = tos, isPrivate = tab.isPrivate, select = true, delegateBinder = ::bindSessionDelegates) }
+                        })
+                    }
+                    val dialog = UiKit.showModalDialog(
+                        context = this@MainActivity,
+                        title = "Continue signing in?",
+                        content = box,
+                        positiveText = "Continue",
+                        negativeText = "Cancel",
+                        accentColor = app.prefs.accent.hex,
+                        onPositive = { finishWith(true) }
+                    )
+                    dialog.setOnDismissListener { finishWith(false) }
+                }
+                return res
+            }
+        }
+
+        session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onAndroidPermissionsRequest(
+                session: GeckoSession,
+                permissions: Array<out String>?,
+                callback: GeckoSession.PermissionDelegate.Callback
+            ) {
+                if (permissions.isNullOrEmpty() || isFinishing || isDestroyed) {
+                    callback.reject()
+                    return
+                }
+                val missing = permissions.filter {
+                    androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity, it) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                }
+                if (missing.isEmpty()) {
+                    callback.grant()
+                    return
+                }
+                pendingAndroidPermCallback?.reject()
+                pendingAndroidPermCallback = callback
+                requestPermissions(missing.toTypedArray(), REQ_GECKO_ANDROID_PERMS)
+            }
+
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission
+            ): GeckoResult<Int> {
+                if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE) {
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                }
+                val label = SitePermissionStore.permissionLabel(perm.permission)
+                val origin = SitePermissionStore.normalizeOrigin(perm.uri)
+                if (label == null || origin == null || isFinishing || isDestroyed) {
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                }
+                if (!perm.privateMode) {
+                    app.prefs.sitePermissions.getDecision(origin, perm.permission)?.let { saved ->
+                        return GeckoResult.fromValue(
+                            if (saved) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                            else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                        )
+                    }
+                }
+                val res = GeckoResult<Int>()
+                runOnUiThread {
+                    val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+                    fun finishWith(allow: Boolean, remember: Boolean) {
+                        if (completed.compareAndSet(false, true)) {
+                            if (remember && !perm.privateMode) {
+                                app.prefs.sitePermissions.saveDecision(origin, perm.permission, allow, perm.privateMode)
+                            }
+                            res.complete(
+                                if (allow) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                            )
+                        }
+                    }
+                    val box = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+                    box.addView(UiKit.label(this@MainActivity, "$origin wants access to $label.", 12.5f, UiKit.TEXT_SECONDARY))
+                    val rememberCheck = android.widget.CheckBox(this@MainActivity).apply {
+                        text = "Remember for this site"
+                        isChecked = !perm.privateMode
+                        setTextColor(UiKit.TEXT_PRIMARY)
+                        textSize = 12f
+                    }
+                    if (!perm.privateMode) {
+                        box.addView(UiKit.spacer(this@MainActivity, 10))
+                        box.addView(rememberCheck)
+                    }
+                    val dialog = UiKit.showModalDialog(
+                        context = this@MainActivity,
+                        title = "Allow $label?",
+                        content = box,
+                        positiveText = "Allow",
+                        negativeText = "Deny",
+                        accentColor = app.prefs.accent.hex,
+                        onPositive = { finishWith(true, rememberCheck.isChecked) },
+                        onNegative = { finishWith(false, rememberCheck.isChecked) }
+                    )
+                    dialog.setOnDismissListener { finishWith(false, false) }
+                }
+                return res
+            }
+
+            override fun onMediaPermissionRequest(
+                session: GeckoSession,
+                uri: String,
+                video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                callback: GeckoSession.PermissionDelegate.MediaCallback
+            ) {
+                val origin = SitePermissionStore.normalizeOrigin(uri)
+                val wantsVideo = !video.isNullOrEmpty()
+                val wantsAudio = !audio.isNullOrEmpty()
+                if (origin == null || (!wantsVideo && !wantsAudio) || isFinishing || isDestroyed) {
+                    callback.reject()
+                    return
+                }
+                val isPriv = tab.isPrivate
+                val savedVideo = if (!isPriv && wantsVideo) app.prefs.sitePermissions.getDecision(origin, SitePermissionStore.PERMISSION_MEDIA_CAMERA) else null
+                val savedAudio = if (!isPriv && wantsAudio) app.prefs.sitePermissions.getDecision(origin, SitePermissionStore.PERMISSION_MEDIA_MICROPHONE) else null
+                if (!isPriv) {
+                    val videoDenied = wantsVideo && savedVideo == false
+                    val audioDenied = wantsAudio && savedAudio == false
+                    if (videoDenied || audioDenied) {
+                        callback.reject()
+                        return
+                    }
+                    val videoReady = !wantsVideo || savedVideo == true
+                    val audioReady = !wantsAudio || savedAudio == true
+                    if (videoReady && audioReady) {
+                        callback.grant(video?.firstOrNull(), audio?.firstOrNull())
+                        return
+                    }
+                }
+                val capability = when {
+                    wantsVideo && wantsAudio -> "Camera and Microphone"
+                    wantsVideo -> "Camera"
+                    else -> "Microphone"
+                }
+                runOnUiThread {
+                    val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+                    fun finishWith(allow: Boolean, remember: Boolean) {
+                        if (completed.compareAndSet(false, true)) {
+                            if (remember && !isPriv) {
+                                if (wantsVideo) {
+                                    app.prefs.sitePermissions.saveDecision(origin, SitePermissionStore.PERMISSION_MEDIA_CAMERA, allow, isPriv)
+                                }
+                                if (wantsAudio) {
+                                    app.prefs.sitePermissions.saveDecision(origin, SitePermissionStore.PERMISSION_MEDIA_MICROPHONE, allow, isPriv)
+                                }
+                            }
+                            if (allow) {
+                                callback.grant(video?.firstOrNull(), audio?.firstOrNull())
+                            } else {
+                                callback.reject()
+                            }
+                        }
+                    }
+                    val box = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+                    box.addView(UiKit.label(this@MainActivity, "$origin is requesting access to your $capability.", 12.5f, UiKit.TEXT_SECONDARY))
+                    val rememberCheck = android.widget.CheckBox(this@MainActivity).apply {
+                        text = "Remember for this site"
+                        isChecked = !isPriv
+                        setTextColor(UiKit.TEXT_PRIMARY)
+                        textSize = 12f
+                    }
+                    if (!isPriv) {
+                        box.addView(UiKit.spacer(this@MainActivity, 10))
+                        box.addView(rememberCheck)
+                    }
+                    val dialog = UiKit.showModalDialog(
+                        context = this@MainActivity,
+                        title = "Allow $capability?",
+                        content = box,
+                        positiveText = "Allow",
+                        negativeText = "Deny",
+                        accentColor = app.prefs.accent.hex,
+                        onPositive = { finishWith(true, rememberCheck.isChecked) },
+                        onNegative = { finishWith(false, rememberCheck.isChecked) }
+                    )
+                    dialog.setOnDismissListener { finishWith(false, false) }
+                }
             }
         }
 
@@ -1794,12 +2144,12 @@ class MainActivity : Activity() {
             try { tab?.session?.setActive(false) } catch (_: Exception) {}
             AnimKit.animateHomeVisibility(homeOverlay, showHome = true)
         } else {
-            try { tab?.session?.setActive(true) } catch (_: Exception) {}
+            try { tab.session?.setActive(true) } catch (_: Exception) {}
             AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
         }
 
         if (!urlInput.isFocused) {
-            val desiredUrl = if (isHome) "" else tab?.url ?: ""
+            val desiredUrl = if (isHome) "" else tab.url
             if (urlInput.text.toString() != desiredUrl) {
                 urlInput.setText(desiredUrl)
             }
@@ -1815,16 +2165,23 @@ class MainActivity : Activity() {
         val isBookmarked = tab != null && tab.url.startsWith("http") && app.prefs.isBookmarked(tab.url)
         val isDevOpen = devToolsSheet.root.visibility == View.VISIBLE
         val isPriv = tab?.isPrivate == true
+        val isLoadingNow = tab?.isLoading == true && !isHome
+        urlInput.hint = BrowserUiLabels.addressBarHint(app.prefs.searchEngine.label, isPriv)
+        val hostNow = extractHost(tab?.url ?: "")
+        val pausedNow = hostNow.isNotEmpty() && app.prefs.getPausedHosts().contains(hostNow.lowercase())
+        UiKit.setA11yLabel(shieldIconView, BrowserUiLabels.shieldAccessibilityLabel(tab?.url, app.prefs.adBlockEnabled, pausedNow))
+        UiKit.setA11yLabel(reloadBtn, if (isLoadingNow) "Stop loading" else "Reload page")
+        UiKit.setA11yLabel(tabCountBtn, "${app.tabManager.tabs.size} open tabs. Tap to switch tabs")
         if (isPriv) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
-        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|${app.prefs.adBlockEnabled}|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv"
+        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|${app.prefs.adBlockEnabled}|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv|$isLoadingNow"
         if (iconKey != lastChromeIconKey) {
             lastChromeIconKey = iconKey
             backBtn.setImageDrawable(UiKit.iconDrawable("back", UiKit.TEXT_SECONDARY))
-            reloadBtn.setImageDrawable(UiKit.iconDrawable("reload", UiKit.TEXT_PRIMARY))
+            reloadBtn.setImageDrawable(UiKit.iconDrawable(if (isLoadingNow) "close" else "reload", UiKit.TEXT_PRIMARY))
             homeBtn.setImageDrawable(UiKit.iconDrawable("home", UiKit.TEXT_PRIMARY))
             newTabBtn.setImageDrawable(UiKit.iconDrawable("plus", UiKit.TEXT_PRIMARY))
             menuBtn.setImageDrawable(UiKit.iconDrawable("menu", UiKit.TEXT_PRIMARY))
@@ -1872,7 +2229,7 @@ class MainActivity : Activity() {
         }
         SlideNotice.show(
             this,
-            if (enabled) "Adult filter & SafeSearch enabled" else "Adult filter & SafeSearch disabled",
+            if (enabled) "Adult-content filter enabled" else "Adult-content filter disabled",
             "filter"
         )
     }
@@ -1992,7 +2349,29 @@ class MainActivity : Activity() {
             group.addView(row)
         }
 
+        val connText = BrowserUiLabels.connectionStatusLabel(url)
+        group.addView(UiKit.label(this, connText, 11.5f, UiKit.TEXT_SECONDARY).apply {
+            setPadding(UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 8))
+        })
         if (host.isNotEmpty()) {
+            val origin = SitePermissionStore.normalizeOrigin(url)
+            val savedSitePerms = origin?.let { app.prefs.sitePermissions.listAll()[it] }
+            if (!savedSitePerms.isNullOrEmpty()) {
+                savedSitePerms.forEach { (permType, allowed) ->
+                    val permLabel = SitePermissionStore.permissionLabel(permType) ?: "Permission"
+                    val stateLabel = if (allowed) "Allowed" else "Denied"
+                    addItem("lock", "$permLabel: $stateLabel (tap to reset)") {
+                        app.prefs.sitePermissions.clearPermission(url, permType)
+                        SlideNotice.show(this, "Reset $permLabel permission for $host", "check")
+                    }
+                }
+                if (savedSitePerms.size > 1) {
+                    addItem("lock", "Reset all ${savedSitePerms.size} saved site permissions") {
+                        app.prefs.sitePermissions.clearOrigin(url)
+                        SlideNotice.show(this, "All site permissions reset for $host", "check")
+                    }
+                }
+            }
             addItem("shield", if (isPaused) "Resume shield on $host" else "Pause shield on $host") {
                 app.prefs.setHostPaused(host, !isPaused)
                 app.shieldBridge.pushConfig()
@@ -2009,7 +2388,7 @@ class MainActivity : Activity() {
                 if (tab != null) goHome(tab)
             }
         }
-        addItem("lock", "Google sign-in blocker: ${if (app.prefs.blockGoogleSso) "On" else "Off"}") {
+        addItem("lock", "Google sign-in prompt blocker: ${if (app.prefs.blockGoogleSso) "On" else "Off"}") {
             app.prefs.blockGoogleSso = !app.prefs.blockGoogleSso
             app.shieldBridge.pushConfig()
             SlideNotice.show(this, if (app.prefs.blockGoogleSso) "Sign-in prompts blocked" else "Sign-in prompts allowed", "shield")
@@ -2118,6 +2497,7 @@ class MainActivity : Activity() {
 
     private fun showSavePasswordPrompt(url: String, title: String, username: String, password: String) {
         if (isFinishing || isDestroyed || !app.prefs.passwordAutoSaveEnabled) return
+        if (!app.passwordManager.isAccessAllowed() || app.passwordManager.vaultHealth != VaultHealth.HEALTHY) return
         val host = extractHost(url).ifBlank { url }
         val existing = app.passwordManager.search(host).firstOrNull {
             it.host.equals(host, ignoreCase = true) &&

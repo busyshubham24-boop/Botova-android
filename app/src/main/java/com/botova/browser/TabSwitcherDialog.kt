@@ -17,6 +17,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 /**
  * 2-column visual Tab Grid with top-fitted page screenshots, Home wallpaper previews,
@@ -193,10 +195,20 @@ class TabSwitcherDialog(
         })
         root.addView(actions)
 
+        ViewCompat.setOnApplyWindowInsetsListener(scrim) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         scrim.addView(root)
         dialog.setContentView(scrim)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        dialog.setOnShowListener { SlideNotice.bindDialogWindow(dialog.window) }
+        dialog.setOnShowListener {
+            SlideNotice.bindDialogWindow(dialog.window)
+            ViewCompat.requestApplyInsets(scrim)
+        }
         dialog.setOnDismissListener { SlideNotice.unbindDialogWindow(dialog.window) }
         dialog.show()
         if (savedPos != null) {
@@ -256,8 +268,10 @@ class TabSwitcherDialog(
             else -> UiKit.BORDER_LIGHT
         }
 
+        val cardTitleText = tab.title.ifBlank { if (tab.isHome) "Home" else "Tab" }
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            contentDescription = (if (tab.isPrivate) "Private tab: " else "Tab: ") + cardTitleText + (if (tab.isHibernated) " (sleeping)" else "")
             background = UiKit.roundedBg(context, UiKit.BG_CARD, 14, borderColor, if (isActive) 2 else 1)
             setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
             setOnClickListener {
@@ -292,8 +306,9 @@ class TabSwitcherDialog(
         }
         val closeBtn = ImageView(context).apply {
             setImageDrawable(UiKit.iconDrawable("close", UiKit.TEXT_SECONDARY))
-            setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
-            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 22), UiKit.dp(context, 22))
+            contentDescription = "Close tab: $cardTitleText"
+            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7), UiKit.dp(context, 7))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32))
             setOnClickListener {
                 // Animate card removal and switch active tab without closing the tab display
                 isEnabled = false
@@ -315,6 +330,23 @@ class TabSwitcherDialog(
 
         val thumb = tab.thumbnail
         when {
+            tab.isPrivate && !tab.isHome -> {
+                val privCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                }
+                privCol.addView(ImageView(context).apply {
+                    setImageDrawable(UiKit.iconDrawable("incognito", UiKit.COLOR_WARN))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
+                })
+                privCol.addView(UiKit.spacer(context, 6))
+                privCol.addView(UiKit.label(context, "Private preview hidden", 10.5f, UiKit.TEXT_SECONDARY, bold = true))
+                if (host.isNotEmpty()) {
+                    privCol.addView(UiKit.label(context, host, 9.5f, UiKit.TEXT_MUTED))
+                }
+                previewFrame.addView(privCol)
+            }
             !tab.isHome && thumb != null && !thumb.isRecycled -> {
                 previewFrame.addView(createTopCropPreview(thumb))
                 if (host.isNotEmpty()) {
@@ -405,6 +437,26 @@ class TabSwitcherDialog(
             }
         }
 
+        val stateBadgeText = BrowserUiLabels.tabStateBadge(isActive, tab.isPrivate, tab.isHibernated)
+        if (stateBadgeText != null) {
+            val badgeColor = when {
+                tab.isPrivate -> UiKit.COLOR_WARN
+                tab.isHibernated -> UiKit.TEXT_SECONDARY
+                else -> accent
+            }
+            val statePill = UiKit.label(context, stateBadgeText, 8.5f, Color.WHITE, bold = true).apply {
+                background = UiKit.roundedBg(context, badgeColor, 6)
+                setPadding(UiKit.dp(context, 6), UiKit.dp(context, 2), UiKit.dp(context, 6), UiKit.dp(context, 2))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.END
+                ).apply {
+                    setMargins(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), 0)
+                }
+            }
+            previewFrame.addView(statePill)
+        }
         card.addView(previewFrame)
         return card
     }

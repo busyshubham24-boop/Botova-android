@@ -156,6 +156,8 @@ enum class SearchEngine(val id: String, val label: String, val queryUrl: String)
     ECOSIA("ecosia", "Ecosia", "https://www.ecosia.org/search?q="),
     QWANT("qwant", "Qwant", "https://www.qwant.com/?q="),
     KAGI("kagi", "Kagi", "https://kagi.com/search?q="),
+    MOJEEK("mojeek", "Mojeek", "https://www.mojeek.com/search?q="),
+    YAHOO("yahoo", "Yahoo", "https://search.yahoo.com/search?p="),
     CUSTOM("custom", "Custom", "");
 
     companion object {
@@ -199,6 +201,18 @@ class PrefsManager(private val appContext: Context) {
     private val prefs: SharedPreferences =
         appContext.applicationContext.getSharedPreferences("botova_prefs_v2", Context.MODE_PRIVATE)
 
+    init {
+        // Earlier builds enabled the Google sign-in blocker and password-form capture by default.
+        // Turn both off once during upgrade; users can explicitly opt back in from Settings.
+        if (!prefs.getBoolean("compatibility_privacy_migration_2026_12", false)) {
+            prefs.edit()
+                .putBoolean("block_google_sso", false)
+                .putBoolean("password_auto_save", false)
+                .putBoolean("compatibility_privacy_migration_2026_12", true)
+                .apply()
+        }
+    }
+
     companion object {
         const val WIDGET_CLOCK = "clock"
         const val WIDGET_STATS = "stats"
@@ -240,7 +254,7 @@ class PrefsManager(private val appContext: Context) {
             BrowserPreset(
                 id = "family",
                 title = "Safe & filtered",
-                subtitle = "Blocks adult websites and turns on SafeSearch.",
+                subtitle = "Blocks known adult domains and enables provider SafeSearch where supported.",
                 iconKind = "filter",
                 tags = listOf("Adult filter", "SafeSearch", "HTTPS only")
             )
@@ -271,7 +285,7 @@ class PrefsManager(private val appContext: Context) {
         when (presetId) {
             "privacy" -> {
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -285,7 +299,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "developer" -> {
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = false
                 autoHibernateTabs = false
@@ -300,7 +314,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "reading" -> {
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -316,7 +330,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "family" -> {
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -330,7 +344,7 @@ class PrefsManager(private val appContext: Context) {
             }
             else -> { // everyday
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -353,7 +367,7 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putBoolean("ad_block", v).apply()
 
     var blockGoogleSso: Boolean
-        get() = prefs.getBoolean("block_google_sso", true)
+        get() = prefs.getBoolean("block_google_sso", false)
         set(v) = prefs.edit().putBoolean("block_google_sso", v).apply()
 
     var stripTrackingParams: Boolean
@@ -1131,13 +1145,7 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putString("custom_search_url", v.trim()).apply()
 
     fun resolveSearchUrl(encodedQuery: String): String {
-        val eng = searchEngine
-        val base = if (eng == SearchEngine.CUSTOM) {
-            customSearchUrl.ifBlank { SearchEngine.GOOGLE.queryUrl }
-        } else {
-            eng.queryUrl
-        }
-        val url = if (base.contains("%s")) base.replace("%s", encodedQuery) else base + encodedQuery
+        val url = SearchUrlBuilder.resolve(searchEngine, customSearchUrl, encodedQuery)
         return if (nsfwFilterEnabled) NsfwFilter.enforceSafeSearch(url) else url
     }
 
@@ -1337,7 +1345,7 @@ class PrefsManager(private val appContext: Context) {
 
     // ==================== MENU EDITOR, HOME ELEMENTS & PASSWORD CAPTURE ====================
     var passwordAutoSaveEnabled: Boolean
-        get() = prefs.getBoolean("password_auto_save", true)
+        get() = prefs.getBoolean("password_auto_save", false)
         set(v) = prefs.edit().putBoolean("password_auto_save", v).apply()
 
     var homeMediaPlayerEnabled: Boolean
@@ -1384,98 +1392,5 @@ class PrefsManager(private val appContext: Context) {
         get() = NotificationOrigin.fromId(prefs.getString("notif_origin", NotificationOrigin.SLIDE_RIGHT.id))
         set(v) = prefs.edit().putString("notif_origin", v.id).apply()
 
-    // ==================== FULL SETTINGS CUSTOMIZATION (TITLES, TABS & SECTIONS) ====================
-    var settingsWindowTitle: String
-        get() = prefs.getString("settings_window_title", "Settings")?.takeIf { it.isNotBlank() } ?: "Settings"
-        set(v) = prefs.edit().putString("settings_window_title", v.trim().ifBlank { "Settings" }).apply()
-
-    fun getSettingsTabOrder(): List<Int> {
-        val defaults = listOf(0, 1, 2, 3, 4, 5)
-        val raw = prefs.getString("settings_tab_order", null) ?: return defaults
-        val parsed = raw.split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..5 }.distinct()
-        return parsed + defaults.filter { it !in parsed }
-    }
-
-    fun setSettingsTabOrder(order: List<Int>) {
-        val defaults = listOf(0, 1, 2, 3, 4, 5)
-        val normalized = order.filter { it in 0..5 }.distinct() + defaults.filter { it !in order }
-        prefs.edit().putString("settings_tab_order", normalized.joinToString(",")).apply()
-    }
-
-    fun getHiddenSettingsTabs(): MutableSet<Int> {
-        val raw = prefs.getString("settings_hidden_tabs", null) ?: return mutableSetOf()
-        return raw.split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..5 }.toMutableSet()
-    }
-
-    fun isSettingsTabHidden(tabId: Int): Boolean = getHiddenSettingsTabs().contains(tabId)
-
-    fun setSettingsTabHidden(tabId: Int, hidden: Boolean): Boolean {
-        val set = getHiddenSettingsTabs()
-        if (hidden) {
-            if (set.size >= 5 && tabId !in set) return false // Always keep at least 1 tab visible
-            set.add(tabId)
-        } else {
-            set.remove(tabId)
-        }
-        prefs.edit().putString("settings_hidden_tabs", set.joinToString(",")).apply()
-        return true
-    }
-
-    fun getCustomTabTitle(tabId: Int, defaultTitle: String): String {
-        val raw = prefs.getString("settings_custom_tab_titles", "{}") ?: "{}"
-        return try {
-            JSONObject(raw).optString(tabId.toString(), "").takeIf { it.isNotBlank() } ?: defaultTitle
-        } catch (_: Exception) {
-            defaultTitle
-        }
-    }
-
-    fun setCustomTabTitle(tabId: Int, title: String) {
-        val raw = prefs.getString("settings_custom_tab_titles", "{}") ?: "{}"
-        val obj = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
-        val clean = title.trim()
-        if (clean.isBlank()) obj.remove(tabId.toString()) else obj.put(tabId.toString(), clean)
-        prefs.edit().putString("settings_custom_tab_titles", obj.toString()).apply()
-    }
-
-    fun getCustomSectionTitle(sectionKey: String, defaultTitle: String): String {
-        val raw = prefs.getString("settings_custom_section_titles", "{}") ?: "{}"
-        return try {
-            JSONObject(raw).optString(sectionKey, "").takeIf { it.isNotBlank() } ?: defaultTitle
-        } catch (_: Exception) {
-            defaultTitle
-        }
-    }
-
-    fun setCustomSectionTitle(sectionKey: String, title: String) {
-        val raw = prefs.getString("settings_custom_section_titles", "{}") ?: "{}"
-        val obj = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
-        val clean = title.trim()
-        if (clean.isBlank()) obj.remove(sectionKey) else obj.put(sectionKey, clean)
-        prefs.edit().putString("settings_custom_section_titles", obj.toString()).apply()
-    }
-
-    fun getHiddenSettingsSections(): MutableSet<String> {
-        val raw = prefs.getString("settings_hidden_sections", null) ?: return mutableSetOf()
-        return raw.split(",").filter { it.isNotBlank() }.toMutableSet()
-    }
-
-    fun isSettingsSectionHidden(sectionKey: String): Boolean = getHiddenSettingsSections().contains(sectionKey)
-
-    fun setSettingsSectionHidden(sectionKey: String, hidden: Boolean) {
-        val set = getHiddenSettingsSections()
-        if (hidden) set.add(sectionKey) else set.remove(sectionKey)
-        prefs.edit().putString("settings_hidden_sections", set.joinToString(",")).apply()
-    }
-
-    fun resetSettingsCustomization() {
-        prefs.edit()
-            .remove("settings_window_title")
-            .remove("settings_tab_order")
-            .remove("settings_hidden_tabs")
-            .remove("settings_custom_tab_titles")
-            .remove("settings_custom_section_titles")
-            .remove("settings_hidden_sections")
-            .apply()
-    }
+    val sitePermissions: SitePermissionStore by lazy { SitePermissionStore(prefs) }
 }
