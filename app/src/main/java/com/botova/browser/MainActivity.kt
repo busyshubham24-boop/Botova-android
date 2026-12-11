@@ -127,6 +127,11 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashView ->
+                splashView.remove()
+            }
+        }
         super.onCreate(savedInstanceState)
         app = BotovaApp.instance
         UiKit.syncTheme(this, app.prefs)
@@ -140,6 +145,9 @@ class MainActivity : Activity() {
         }
 
         buildUi()
+        if (savedInstanceState == null) {
+            AnimKit.animateColdStartReveal(rootLayout)
+        }
         applySystemBarColors()
         wireInsets()
         applyImmersiveMode()

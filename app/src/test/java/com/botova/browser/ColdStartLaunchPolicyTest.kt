@@ -66,4 +66,11 @@ class ColdStartLaunchPolicyTest {
         assertEquals(0L, ColdStartLaunchPolicy.postFrameWarmupDelayMs(isHome = false))
         assertTrue(ColdStartLaunchPolicy.postFrameWarmupDelayMs(isHome = true) >= 500L)
     }
+
+    @Test
+    fun coldStartRevealIsFastAndNeverStartsOpaqueBlack() {
+        assertTrue(AnimKit.COLD_START_REVEAL_DURATION_MS in 100L..180L)
+        assertTrue(AnimKit.COLD_START_START_ALPHA >= 0.85f)
+        assertTrue(AnimKit.COLD_START_START_SCALE >= 0.96f)
+    }
 }
