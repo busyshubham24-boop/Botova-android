@@ -39,6 +39,17 @@ data class RamSnapshot(
     val hibernatedTabs: Int
 )
 
+object ColdStartLaunchPolicy {
+    fun shouldDeferSessionCreation(isGeckoReady: Boolean, allowDeferredBoot: Boolean): Boolean =
+        allowDeferredBoot && !isGeckoReady
+
+    fun shouldShowGeckoView(isHome: Boolean, hasGeckoViewInstance: Boolean): Boolean =
+        !isHome && hasGeckoViewInstance
+
+    fun postFrameWarmupDelayMs(isHome: Boolean): Long =
+        if (isHome) 550L else 0L
+}
+
 class TabManager(
     private val runtimeProvider: () -> GeckoRuntime,
     private val prefs: PrefsManager
@@ -72,7 +83,11 @@ class TabManager(
         prefs.saveSessionTabs(records, activeIdx)
     }
 
-    fun restoreSavedTabs(openFreshTab: Boolean, delegateBinder: (TabItem, GeckoSession) -> Unit) {
+    fun restoreSavedTabs(
+        openFreshTab: Boolean,
+        delegateBinder: (TabItem, GeckoSession) -> Unit,
+        deferSession: Boolean = false
+    ) {
         val (rawSaved, rawActiveIdx) = prefs.getSavedSessionTabs()
         val (saved, savedActiveIdx) = SessionRestorePolicy.sanitizeRestoredTabs(rawSaved, rawActiveIdx)
         if (saved.isNotEmpty()) {
@@ -88,14 +103,14 @@ class TabManager(
                 )
             }
             if (openFreshTab) {
-                createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
+                createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder, deferSession = deferSession)
             } else {
                 val target = tabs.getOrNull(savedActiveIdx) ?: tabs.first()
-                selectTab(target.id, delegateBinder)
+                selectTab(target.id, delegateBinder, deferSession = deferSession)
             }
         } else {
             if (rawSaved.isNotEmpty()) prefs.clearSavedSessionTabs()
-            createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
+            createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder, deferSession = deferSession)
         }
     }
 
@@ -103,7 +118,8 @@ class TabManager(
         url: String = "",
         isPrivate: Boolean = false,
         select: Boolean = true,
-        delegateBinder: (TabItem, GeckoSession) -> Unit
+        delegateBinder: (TabItem, GeckoSession) -> Unit,
+        deferSession: Boolean = false
     ): TabItem {
         if (select && prefs.autoHibernateTabs) {
             hibernateBackgroundTabs(exceptId = null)
@@ -115,12 +131,12 @@ class TabManager(
             isPrivate = isPrivate,
             isHomePage = !hasUrl,
             isLoading = hasUrl,
-            isHibernated = !select && prefs.autoHibernateTabs
+            isHibernated = (!select && prefs.autoHibernateTabs) || (deferSession && hasUrl)
         )
         tabs.add(tab)
         if (select) {
             activeTabId = tab.id
-            if (hasUrl) {
+            if (hasUrl && !deferSession) {
                 ensureSession(tab, delegateBinder)
                 tab.session?.loadUri(url)
             }
@@ -129,7 +145,11 @@ class TabManager(
         return tab
     }
 
-    fun selectTab(tabId: String, delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem? {
+    fun selectTab(
+        tabId: String,
+        delegateBinder: (TabItem, GeckoSession) -> Unit,
+        deferSession: Boolean = false
+    ): TabItem? {
         val target = tabs.firstOrNull { it.id == tabId } ?: return null
         if (prefs.autoHibernateTabs) {
             hibernateBackgroundTabs(exceptId = tabId)
@@ -137,6 +157,14 @@ class TabManager(
         activeTabId = target.id
         val wasHibernatedOrCrashed = target.isHibernated || target.isCrashed || target.session == null
         target.isCrashed = false
+        if (deferSession) {
+            if (!target.isHomePage && target.url.isNotBlank()) {
+                target.isLoading = true
+                target.isHibernated = true
+            }
+            persistTabs()
+            return target
+        }
         ensureSession(target, delegateBinder)
         if (wasHibernatedOrCrashed && !target.isHomePage && target.url.isNotBlank()) {
             target.isLoading = true

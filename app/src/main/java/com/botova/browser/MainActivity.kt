@@ -74,6 +74,7 @@ class MainActivity : Activity() {
     private val geckoView: GeckoView
         get() = _geckoView ?: GeckoView(this).apply {
             visibility = View.GONE
+            coverUntilFirstPaint(UiKit.BG_BASE)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -129,9 +130,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         app = BotovaApp.instance
         UiKit.syncTheme(this, app.prefs)
-        if (app.prefs.wallpaper != WallpaperOption.CUSTOM) {
-            window.setBackgroundDrawableResource(app.prefs.wallpaper.drawableRes)
-        }
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(UiKit.BG_BASE))
         SlideNotice.bindActivityWindow(window)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -146,6 +145,10 @@ class MainActivity : Activity() {
         applyImmersiveMode()
         wireShieldCallbacks()
 
+        val deferColdStartSession = ColdStartLaunchPolicy.shouldDeferSessionCreation(
+            isGeckoReady = app.isGeckoReady(),
+            allowDeferredBoot = true
+        )
         val incomingUrl = intent?.dataString
         if (app.tabManager.tabs.isEmpty()) {
             if (!incomingUrl.isNullOrBlank()) {
@@ -153,12 +156,14 @@ class MainActivity : Activity() {
                     url = incomingUrl,
                     isPrivate = false,
                     select = true,
-                    delegateBinder = ::bindSessionDelegates
+                    delegateBinder = ::bindSessionDelegates,
+                    deferSession = deferColdStartSession
                 )
             } else {
                 app.tabManager.restoreSavedTabs(
                     openFreshTab = app.prefs.newTabOnRestart,
-                    delegateBinder = ::bindSessionDelegates
+                    delegateBinder = ::bindSessionDelegates,
+                    deferSession = deferColdStartSession
                 )
             }
         } else if (!incomingUrl.isNullOrBlank()) {
@@ -166,7 +171,8 @@ class MainActivity : Activity() {
                 url = incomingUrl,
                 isPrivate = false,
                 select = true,
-                delegateBinder = ::bindSessionDelegates
+                delegateBinder = ::bindSessionDelegates,
+                deferSession = deferColdStartSession
             )
         } else if (savedInstanceState == null && app.prefs.newTabOnRestart) {
             val active = app.tabManager.getActiveTab()
@@ -175,39 +181,45 @@ class MainActivity : Activity() {
                     url = "",
                     isPrivate = false,
                     select = true,
-                    delegateBinder = ::bindSessionDelegates
+                    delegateBinder = ::bindSessionDelegates,
+                    deferSession = deferColdStartSession
                 )
             }
         }
 
-        attachActiveTab(forceResume = true, animateKind = "none")
+        attachActiveTab(forceResume = true, animateKind = "none", allowDeferredBoot = deferColdStartSession)
         handleWidgetActionIntent(intent)
 
         if (!app.prefs.onboardingCompleted) {
             rootLayout.post { showOnboarding(isFirstRun = true) }
         }
 
-        // Frame 1 is already interactive (Search bar, Engine switcher, Shortcuts, Clock).
-        // Warm up GeckoRuntime + active Home tab session ONLY once the UI thread is idle
-        // after initial paint so dead cold start stays instantaneous.
-        rootLayout.post {
-            android.os.Looper.myQueue().addIdleHandler {
-                if (!isFinishing && !isDestroyed) {
-                    rootLayout.postDelayed({
-                        if (isFinishing || isDestroyed) return@postDelayed
-                        app.ensureGeckoRuntime()
-                        val active = app.tabManager.getActiveTab()
-                        if (active != null && active.isHome && active.session == null) {
-                            app.tabManager.ensureSession(active, ::bindSessionDelegates)
-                            _geckoView?.let { gv ->
-                                if (gv.session == null) {
-                                    active.session?.let { gv.setSession(it) }
-                                }
-                            }
-                        }
-                    }, 120L)
+        // Guarantee Frame 1 paints before GeckoRuntime.create() ever touches the UI thread.
+        // Restored/incoming web tabs hydrate on the very next frame; Home tabs warm up calmly
+        // after initial paint and stagger animations finish so cold start never stalls black.
+        window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
+            val active = app.tabManager.getActiveTab()
+            if (active != null && !active.isHome && active.session == null) {
+                rootLayout.post {
+                    if (isFinishing || isDestroyed) return@post
+                    attachActiveTab(forceResume = true, animateKind = "none", allowDeferredBoot = false)
                 }
-                false
+            } else {
+                android.os.Looper.myQueue().addIdleHandler {
+                    if (!isFinishing && !isDestroyed) {
+                        val delayMs = ColdStartLaunchPolicy.postFrameWarmupDelayMs(isHome = true)
+                        rootLayout.postDelayed({
+                            if (isFinishing || isDestroyed) return@postDelayed
+                            app.ensureGeckoRuntime()
+                            val current = app.tabManager.getActiveTab()
+                            if (current != null && current.isHome && current.session == null) {
+                                app.tabManager.ensureSession(current, ::bindSessionDelegates)
+                            }
+                        }, delayMs)
+                    }
+                    false
+                }
             }
         }
         rootLayout.postDelayed({
@@ -2212,12 +2224,22 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun attachActiveTab(forceResume: Boolean = false, animateKind: String = "switch") {
+    private fun attachActiveTab(
+        forceResume: Boolean = false,
+        animateKind: String = "switch",
+        allowDeferredBoot: Boolean = false
+    ) {
         val tab = app.tabManager.getActiveTab() ?: return
-        // Instant cold-start fast path: if we are on a native Home tab and GeckoRuntime
-        // has not finished warming up yet, paint Home immediately without blocking Frame 1.
-        if (tab.isHome && tab.session == null && !app.isGeckoReady()) {
-            if (!isBarCompressed || !app.prefs.lockHiddenToolbar) {
+        // Instant cold-start fast path: paint Frame 1 (Home or web-tab chrome) immediately
+        // without blocking onCreate() on GeckoRuntime.create() or GeckoView SurfaceView init.
+        val deferNow = tab.session == null && !app.isGeckoReady() && (tab.isHome || allowDeferredBoot)
+        if (deferNow) {
+            if (!tab.isHome) {
+                progressBar.progress = 15
+                progressBar.alpha = 1f
+                progressBar.visibility = View.VISIBLE
+            }
+            if (!isBarCompressed || !app.prefs.lockHiddenToolbar || tab.isHome) {
                 expandToolbar(animated = false)
             }
             updateChrome()
@@ -2336,7 +2358,11 @@ class MainActivity : Activity() {
             expandToolbar(animated = false)
         }
 
-        geckoView.visibility = View.VISIBLE
+        if (ColdStartLaunchPolicy.shouldShowGeckoView(isHome, _geckoView != null)) {
+            _geckoView?.visibility = View.VISIBLE
+        } else {
+            _geckoView?.visibility = View.GONE
+        }
         if (isHome) {
             try { tab?.session?.setActive(false) } catch (_: Exception) {}
             AnimKit.animateHomeVisibility(homeOverlay, showHome = true)
