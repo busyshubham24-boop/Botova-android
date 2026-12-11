@@ -1136,7 +1136,14 @@ class PrefsManager(private val appContext: Context) {
     var searchEngine: SearchEngine
         get() = SearchEngine.fromId(prefs.getString("search_engine", SearchEngine.GOOGLE.id))
         set(v) {
-            prefs.edit().putString("search_engine", v.id).apply()
+            prefs.edit()
+                .putString("search_engine", v.id)
+                .apply {
+                    if (v != SearchEngine.CUSTOM) {
+                        putString("active_search_provider_id", v.id)
+                    }
+                }
+                .apply()
             BotovaSearchWidgetProvider.updateAll(appContext)
         }
 
@@ -1144,8 +1151,132 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getString("custom_search_url", "https://duckduckgo.com/?q=") ?: "https://duckduckgo.com/?q="
         set(v) = prefs.edit().putString("custom_search_url", v.trim()).apply()
 
+    /** Opt-in remote search suggestions. Off (local-only) by default to protect partial queries. */
+    var searchSuggestionsEnabled: Boolean
+        get() = prefs.getBoolean("search_suggestions_enabled", false)
+        set(v) = prefs.edit().putBoolean("search_suggestions_enabled", v).apply()
+
+    var disabledSearchProviderIds: Set<String>
+        get() = prefs.getStringSet("disabled_search_providers", emptySet())?.toSet() ?: emptySet()
+        set(v) = prefs.edit().putStringSet("disabled_search_providers", v.toSet()).apply()
+
+    var customSearchProviders: List<SearchProvider>
+        get() {
+            val raw = prefs.getString("custom_search_providers_v1", null)
+            if (raw != null) {
+                return SearchProviderRegistry.deserializeCustomProviders(raw)
+            }
+            // Seamless one-time migration from legacy single custom_search_url when user selected CUSTOM.
+            val legacy = prefs.getString("custom_search_url", null)?.trim()
+            if (!legacy.isNullOrBlank() &&
+                prefs.getString("search_engine", null) == SearchEngine.CUSTOM.id &&
+                SearchProviderRegistry.isValidHttpsTemplate(legacy)
+            ) {
+                val migrated = SearchProviderRegistry.newCustomProvider(
+                    name = "Custom Search",
+                    template = legacy,
+                    existingId = "custom_legacy"
+                )
+                if (migrated != null) return listOf(migrated)
+            }
+            return emptyList()
+        }
+        set(list) {
+            val serialized = SearchProviderRegistry.serializeCustomProviders(list)
+            prefs.edit().putString("custom_search_providers_v1", serialized).apply()
+            BotovaSearchWidgetProvider.updateAll(appContext)
+        }
+
+    var activeSearchProviderId: String
+        get() {
+            val explicit = prefs.getString("active_search_provider_id", null)
+            if (!explicit.isNullOrBlank()) return explicit
+            return prefs.getString("search_engine", SearchProviderRegistry.DEFAULT_PROVIDER_ID)
+                ?: SearchProviderRegistry.DEFAULT_PROVIDER_ID
+        }
+        set(id) {
+            val builtIn = SearchEngine.values().firstOrNull { it.id == id && it != SearchEngine.CUSTOM }
+            val editor = prefs.edit().putString("active_search_provider_id", id)
+            if (builtIn != null) {
+                editor.putString("search_engine", builtIn.id)
+            } else {
+                editor.putString("search_engine", SearchEngine.CUSTOM.id)
+            }
+            editor.apply()
+            BotovaSearchWidgetProvider.updateAll(appContext)
+        }
+
+    val activeSearchProvider: SearchProvider
+        get() = SearchProviderRegistry.resolveActive(
+            activeId = activeSearchProviderId,
+            customProviders = customSearchProviders,
+            disabledBuiltInIds = disabledSearchProviderIds
+        )
+
+    fun enabledSearchProviders(): List<SearchProvider> = SearchProviderRegistry.allProviders(
+        customProviders = customSearchProviders,
+        disabledBuiltInIds = disabledSearchProviderIds,
+        includeDisabled = false
+    )
+
+    fun saveCustomSearchProvider(provider: SearchProvider, makeActive: Boolean = false) {
+        val current = customSearchProviders.toMutableList()
+        val idx = current.indexOfFirst { it.id == provider.id }
+        if (idx >= 0) current[idx] = provider else current.add(provider)
+        customSearchProviders = current
+        if (makeActive) {
+            activeSearchProviderId = provider.id
+        }
+    }
+
+    fun deleteCustomSearchProvider(providerId: String) {
+        val remaining = customSearchProviders.filterNot { it.id == providerId }
+        customSearchProviders = remaining
+        if (activeSearchProviderId == providerId) {
+            val fallback = enabledSearchProviders().firstOrNull()?.id ?: SearchProviderRegistry.DEFAULT_PROVIDER_ID
+            activeSearchProviderId = fallback
+        }
+    }
+
+    fun setBuiltInSearchProviderEnabled(providerId: String, enabled: Boolean): Boolean {
+        val currentDisabled = disabledSearchProviderIds.toMutableSet()
+        if (enabled) {
+            currentDisabled.remove(providerId)
+            disabledSearchProviderIds = currentDisabled
+            return true
+        }
+        // Keep at least one enabled provider overall.
+        val enabledAfter = SearchProviderRegistry.allProviders(
+            customProviders = customSearchProviders,
+            disabledBuiltInIds = currentDisabled + providerId,
+            includeDisabled = false
+        )
+        if (enabledAfter.isEmpty() || (enabledAfter.size == 1 && enabledAfter.first().id == providerId)) {
+            return false
+        }
+        currentDisabled.add(providerId)
+        disabledSearchProviderIds = currentDisabled
+        if (activeSearchProviderId == providerId) {
+            activeSearchProviderId = enabledAfter.first().id
+        }
+        return true
+    }
+
+    fun resolveRawSearchUrl(rawQuery: String): String? {
+        return SearchUrlBuilder.buildUrl(
+            provider = activeSearchProvider,
+            rawQuery = rawQuery,
+            enforceSafeSearch = nsfwFilterEnabled
+        )
+    }
+
     fun resolveSearchUrl(encodedQuery: String): String {
-        val url = SearchUrlBuilder.resolve(searchEngine, customSearchUrl, encodedQuery)
+        val active = activeSearchProvider
+        val url = if (active.isCustom) {
+            SearchUrlBuilder.resolve(SearchEngine.CUSTOM, active.queryTemplate, encodedQuery)
+        } else {
+            SearchUrlBuilder.resolve(searchEngine, customSearchUrl, encodedQuery)
+        }
         return if (nsfwFilterEnabled) NsfwFilter.enforceSafeSearch(url) else url
     }
 
