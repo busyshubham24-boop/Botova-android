@@ -13,6 +13,8 @@ let config = {
 };
 
 let blockedDomains = new Set();
+const domainVerdictCache = new Map();
+const MAX_VERDICT_CACHE = 512;
 const reqMeta = new Map();
 
 const DEVTOOLS_MESSAGE_TYPES = new Set(["console", "element", "storage", "source", "audit"]);
@@ -37,43 +39,80 @@ function safePost(msg) {
   } catch (e) {}
 }
 
-function isDomainBlocked(hostname) {
-  if (!hostname || blockedDomains.size === 0) return false;
-  let host = hostname.toLowerCase();
-  if (blockedDomains.has(host)) return true;
-  let idx = host.indexOf(".");
-  while (idx !== -1) {
-    host = host.slice(idx + 1);
-    if (host.indexOf(".") === -1) break;
-    if (blockedDomains.has(host)) return true;
-    idx = host.indexOf(".");
+// Fast hostname extractor to avoid allocating URL objects on every subresource request.
+function extractHostFast(urlStr) {
+  if (!urlStr || typeof urlStr !== "string") return "";
+  const schemeEnd = urlStr.indexOf("://");
+  if (schemeEnd === -1) return "";
+  let start = schemeEnd + 3;
+  let end = urlStr.indexOf("/", start);
+  if (end === -1) end = urlStr.length;
+  const qIdx = urlStr.indexOf("?", start);
+  if (qIdx !== -1 && qIdx < end) end = qIdx;
+  const hIdx = urlStr.indexOf("#", start);
+  if (hIdx !== -1 && hIdx < end) end = hIdx;
+  const atIdx = urlStr.lastIndexOf("@", end - 1);
+  if (atIdx >= start) start = atIdx + 1;
+  let hostPort = urlStr.slice(start, end);
+  if (!hostPort) return "";
+  if (hostPort.charCodeAt(0) === 91) { // IPv6 [::1]
+    const close = hostPort.indexOf("]");
+    return close !== -1 ? hostPort.slice(0, close + 1).toLowerCase() : hostPort.toLowerCase();
   }
-  return false;
+  const colon = hostPort.indexOf(":");
+  if (colon !== -1) hostPort = hostPort.slice(0, colon);
+  return hostPort.toLowerCase();
 }
 
-function getHost(urlStr) {
-  try {
-    return new URL(urlStr).hostname.toLowerCase();
-  } catch (e) {
-    return "";
+function isDomainBlocked(hostname) {
+  if (!hostname || blockedDomains.size === 0) return false;
+  const cached = domainVerdictCache.get(hostname);
+  if (cached !== undefined) return cached;
+
+  let blocked = false;
+  if (blockedDomains.has(hostname)) {
+    blocked = true;
+  } else {
+    let host = hostname;
+    let idx = host.indexOf(".");
+    while (idx !== -1) {
+      host = host.slice(idx + 1);
+      if (host.indexOf(".") === -1) break;
+      if (blockedDomains.has(host)) {
+        blocked = true;
+        break;
+      }
+      idx = host.indexOf(".");
+    }
   }
+
+  if (domainVerdictCache.size >= MAX_VERDICT_CACHE) {
+    domainVerdictCache.clear();
+  }
+  domainVerdictCache.set(hostname, blocked);
+  return blocked;
 }
 
 function isHostPaused(originUrl, docUrl, reqHost) {
   if (config.pausedHosts.size === 0) return false;
-  const h1 = getHost(originUrl);
-  const h2 = getHost(docUrl);
-  return (h1 && config.pausedHosts.has(h1)) ||
-         (h2 && config.pausedHosts.has(h2)) ||
-         (reqHost && config.pausedHosts.has(reqHost));
+  if (reqHost && config.pausedHosts.has(reqHost)) return true;
+  const h1 = originUrl ? extractHostFast(originUrl) : "";
+  if (h1 && config.pausedHosts.has(h1)) return true;
+  const h2 = docUrl ? extractHostFast(docUrl) : "";
+  return !!(h2 && config.pausedHosts.has(h2));
 }
 
 function isGoogleSsoRequest(urlStr) {
+  if (urlStr.indexOf("accounts.google.com") === -1) return false;
   const lower = urlStr.toLowerCase();
-  return GOOGLE_SIGN_IN_PATTERNS.some((pattern) => lower.includes(pattern));
+  for (let i = 0; i < GOOGLE_SIGN_IN_PATTERNS.length; i++) {
+    if (lower.indexOf(GOOGLE_SIGN_IN_PATTERNS[i]) !== -1) return true;
+  }
+  return false;
 }
 
 function stripParams(urlStr) {
+  if (urlStr.indexOf("?") === -1) return null;
   try {
     const u = new URL(urlStr);
     const toDelete = [];
@@ -136,134 +175,167 @@ function recordBlockedFast(url, method, resType, reason, status) {
   }
 }
 
-browser.webRequest.onBeforeRequest.addListener(
-  (details) => {
-    const url = details.url || "";
-    if (!url.startsWith("http://") && !url.startsWith("https://")) return {};
+function onBeforeRequestHandler(details) {
+  const url = details.url || "";
+  if (!url.startsWith("http://") && !url.startsWith("https://")) return {};
 
-    if (config.devToolsOpen) {
-      trimMetaMap();
-      reqMeta.set(details.requestId, { start: Date.now(), reqHeaders: "", resHeaders: "", hasAuth: false });
+  if (config.devToolsOpen) {
+    trimMetaMap();
+    reqMeta.set(details.requestId, { start: Date.now(), reqHeaders: "", resHeaders: "", hasAuth: false });
+  }
+
+  const reqHost = extractHostFast(url);
+  const paused = isHostPaused(details.originUrl, details.documentUrl, reqHost);
+
+  if (details.type === "main_frame" && config.stripTrackingParams && !paused) {
+    const cleaned = stripParams(url);
+    if (cleaned && cleaned !== url) {
+      if (config.devToolsOpen) reqMeta.delete(details.requestId);
+      recordBlockedFast(url, details.method, details.type, "tracker-param", 307);
+      return { redirectUrl: cleaned };
     }
+  }
 
-    const reqHost = getHost(url);
-    const paused = isHostPaused(details.originUrl, details.documentUrl, reqHost);
-
-    if (details.type === "main_frame" && config.stripTrackingParams && !paused) {
-      const cleaned = stripParams(url);
-      if (cleaned && cleaned !== url) {
-        if (config.devToolsOpen) reqMeta.delete(details.requestId);
-        recordBlockedFast(url, details.method, details.type, "tracker-param", 307);
-        return { redirectUrl: cleaned };
-      }
+  if (config.blockGoogleSso && !paused && details.type !== "main_frame") {
+    if (isGoogleSsoRequest(url)) {
+      if (config.devToolsOpen) reqMeta.delete(details.requestId);
+      recordBlockedFast(url, details.method, details.type, "google-sso", 0);
+      return { cancel: true };
     }
+  }
 
-    if (config.blockGoogleSso && !paused && details.type !== "main_frame") {
-      if (isGoogleSsoRequest(url)) {
-        if (config.devToolsOpen) reqMeta.delete(details.requestId);
-        recordBlockedFast(url, details.method, details.type, "google-sso", 0);
-        return { cancel: true };
-      }
+  if (config.adBlockEnabled && !paused && details.type !== "main_frame") {
+    if (isDomainBlocked(reqHost)) {
+      if (config.devToolsOpen) reqMeta.delete(details.requestId);
+      recordBlockedFast(url, details.method, details.type, "adblock", 0);
+      return { cancel: true };
     }
+  }
 
-    if (config.adBlockEnabled && !paused && details.type !== "main_frame") {
-      if (isDomainBlocked(reqHost)) {
-        if (config.devToolsOpen) reqMeta.delete(details.requestId);
-        recordBlockedFast(url, details.method, details.type, "adblock", 0);
-        return { cancel: true };
-      }
+  return {};
+}
+
+function onBeforeSendHeadersHandler(details) {
+  if (!config.devToolsOpen) return;
+  const m = reqMeta.get(details.requestId);
+  if (!m || !details.requestHeaders) return;
+  m.reqHeaders = compactHeaders(details.requestHeaders);
+  for (let i = 0; i < details.requestHeaders.length; i++) {
+    const n = (details.requestHeaders[i].name || "").toLowerCase();
+    if (n === "authorization" || n === "cookie" || n === "x-api-key" || n === "x-auth-token") {
+      m.hasAuth = true;
+      break;
     }
+  }
+}
 
-    return {};
-  },
-  { urls: ["<all_urls>"] },
-  ["blocking"]
-);
-
-browser.webRequest.onBeforeSendHeaders.addListener(
-  (details) => {
-    if (!config.devToolsOpen) return;
-    const m = reqMeta.get(details.requestId);
-    if (!m || !details.requestHeaders) return;
-    m.reqHeaders = compactHeaders(details.requestHeaders);
-    for (let i = 0; i < details.requestHeaders.length; i++) {
-      const n = (details.requestHeaders[i].name || "").toLowerCase();
-      if (n === "authorization" || n === "cookie" || n === "x-api-key" || n === "x-auth-token") {
-        m.hasAuth = true;
-        break;
-      }
+function onHeadersReceivedHandler(details) {
+  if (!config.devToolsOpen) return;
+  const m = reqMeta.get(details.requestId);
+  if (!m || !details.responseHeaders) return;
+  m.resHeaders = compactHeaders(details.responseHeaders);
+  for (let i = 0; i < details.responseHeaders.length; i++) {
+    const n = (details.responseHeaders[i].name || "").toLowerCase();
+    if (n === "set-cookie") {
+      m.hasAuth = true;
+      break;
     }
-  },
-  { urls: ["<all_urls>"] },
-  ["requestHeaders"]
-);
+  }
+}
 
-browser.webRequest.onHeadersReceived.addListener(
-  (details) => {
-    if (!config.devToolsOpen) return;
-    const m = reqMeta.get(details.requestId);
-    if (!m || !details.responseHeaders) return;
-    m.resHeaders = compactHeaders(details.responseHeaders);
-    for (let i = 0; i < details.responseHeaders.length; i++) {
-      const n = (details.responseHeaders[i].name || "").toLowerCase();
-      if (n === "set-cookie") {
-        m.hasAuth = true;
-        break;
-      }
-    }
-  },
-  { urls: ["<all_urls>"] },
-  ["responseHeaders"]
-);
+function onCompletedHandler(details) {
+  if (!config.devToolsOpen) return;
+  const url = details.url || "";
+  if (!url.startsWith("http")) return;
+  const m = reqMeta.get(details.requestId);
+  reqMeta.delete(details.requestId);
+  safePost({
+    type: "net",
+    url,
+    method: details.method || "GET",
+    resType: details.type,
+    status: details.statusCode || 200,
+    blocked: false,
+    reason: "",
+    durationMs: m ? Math.max(0, Date.now() - m.start) : 0,
+    reqHeaders: m ? m.reqHeaders : "",
+    resHeaders: m ? m.resHeaders : "",
+    hasAuth: m ? m.hasAuth : false
+  });
+}
 
-browser.webRequest.onCompleted.addListener(
-  (details) => {
-    if (!config.devToolsOpen) return;
-    const url = details.url || "";
-    if (!url.startsWith("http")) return;
-    const m = reqMeta.get(details.requestId);
-    reqMeta.delete(details.requestId);
-    safePost({
-      type: "net",
-      url,
-      method: details.method || "GET",
-      resType: details.type,
-      status: details.statusCode || 200,
-      blocked: false,
-      reason: "",
-      durationMs: m ? Math.max(0, Date.now() - m.start) : 0,
-      reqHeaders: m ? m.reqHeaders : "",
-      resHeaders: m ? m.resHeaders : "",
-      hasAuth: m ? m.hasAuth : false
-    });
-  },
-  { urls: ["<all_urls>"] }
-);
+function onErrorOccurredHandler(details) {
+  if (!config.devToolsOpen) return;
+  const m = reqMeta.get(details.requestId);
+  reqMeta.delete(details.requestId);
+  if (details.error === "NS_ERROR_ABORT") return;
+  const url = details.url || "";
+  if (!url.startsWith("http")) return;
+  safePost({
+    type: "net",
+    url,
+    method: details.method || "GET",
+    resType: details.type,
+    status: -1,
+    blocked: false,
+    reason: details.error || "error",
+    durationMs: m ? Math.max(0, Date.now() - m.start) : 0,
+    reqHeaders: m ? m.reqHeaders : "",
+    resHeaders: m ? m.resHeaders : "",
+    hasAuth: m ? m.hasAuth : false
+  });
+}
 
-browser.webRequest.onErrorOccurred.addListener(
-  (details) => {
-    if (!config.devToolsOpen) return;
-    const m = reqMeta.get(details.requestId);
-    reqMeta.delete(details.requestId);
-    if (details.error === "NS_ERROR_ABORT") return;
-    const url = details.url || "";
-    if (!url.startsWith("http")) return;
-    safePost({
-      type: "net",
-      url,
-      method: details.method || "GET",
-      resType: details.type,
-      status: -1,
-      blocked: false,
-      reason: details.error || "error",
-      durationMs: m ? Math.max(0, Date.now() - m.start) : 0,
-      reqHeaders: m ? m.reqHeaders : "",
-      resHeaders: m ? m.resHeaders : "",
-      hasAuth: m ? m.hasAuth : false
-    });
-  },
-  { urls: ["<all_urls>"] }
-);
+let beforeRequestAttached = false;
+let devToolsListenersAttached = false;
+
+// Dynamically attach/detach webRequest listeners so inactive features incur zero IPC overhead
+// on heavy sites (e.g. YouTube) that fire dozens of concurrent subresource requests.
+function syncWebRequestListeners() {
+  const needBeforeRequest = config.adBlockEnabled || config.blockGoogleSso || config.stripTrackingParams || config.devToolsOpen;
+  if (needBeforeRequest && !beforeRequestAttached) {
+    browser.webRequest.onBeforeRequest.addListener(
+      onBeforeRequestHandler,
+      { urls: ["<all_urls>"] },
+      ["blocking"]
+    );
+    beforeRequestAttached = true;
+  } else if (!needBeforeRequest && beforeRequestAttached) {
+    browser.webRequest.onBeforeRequest.removeListener(onBeforeRequestHandler);
+    beforeRequestAttached = false;
+  }
+
+  if (config.devToolsOpen && !devToolsListenersAttached) {
+    browser.webRequest.onBeforeSendHeaders.addListener(
+      onBeforeSendHeadersHandler,
+      { urls: ["<all_urls>"] },
+      ["requestHeaders"]
+    );
+    browser.webRequest.onHeadersReceived.addListener(
+      onHeadersReceivedHandler,
+      { urls: ["<all_urls>"] },
+      ["responseHeaders"]
+    );
+    browser.webRequest.onCompleted.addListener(
+      onCompletedHandler,
+      { urls: ["<all_urls>"] }
+    );
+    browser.webRequest.onErrorOccurred.addListener(
+      onErrorOccurredHandler,
+      { urls: ["<all_urls>"] }
+    );
+    devToolsListenersAttached = true;
+  } else if (!config.devToolsOpen && devToolsListenersAttached) {
+    browser.webRequest.onBeforeSendHeaders.removeListener(onBeforeSendHeadersHandler);
+    browser.webRequest.onHeadersReceived.removeListener(onHeadersReceivedHandler);
+    browser.webRequest.onCompleted.removeListener(onCompletedHandler);
+    browser.webRequest.onErrorOccurred.removeListener(onErrorOccurredHandler);
+    reqMeta.clear();
+    devToolsListenersAttached = false;
+  }
+}
+
+syncWebRequestListeners();
 
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
@@ -322,7 +394,6 @@ port.onMessage.addListener((msg) => {
       if (typeof msg.stripTrackingParams === "boolean") config.stripTrackingParams = msg.stripTrackingParams;
       if (typeof msg.devToolsOpen === "boolean") {
         config.devToolsOpen = msg.devToolsOpen;
-        if (!config.devToolsOpen) reqMeta.clear();
       }
       if (typeof msg.forcedDark === "boolean") {
         config.forcedDark = msg.forcedDark;
@@ -331,6 +402,7 @@ port.onMessage.addListener((msg) => {
       if (Array.isArray(msg.pausedHosts)) {
         config.pausedHosts = new Set(msg.pausedHosts.map(h => String(h).toLowerCase()));
       }
+      syncWebRequestListeners();
       sendToActiveTab({
         cmd: "syncFlags",
         blockGoogleSso: config.blockGoogleSso,
@@ -342,6 +414,7 @@ port.onMessage.addListener((msg) => {
 
     case "domainsReset":
       blockedDomains = new Set();
+      domainVerdictCache.clear();
       break;
 
     case "domainsChunk":
@@ -353,6 +426,7 @@ port.onMessage.addListener((msg) => {
         }
       }
       if (msg.done) {
+        domainVerdictCache.clear();
         safePost({ type: "domainsReady", count: blockedDomains.size });
       }
       break;

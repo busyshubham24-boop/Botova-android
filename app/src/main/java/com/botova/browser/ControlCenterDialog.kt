@@ -646,7 +646,7 @@ class ControlCenterDialog(
     private fun renderPrivacy(body: LinearLayout, accent: Int, refresh: () -> Unit) {
         val shieldGroup = UiKit.groupCard(context)
         addRemovableGroupRow(shieldGroup, "privacy.ad_block",
-            UiKit.toggleRow(context, "Block ads & trackers", "Stops ads and tracking scripts", app.prefs.adBlockEnabled, accent, grouped = true) {
+            UiKit.toggleRow(context, "Block ads & trackers", "Blocks ad/tracker domains. Pause per-site from the Shield icon if a page breaks.", app.prefs.adBlockEnabled, accent, grouped = true) {
                 app.prefs.adBlockEnabled = it
                 app.shieldBridge.pushConfig()
                 SlideNotice.show(context, if (it) "Ad blocker enabled" else "Ad blocker disabled", "shield")
@@ -667,7 +667,7 @@ class ControlCenterDialog(
             }, refresh
         )
         addRemovableGroupRow(shieldGroup, "privacy.https_only",
-            UiKit.toggleRow(context, "Always use HTTPS", "Upgrades unencrypted sites automatically", app.prefs.httpsOnly, accent, grouped = true) {
+            UiKit.toggleRow(context, "Always use HTTPS", "Upgrades HTTP to HTTPS. Local or legacy HTTP-only pages may fail to load.", app.prefs.httpsOnly, accent, grouped = true) {
                 app.prefs.httpsOnly = it
                 app.applyRuntimePrivacySettings()
                 SlideNotice.show(context, if (it) "HTTPS-only enabled" else "HTTPS-only disabled", "lock")
@@ -736,6 +736,75 @@ class ControlCenterDialog(
             })
             addRemovableSetting(body, "privacy.presets", presetRow, refresh)
         }
+
+        // Site Permissions Manager
+        val allSitePerms = app.prefs.sitePermissions.listAll()
+        body.addView(UiKit.sectionHeader(context, "Site permissions (${allSitePerms.size})"))
+        val permCard = UiKit.groupCard(context)
+        if (allSitePerms.isEmpty()) {
+            permCard.addView(UiKit.label(
+                context,
+                "No saved site permissions yet. When you choose 'Remember for this site' on a permission prompt, it appears here.",
+                12f,
+                UiKit.TEXT_SECONDARY
+            ).apply {
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 11), UiKit.sdp(context, 13), UiKit.sdp(context, 11))
+            })
+        } else {
+            allSitePerms.forEach { (origin, permMap) ->
+                val shortOrigin = origin.removePrefix("https://").removePrefix("http://")
+                permMap.forEach { (permType, allowed) ->
+                    val permName = SitePermissionStore.permissionLabel(permType) ?: "Permission #$permType"
+                    val stateText = if (allowed) "Allowed" else "Denied"
+                    val row = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 9), UiKit.sdp(context, 11), UiKit.sdp(context, 9))
+                    }
+                    val col = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    col.addView(UiKit.label(context, shortOrigin, 13f, UiKit.TEXT_PRIMARY, bold = true))
+                    col.addView(UiKit.label(context, "$permName · $stateText", 11.5f, if (allowed) accent else UiKit.COLOR_WARN))
+                    row.addView(col)
+                    row.addView(UiKit.pillButton(context, "Reset", UiKit.BG_SURFACE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                        app.prefs.sitePermissions.clearPermission(origin, permType)
+                        SlideNotice.show(context, "Reset $permName for $shortOrigin", "check")
+                        refresh()
+                    })
+                    permCard.addView(row)
+                }
+            }
+            val resetAllRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 6), UiKit.sdp(context, 11), UiKit.sdp(context, 10))
+            }
+            resetAllRow.addView(UiKit.pillButton(context, "Reset all permissions", UiKit.BG_SURFACE, UiKit.COLOR_DANGER, UiKit.BORDER_LIGHT) {
+                val msg = UiKit.label(
+                    context,
+                    "Clear all saved Allow/Deny permissions across ${allSitePerms.size} site(s)? Websites will ask again next time.",
+                    13f,
+                    UiKit.TEXT_SECONDARY
+                )
+                UiKit.showModalDialog(
+                    context = context,
+                    title = "Reset all site permissions?",
+                    content = msg,
+                    positiveText = "Reset all",
+                    negativeText = "Cancel",
+                    accentColor = UiKit.COLOR_DANGER,
+                    onPositive = {
+                        app.prefs.sitePermissions.clearAll()
+                        SlideNotice.show(context, "All site permissions reset", "check")
+                        refresh()
+                    }
+                )
+            })
+            permCard.addView(resetAllRow)
+        }
+        body.addView(permCard)
 
         if (UiKit.showDescriptions) {
             body.addView(UiKit.spacer(context, 8))
@@ -904,10 +973,21 @@ class ControlCenterDialog(
                 }
             })
             placeRow.addView(UiKit.pillButton(context, "Reset layout", UiKit.BG_CARD, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
-                app.prefs.resetAllLayoutPositions()
-                app.prefs.syncCurrentToActiveProfile()
-                onThemeOrLayoutChanged()
-                SlideNotice.show(context, "All layouts & positions reset", "check")
+                val msg = UiKit.label(context, "Reset all Home widget positions and custom layout spacing to defaults?", 13f, UiKit.TEXT_SECONDARY)
+                UiKit.showModalDialog(
+                    context = context,
+                    title = "Reset layout?",
+                    content = msg,
+                    positiveText = "Reset",
+                    negativeText = "Cancel",
+                    accentColor = UiKit.COLOR_DANGER,
+                    onPositive = {
+                        app.prefs.resetAllLayoutPositions()
+                        app.prefs.syncCurrentToActiveProfile()
+                        onThemeOrLayoutChanged()
+                        SlideNotice.show(context, "All layouts & positions reset", "check")
+                    }
+                )
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
@@ -1829,9 +1909,20 @@ class ControlCenterDialog(
                 if (downloads.isNotEmpty()) {
                     hdr.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
                     hdr.addView(UiKit.pillButton(context, "Clear", UiKit.BG_CARD, UiKit.COLOR_DANGER, UiKit.BORDER_LIGHT) {
-                        app.prefs.clearDownloads()
-                        refresh()
-                        SlideNotice.show(context, "Download list cleared", "trash")
+                        val msg = UiKit.label(context, "Clear Botova's download history list? Downloaded files on your device will not be deleted.", 13f, UiKit.TEXT_SECONDARY)
+                        UiKit.showModalDialog(
+                            context = context,
+                            title = "Clear download list?",
+                            content = msg,
+                            positiveText = "Clear",
+                            negativeText = "Cancel",
+                            accentColor = UiKit.COLOR_DANGER,
+                            onPositive = {
+                                app.prefs.clearDownloads()
+                                refresh()
+                                SlideNotice.show(context, "Download list cleared", "trash")
+                            }
+                        )
                     })
                 }
                 body.addView(hdr)
@@ -1909,9 +2000,20 @@ class ControlCenterDialog(
                 })
                 if (history.isNotEmpty()) {
                     hdr.addView(UiKit.pillButton(context, "Clear", UiKit.BG_CARD, UiKit.COLOR_DANGER, UiKit.BORDER_LIGHT) {
-                        app.prefs.clearHistory()
-                        refresh()
-                        SlideNotice.show(context, "History cleared", "trash")
+                        val msg = UiKit.label(context, "Permanently remove all browsing history stored in Botova?", 13f, UiKit.TEXT_SECONDARY)
+                        UiKit.showModalDialog(
+                            context = context,
+                            title = "Clear browsing history?",
+                            content = msg,
+                            positiveText = "Clear history",
+                            negativeText = "Cancel",
+                            accentColor = UiKit.COLOR_DANGER,
+                            onPositive = {
+                                app.prefs.clearHistory()
+                                refresh()
+                                SlideNotice.show(context, "History cleared", "trash")
+                            }
+                        )
                     })
                 }
                 body.addView(hdr)
@@ -2068,9 +2170,20 @@ class ControlCenterDialog(
             warnCard.addView(UiKit.label(context, "Your encrypted vault file was preserved (backed up) and was not overwritten. Reset only if the Android keystore key was invalidated.", 11.5f, UiKit.TEXT_SECONDARY))
             warnCard.addView(UiKit.spacer(context, 8))
             warnCard.addView(UiKit.pillButton(context, "Reset corrupted vault", UiKit.COLOR_DANGER, 0xFFFFFFFF.toInt()) {
-                app.passwordManager.resetCorruptedVault()
-                refresh()
-                SlideNotice.show(context, "Vault reset (backup kept)", "check")
+                val msg = UiKit.label(context, "Create a fresh empty password vault? Your existing encrypted vault file remains backed up as .bak.", 13f, UiKit.TEXT_SECONDARY)
+                UiKit.showModalDialog(
+                    context = context,
+                    title = "Reset corrupted vault?",
+                    content = msg,
+                    positiveText = "Reset vault",
+                    negativeText = "Cancel",
+                    accentColor = UiKit.COLOR_DANGER,
+                    onPositive = {
+                        app.passwordManager.resetCorruptedVault()
+                        refresh()
+                        SlideNotice.show(context, "Vault reset (backup kept)", "check")
+                    }
+                )
             })
             body.addView(warnCard)
             body.addView(UiKit.spacer(context, 10))

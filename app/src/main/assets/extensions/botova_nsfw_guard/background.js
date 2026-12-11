@@ -2,6 +2,10 @@
 
 const port = browser.runtime.connectNative("botova_nsfw");
 let enabled = false;
+let listenersAttached = false;
+
+const hostVerdictCache = new Map();
+const MAX_HOST_CACHE = 256;
 
 const BLOCKED_TLDS = new Set([
   "xxx", "porn", "sex", "adult", "cam", "cams", "sexy", "webcam"
@@ -71,41 +75,75 @@ function safePost(msg) {
   try { port.postMessage(msg); } catch (e) {}
 }
 
-function getHost(urlStr) {
-  try {
-    return new URL(urlStr).hostname.toLowerCase().replace(/^www\./, "");
-  } catch (e) {
-    return "";
-  }
+function extractHostFast(urlStr) {
+  if (!urlStr || typeof urlStr !== "string") return "";
+  const schemeEnd = urlStr.indexOf("://");
+  if (schemeEnd === -1) return "";
+  let start = schemeEnd + 3;
+  let end = urlStr.indexOf("/", start);
+  if (end === -1) end = urlStr.length;
+  const qIdx = urlStr.indexOf("?", start);
+  if (qIdx !== -1 && qIdx < end) end = qIdx;
+  const hIdx = urlStr.indexOf("#", start);
+  if (hIdx !== -1 && hIdx < end) end = hIdx;
+  const atIdx = urlStr.lastIndexOf("@", end - 1);
+  if (atIdx >= start) start = atIdx + 1;
+  let hostPort = urlStr.slice(start, end);
+  if (!hostPort) return "";
+  const colon = hostPort.indexOf(":");
+  if (colon !== -1 && hostPort.charCodeAt(0) !== 91) hostPort = hostPort.slice(0, colon);
+  hostPort = hostPort.toLowerCase();
+  return hostPort.startsWith("www.") ? hostPort.slice(4) : hostPort;
 }
 
 function isDomainBlocked(hostname) {
   if (!hostname) return false;
+  const cached = hostVerdictCache.get(hostname);
+  if (cached !== undefined) return cached;
+
+  let blocked = false;
   const dotIdx = hostname.lastIndexOf(".");
-  if (dotIdx !== -1 && BLOCKED_TLDS.has(hostname.slice(dotIdx + 1))) return true;
-
-  let cur = hostname;
-  while (cur) {
-    if (BLOCKED_DOMAINS.has(cur)) return true;
-    const i = cur.indexOf(".");
-    if (i === -1) break;
-    cur = cur.slice(i + 1);
-    if (cur.indexOf(".") === -1) break;
+  if (dotIdx !== -1 && BLOCKED_TLDS.has(hostname.slice(dotIdx + 1))) {
+    blocked = true;
   }
 
-  for (let i = 0; i < HOST_SUBSTRINGS.length; i++) {
-    if (hostname.indexOf(HOST_SUBSTRINGS[i]) !== -1) return true;
+  if (!blocked) {
+    let cur = hostname;
+    while (cur) {
+      if (BLOCKED_DOMAINS.has(cur)) {
+        blocked = true;
+        break;
+      }
+      const i = cur.indexOf(".");
+      if (i === -1) break;
+      cur = cur.slice(i + 1);
+      if (cur.indexOf(".") === -1) break;
+    }
   }
-  return false;
+
+  if (!blocked) {
+    for (let i = 0; i < HOST_SUBSTRINGS.length; i++) {
+      if (hostname.indexOf(HOST_SUBSTRINGS[i]) !== -1) {
+        blocked = true;
+        break;
+      }
+    }
+  }
+
+  if (hostVerdictCache.size >= MAX_HOST_CACHE) {
+    hostVerdictCache.clear();
+  }
+  hostVerdictCache.set(hostname, blocked);
+  return blocked;
 }
 
 function enforceSafeSearch(urlStr) {
+  if (urlStr.indexOf("?") === -1) return null;
   try {
     const u = new URL(urlStr);
     const h = u.hostname.toLowerCase();
     let changed = false;
 
-    // Block explicit search queries directly
     const q = (u.searchParams.get("q") || u.searchParams.get("query") || u.searchParams.get("p") || "").toLowerCase();
     if (q) {
       for (let i = 0; i < EXPLICIT_QUERY_TERMS.length; i++) {
@@ -148,55 +186,70 @@ function enforceSafeSearch(urlStr) {
   }
 }
 
-browser.webRequest.onBeforeRequest.addListener(
-  (details) => {
-    if (!enabled) return {};
-    const url = details.url || "";
-    if (!url.startsWith("http://") && !url.startsWith("https://")) return {};
+function onBeforeRequestHandler(details) {
+  if (!enabled) return {};
+  const url = details.url || "";
+  if (!url.startsWith("http://") && !url.startsWith("https://")) return {};
 
-    const host = getHost(url);
-    if (isDomainBlocked(host)) {
-      safePost({ type: "nsfwBlocked", url });
-      if (details.type === "main_frame") {
-        const blockedPage = browser.runtime.getURL("blocked.html") + "?u=" + encodeURIComponent(host);
-        return { redirectUrl: blockedPage };
-      }
-      return { cancel: true };
-    }
-
+  const host = extractHostFast(url);
+  if (isDomainBlocked(host)) {
+    safePost({ type: "nsfwBlocked", url });
     if (details.type === "main_frame") {
-      const safe = enforceSafeSearch(url);
-      if (safe === "__BLOCK_QUERY__") {
-        safePost({ type: "nsfwBlocked", url });
-        const blockedPage = browser.runtime.getURL("blocked.html") + "?u=" + encodeURIComponent("Restricted search query");
-        return { redirectUrl: blockedPage };
-      }
-      if (safe && safe !== url) {
-        return { redirectUrl: safe };
-      }
+      const blockedPage = browser.runtime.getURL("blocked.html") + "?u=" + encodeURIComponent(host);
+      return { redirectUrl: blockedPage };
     }
+    return { cancel: true };
+  }
 
-    return {};
-  },
-  { urls: ["<all_urls>"] },
-  ["blocking"]
-);
-
-// Enforce YouTube Restricted Mode & SafeSearch headers when enabled
-browser.webRequest.onBeforeSendHeaders.addListener(
-  (details) => {
-    if (!enabled) return {};
-    const host = getHost(details.url || "");
-    if (host.endsWith("youtube.com") || host.endsWith("youtu.be")) {
-      const headers = details.requestHeaders || [];
-      headers.push({ name: "YouTube-Restrict", value: "Strict" });
-      return { requestHeaders: headers };
+  if (details.type === "main_frame") {
+    const safe = enforceSafeSearch(url);
+    if (safe === "__BLOCK_QUERY__") {
+      safePost({ type: "nsfwBlocked", url });
+      const blockedPage = browser.runtime.getURL("blocked.html") + "?u=" + encodeURIComponent("Restricted search query");
+      return { redirectUrl: blockedPage };
     }
-    return {};
-  },
-  { urls: ["*://*.youtube.com/*", "*://*.youtu.be/*"] },
-  ["blocking", "requestHeaders"]
-);
+    if (safe && safe !== url) {
+      return { redirectUrl: safe };
+    }
+  }
+
+  return {};
+}
+
+// Enforce YouTube Restricted Mode header only when the adult filter is active.
+function onBeforeSendHeadersHandler(details) {
+  if (!enabled) return {};
+  const host = extractHostFast(details.url || "");
+  if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be" || host.endsWith(".youtu.be")) {
+    const headers = details.requestHeaders || [];
+    headers.push({ name: "YouTube-Restrict", value: "Strict" });
+    return { requestHeaders: headers };
+  }
+  return {};
+}
+
+// Dynamically attach/detach blocking listeners so disabled adult filtering adds zero
+// IPC overhead to YouTube and other heavy sites.
+function syncListeners() {
+  if (enabled && !listenersAttached) {
+    browser.webRequest.onBeforeRequest.addListener(
+      onBeforeRequestHandler,
+      { urls: ["<all_urls>"] },
+      ["blocking"]
+    );
+    browser.webRequest.onBeforeSendHeaders.addListener(
+      onBeforeSendHeadersHandler,
+      { urls: ["*://*.youtube.com/*", "*://*.youtu.be/*"] },
+      ["blocking", "requestHeaders"]
+    );
+    listenersAttached = true;
+  } else if (!enabled && listenersAttached) {
+    browser.webRequest.onBeforeRequest.removeListener(onBeforeRequestHandler);
+    browser.webRequest.onBeforeSendHeaders.removeListener(onBeforeSendHeadersHandler);
+    hostVerdictCache.clear();
+    listenersAttached = false;
+  }
+}
 
 browser.runtime.onMessage.addListener((msg) => {
   if (!msg) return;
@@ -212,6 +265,7 @@ port.onMessage.addListener((msg) => {
   if (!msg) return;
   if (msg.cmd === "setEnabled" && typeof msg.enabled === "boolean") {
     enabled = msg.enabled;
+    syncListeners();
   }
 });
 
