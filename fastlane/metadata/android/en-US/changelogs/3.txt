@@ -1,0 +1,8 @@
+- Botova V2 release (targetSdk 36 / Android 16)
+- Instant cold-start launch with lazy drawers, off-main-thread wallpaper decode, and deferred GeckoRuntime warmup
+- Per-site Google Auth isolation: stay logged into third-party sites while clearing Google session cookies afterward to block cross-site SSO
+- Hold-to-drag menu customization with haptic feedback and smooth animated reflow
+- Smart back navigation debouncing and stuck-page escape to Home
+- Authenticated downloads with Android progress and completion notifications
+- Auto-granted audible and inaudible media autoplay
+- Strict network_security_config.xml disabling global cleartext HTTP

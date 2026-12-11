@@ -1,0 +1,19 @@
+# Botova Browser V2 for Android
+
+> Fast, open-source, privacy-first Android web browser powered by Mozilla GeckoView (arm64-v8a) with zero telemetry, built-in ad & tracker blocking, per-site Google Auth isolation, on-device DevTools, and a customizable UI.
+
+## Download & Links
+- Homepage: https://busyshubham24-boop.github.io/Botova-android/
+- GitHub Repository: https://github.com/busyshubham24-boop/Botova-android
+- Latest Release (V2): https://github.com/busyshubham24-boop/Botova-android/releases/tag/V2
+- Direct APK (`Botova V2.apk`): https://github.com/busyshubham24-boop/Botova-android/releases/download/V2/Botova.V2.apk
+- License: MIT (https://github.com/busyshubham24-boop/Botova-android/blob/main/LICENSE)
+
+## Key Capabilities (V2)
+- Engine: Mozilla GeckoView 162 (`arm64-v8a`), zero Google WebView / Chromium, zero telemetry
+- Privacy: Total Cookie Protection, Resist Fingerprinting, DNS-over-HTTPS, HTTPS-Only, strict `network_security_config.xml`
+- Per-Site Google Auth Isolation: Stay logged into third-party sites signed in with Google while automatically clearing `accounts.google.com` / `google.com` session cookies afterward to stop silent cross-site Google SSO
+- Ad & Tracker Blocking: Built-in `botova_shield` WebExtension, custom/curated filter list sync (AdAway, AnudeepND, StevenBlack), offline NSFW Guard
+- Developer Tools: On-device JavaScript Console/REPL, Network Inspector, DOM element picker, Storage/Cookies viewer, Firefox WebExtension support (uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, Violentmonkey)
+- UX & Speed: Instant cold-start launch, smart back navigation, authenticated downloads with Android notifications, hold-to-drag menu customization, freeform Home widgets, and floating resizable Settings
+- Compatibility: Android 8.0+ (minSdk 26), targetSdk 36 (Android 16), Package ID `com.botova.browser`

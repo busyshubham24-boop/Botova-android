@@ -16,7 +16,7 @@
 
 Most mobile browsers force a trade-off between **privacy**, **speed**, **customization**, and **developer tooling**. **Botova Browser** combines the independent **Mozilla GeckoView** rendering engine (zero Google WebView or Chromium dependencies, zero Mozilla telemetry) with an instant-launch native Kotlin/Rust UI, per-site Google Auth isolation, hardware-backed local password storage, and deep UI/Settings customization tailored to power users and developers on Android.
 
-**[Download Botova V2 (`Botova V2.apk`) →](https://github.com/busyshubham24-boop/Botova-android/releases/tag/V2)**
+**[Download Botova V2 (`Botova V2.apk`) →](https://github.com/busyshubham24-boop/Botova-android/releases/tag/V2)** · **[Official Website →](https://busyshubham24-boop.github.io/Botova-android/)**
 
 ---
 
@@ -138,6 +138,15 @@ Botova is designed so your browsing data stays on your device:
 - Read [PRIVACY.md](PRIVACY.md) for data storage and network boundary details.
 - Read [SECURITY.md](SECURITY.md) for security architecture details and vulnerability reporting.
 - Read [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for Mozilla GeckoView (MPL-2.0) and open-source attributions.
+
+## Frequently Asked Questions
+
+- **How is Botova V2 different from Chrome or Brave on Android?**  
+  Botova V2 runs on Mozilla GeckoView (zero Chromium or Android WebView), has zero telemetry or cloud accounts, includes built-in on-device mobile DevTools, supports Firefox extensions like uBlock Origin, and isolates Google OAuth sign-ins per website.
+- **How does per-site Google Auth isolation work?**  
+  When you sign into a third-party website with Google, Botova V2 lets the OAuth redirect finish and settle on that site, then clears `accounts.google.com` and `google.com` cookies so you stay signed into that site without allowing silent cross-site Google SSO.
+- **Does Botova V2 support Android 16 and Firefox extensions?**  
+  Yes — Botova V2 targets Android 16 (`targetSdk 36`, supports Android 8.0+ / `arm64-v8a`) and supports Gecko/Firefox WebExtensions including uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, and Violentmonkey.
 
 ## Contributing
 
