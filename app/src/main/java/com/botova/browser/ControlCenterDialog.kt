@@ -786,6 +786,72 @@ class ControlCenterDialog(
         cookieCard.addView(clearDataRow)
         body.addView(cookieCard)
 
+        // App Updates (GitHub Releases)
+        body.addView(UiKit.sectionHeader(context, "App updates"))
+        val updateCard = UiKit.groupCard(context)
+        val currentVer = GitHubUpdateManager.currentVersionName(context)
+        val updateRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+        }
+        val uCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        uCol.addView(UiKit.label(context, "Botova v$currentVer", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+        val updateStatusTv = UiKit.label(context, "Checks GitHub Releases for newer APKs", 11.5f, UiKit.TEXT_SECONDARY)
+        uCol.addView(updateStatusTv)
+        updateRow.addView(uCol)
+        lateinit var checkBtn: TextView
+        checkBtn = UiKit.pillButton(context, "Check now", app.prefs.accent.softHex, accent) {
+            checkBtn.isEnabled = false
+            checkBtn.text = "Checking..."
+            updateStatusTv.text = "Contacting GitHub Releases..."
+            GitHubUpdateManager.checkForUpdates(context, app.prefs) { result ->
+                checkBtn.isEnabled = true
+                checkBtn.text = "Check now"
+                when (result) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        updateStatusTv.text = "Update available: ${result.release.displayVersion}"
+                        val act = context as? android.app.Activity
+                        if (act != null) {
+                            GitHubUpdateManager.showUpdateDialog(act, app, result.release) { url ->
+                                dismiss(animated = false)
+                                val tab = app.tabManager.getActiveTab()
+                                if (tab != null) tab.session?.loadUri(url)
+                            }
+                        }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        updateStatusTv.text = "Up to date (latest: ${result.latestTag})"
+                        SlideNotice.show(context, "Botova v${result.currentVersion} is up to date", "check")
+                    }
+                    is UpdateCheckResult.Error -> {
+                        updateStatusTv.text = result.message
+                        SlideNotice.show(context, "Update check failed: ${result.message}", "close", UiKit.COLOR_DANGER)
+                    }
+                }
+            }
+        }
+        updateRow.addView(checkBtn)
+        updateCard.addView(updateRow)
+        updateCard.addView(UiKit.divider(context, 12))
+        updateCard.addView(
+            UiKit.toggleRow(
+                context,
+                "Auto-check for updates",
+                "Quietly checks GitHub Releases in the background (every 12 hours)",
+                app.prefs.autoCheckUpdates,
+                accent,
+                grouped = true
+            ) {
+                app.prefs.autoCheckUpdates = it
+                SlideNotice.show(context, if (it) "Auto update checks enabled" else "Auto update checks disabled", "check")
+            }
+        )
+        body.addView(updateCard)
+
         // Site Permissions Manager
         val allSitePerms = app.prefs.sitePermissions.listAll()
         body.addView(UiKit.sectionHeader(context, "Site permissions (${allSitePerms.size})"))
@@ -877,6 +943,20 @@ class ControlCenterDialog(
                 AnimKit.motionBlurEnabled = it
                 app.prefs.syncCurrentToActiveProfile()
                 SlideNotice.show(context, if (it) "Motion blur enabled" else "Motion blur disabled", "blur")
+            }, refresh
+        )
+        addRemovableGroupRow(motionGroup, "design.clock_24h",
+            UiKit.toggleRow(
+                context,
+                "24-hour clock widget",
+                "Use 24-hour time (15:00) instead of 12-hour time (3:00 PM) on Home",
+                app.prefs.clockUse24Hour,
+                accent,
+                grouped = true
+            ) {
+                app.prefs.clockUse24Hour = it
+                onThemeOrLayoutChanged()
+                SlideNotice.show(context, if (it) "24-hour clock enabled" else "12-hour clock enabled", "check")
             }, refresh
         )
         addRemovableGroupRow(motionGroup, "design.descriptions",

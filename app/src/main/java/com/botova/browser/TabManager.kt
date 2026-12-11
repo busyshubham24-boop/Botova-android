@@ -119,8 +119,10 @@ class TabManager(
         tabs.add(tab)
         if (select) {
             activeTabId = tab.id
-            ensureSession(tab, delegateBinder)
-            if (hasUrl) tab.session?.loadUri(url)
+            if (hasUrl) {
+                ensureSession(tab, delegateBinder)
+                tab.session?.loadUri(url)
+            }
         }
         persistTabs()
         return tab

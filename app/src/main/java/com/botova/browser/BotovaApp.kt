@@ -51,8 +51,7 @@ class BotovaApp : Application() {
         private set
     lateinit var tabManager: TabManager
         private set
-    lateinit var passwordManager: PasswordManager
-        private set
+    val passwordManager: PasswordManager by lazy { PasswordManager(this) }
 
     val installedExtensionsCache = ConcurrentHashMap<String, WebExtension>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -66,7 +65,6 @@ class BotovaApp : Application() {
         registerForegroundActivityTracker()
 
         prefs = PrefsManager(this)
-        passwordManager = PasswordManager(this)
         UiKit.syncTheme(this, prefs)
 
         val contentBlocking = buildContentBlockingSettings()
@@ -88,7 +86,6 @@ class BotovaApp : Application() {
             .build()
 
         geckoRuntime = GeckoRuntime.create(this, runtimeSettings)
-        applyRuntimePrivacySettings()
 
         geckoRuntime.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
             override fun onInstallPromptRequest(
@@ -142,23 +139,25 @@ class BotovaApp : Application() {
         })
 
         nsfwGuardBridge = NsfwGuardBridge(geckoRuntime, prefs)
-        nsfwGuardBridge.install()
-
         shieldBridge = ShieldBridge(geckoRuntime, prefs)
-        shieldBridge.install()
-
         adBlockSync = AdBlockSyncManager(this, prefs)
         adBlockSync.addListener { _, domains ->
             if (domains != null) {
                 shieldBridge.pushDomains(domains)
             }
         }
-        adBlockSync.loadInitialAsync { domains ->
-            shieldBridge.pushDomains(domains)
-        }
-
         tabManager = TabManager(geckoRuntime, prefs)
         isMainProcessInitialized = true
+
+        // Defer WebExtension installation & adblock host loading past Application.onCreate()
+        // so MainActivity draws its first frame immediately on cold start.
+        mainHandler.post {
+            nsfwGuardBridge.install()
+            shieldBridge.install()
+            adBlockSync.loadInitialAsync { domains ->
+                shieldBridge.pushDomains(domains)
+            }
+        }
     }
 
     private fun registerForegroundActivityTracker() {

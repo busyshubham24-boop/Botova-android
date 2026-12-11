@@ -280,6 +280,18 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getString("selected_preset", "everyday") ?: "everyday"
         set(v) = prefs.edit().putString("selected_preset", v).apply()
 
+    var clockUse24Hour: Boolean
+        get() = prefs.getBoolean("clock_use_24h", true)
+        set(v) = prefs.edit().putBoolean("clock_use_24h", v).apply()
+
+    var autoCheckUpdates: Boolean
+        get() = prefs.getBoolean("auto_check_updates", true)
+        set(v) = prefs.edit().putBoolean("auto_check_updates", v).apply()
+
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong("last_update_check_ms", 0L)
+        set(v) = prefs.edit().putLong("last_update_check_ms", v).apply()
+
     var cookiePolicy: CookiePolicy
         get() = CookiePolicy.fromId(prefs.getString("cookie_policy_v1", null) ?: CookiePolicy.defaultForPreset(selectedPresetId).id)
         set(v) = prefs.edit().putString("cookie_policy_v1", v.id).apply()

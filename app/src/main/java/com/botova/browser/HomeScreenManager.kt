@@ -21,9 +21,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Fully customizable, brand-free Home Screen Canvas + Collapsible Right-Side Editing Sidebar:
@@ -89,6 +89,8 @@ class HomeScreenManager(
     private val sidebarHost: FrameLayout
 
     private var customWallpaperBitmap: Bitmap? = null
+    private var customWallpaperLoadedTs: Long = -1L
+    private val wallpaperExecutor = Executors.newSingleThreadExecutor()
     private var statBlockedTv: TextView? = null
     private var statRulesTv: TextView? = null
     private var statRamTv: TextView? = null
@@ -269,8 +271,8 @@ class HomeScreenManager(
         statRamTv?.text = "${ram.jvmUsedMb + ram.nativeUsedMb} MB"
 
         val now = Date()
-        clockTimeTv?.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
-        clockDateTv?.text = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now)
+        clockTimeTv?.text = ClockFormatPolicy.formatTime(now, app.prefs.clockUse24Hour)
+        clockDateTv?.text = ClockFormatPolicy.formatDate(now)
     }
 
     fun refresh(forceRebuild: Boolean = false) {
@@ -291,7 +293,7 @@ class HomeScreenManager(
         } else {
             stopMediaPolling()
         }
-        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.activeSearchProvider.id}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
+        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.activeSearchProvider.id}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.clockUse24Hour}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
         if (!forceRebuild && key == builtKey && homeCanvas.childCount > 0) {
             refreshStatsAndClock()
             return
@@ -302,31 +304,49 @@ class HomeScreenManager(
         mediaSourceTv = null
         mediaTitleTv = null
 
-        // Wallpaper
+        // Wallpaper (decode custom wallpapers off the main thread so Frame 1 is instantaneous)
         val wp = app.prefs.wallpaper
         if (wp == WallpaperOption.CUSTOM && app.prefs.hasCustomWallpaper()) {
-            val f = app.prefs.customWallpaperFile()
-            val bmp = try {
-                val opts = BitmapFactory.Options().apply {
-                    inScaled = false
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                BitmapFactory.decodeFile(f.absolutePath, opts)
-            } catch (_: OutOfMemoryError) {
-                try {
-                    val fallbackOpts = BitmapFactory.Options().apply {
-                        inSampleSize = 2
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                    }
-                    BitmapFactory.decodeFile(f.absolutePath, fallbackOpts)
-                } catch (_: Exception) { null }
-            } catch (_: Exception) { null }
-            if (bmp != null) {
-                customWallpaperBitmap?.recycle()
-                customWallpaperBitmap = bmp
-                homeWallpaper.setImageBitmap(bmp)
+            val cachedBmp = customWallpaperBitmap
+            if (cachedBmp != null && !cachedBmp.isRecycled && customWallpaperLoadedTs == customTs) {
+                homeWallpaper.setImageBitmap(cachedBmp)
             } else {
                 homeWallpaper.setImageResource(WallpaperOption.OBSIDIAN_DUSK.drawableRes)
+                val f = app.prefs.customWallpaperFile()
+                val reqTs = customTs
+                val dm = context.resources.displayMetrics
+                val targetW = dm.widthPixels.coerceAtLeast(720)
+                val targetH = dm.heightPixels.coerceAtLeast(1280)
+                wallpaperExecutor.execute {
+                    val decoded = try {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(f.absolutePath, bounds)
+                        var sample = 1
+                        while ((bounds.outWidth / (sample * 2)) >= targetW && (bounds.outHeight / (sample * 2)) >= targetH) {
+                            sample *= 2
+                        }
+                        val opts = BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                        BitmapFactory.decodeFile(f.absolutePath, opts)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (decoded != null) {
+                        mediaPollHandler.post {
+                            if (app.prefs.wallpaper == WallpaperOption.CUSTOM && homeOverlay.isAttachedToWindow) {
+                                val old = customWallpaperBitmap
+                                customWallpaperBitmap = decoded
+                                customWallpaperLoadedTs = reqTs
+                                homeWallpaper.setImageBitmap(decoded)
+                                if (old != null && old !== decoded && !old.isRecycled) old.recycle()
+                            } else {
+                                decoded.recycle()
+                            }
+                        }
+                    }
+                }
             }
         } else {
             homeWallpaper.setImageResource(wp.drawableRes)
@@ -452,11 +472,11 @@ class HomeScreenManager(
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(UiKit.dp(context, 14), UiKit.dp(context, 6), UiKit.dp(context, 14), UiKit.dp(context, 6))
         }
-        val timeTv = UiKit.label(context, SimpleDateFormat("HH:mm", Locale.getDefault()).format(now), 38f, textColor, bold = true).apply {
+        val timeTv = UiKit.label(context, ClockFormatPolicy.formatTime(now, app.prefs.clockUse24Hour), 38f, textColor, bold = true).apply {
             letterSpacing = -0.03f
             gravity = Gravity.CENTER
         }
-        val dateTv = UiKit.label(context, SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now), 12.5f, accent, bold = true).apply {
+        val dateTv = UiKit.label(context, ClockFormatPolicy.formatDate(now), 12.5f, accent, bold = true).apply {
             gravity = Gravity.CENTER
         }
         clockTimeTv = timeTv
@@ -1163,6 +1183,11 @@ class HomeScreenManager(
         ctrlGroup.addView(quickToggleRow("Design button", app.prefs.showHomeDesignPill) { app.prefs.showHomeDesignPill = it })
         ctrlGroup.addView(UiKit.divider(context, 10))
         ctrlGroup.addView(quickToggleRow("Edit button", app.prefs.showHomeEditPill) { app.prefs.showHomeEditPill = it })
+        ctrlGroup.addView(UiKit.divider(context, 10))
+        ctrlGroup.addView(quickToggleRow("24-hour clock", app.prefs.clockUse24Hour) {
+            app.prefs.clockUse24Hour = it
+            refreshStatsAndClock()
+        })
         ctrlGroup.addView(UiKit.divider(context, 10))
         ctrlGroup.addView(quickToggleRow("Spotify / YT player", app.prefs.homeMediaPlayerEnabled) { app.prefs.homeMediaPlayerEnabled = it })
         body.addView(ctrlGroup)

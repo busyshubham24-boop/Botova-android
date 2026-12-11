@@ -99,6 +99,7 @@ class MainActivity : Activity() {
     private lateinit var devToolsSheet: DevToolsSheet
 
     private var lastScrollY: Int = 0
+    private var skipFirstResumeRefresh: Boolean = true
     private var isBarCompressed: Boolean = false
     private var isVideoFullscreen: Boolean = false
     private var pendingWallpaperCallback: (() -> Unit)? = null
@@ -169,6 +170,33 @@ class MainActivity : Activity() {
         if (!app.prefs.onboardingCompleted) {
             rootLayout.post { showOnboarding(isFirstRun = true) }
         }
+
+        // Pre-warm GeckoSession after Frame 1 draws if we landed on a pure native Home tab,
+        // and defer network sync / GitHub update check so zero background work slows cold start.
+        rootLayout.post {
+            val active = app.tabManager.getActiveTab()
+            if (active != null && active.isHome && active.session == null && !isFinishing && !isDestroyed) {
+                app.tabManager.ensureSession(active, ::bindSessionDelegates)
+            }
+        }
+        rootLayout.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            app.adBlockSync.syncIfDue(force = false)
+            GitHubUpdateManager.checkIfDueInBackground(this, app.prefs) { release ->
+                if (!isFinishing && !isDestroyed) {
+                    SlideNotice.show(
+                        this,
+                        "Botova ${release.displayVersion} available · Tap to update",
+                        "download",
+                        onClick = {
+                            GitHubUpdateManager.showUpdateDialog(this, app, release) { url ->
+                                app.tabManager.createTab(url = url, isPrivate = false, select = true, delegateBinder = ::bindSessionDelegates); attachActiveTab(forceResume = true, animateKind = "create")
+                            }
+                        }
+                    )
+                }
+            }
+        }, 2500L)
     }
 
     private fun isLandscape(): Boolean =
@@ -208,6 +236,10 @@ class MainActivity : Activity() {
         super.onResume()
         SlideNotice.bindActivityWindow(window)
         applyImmersiveMode()
+        if (skipFirstResumeRefresh) {
+            skipFirstResumeRefresh = false
+            return
+        }
         app.adBlockSync.syncIfDue(force = false)
         attachActiveTab(forceResume = true, animateKind = "none")
         homeManager.refresh(forceRebuild = false)
