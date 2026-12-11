@@ -181,6 +181,124 @@ object ShortcutPolicy {
     }
 }
 
+/**
+ * Pure, unit-testable Google SSO cross-site session isolation policy.
+ * When Google SSO blocking is enabled, signing into a third-party site (like GitHub)
+ * via accounts.google.com immediately purges Google's first-party auth cookies once
+ * the OAuth redirect completes so Google Search and other tabs stay signed out.
+ */
+object GoogleSsoIsolationPolicy {
+    fun extractHost(rawUrl: String?): String {
+        val u = rawUrl?.trim().orEmpty()
+        if (u.isEmpty()) return ""
+        val noScheme = u.substringAfter("://", u)
+        val authority = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        return authority.substringBefore(':').lowercase()
+    }
+
+    fun isGoogleAuthUrl(rawUrl: String?): Boolean {
+        val host = extractHost(rawUrl)
+        return host == "accounts.google.com" || host.endsWith(".accounts.google.com")
+    }
+
+    fun isGoogleSearchOrPortal(rawUrl: String?): Boolean {
+        val host = extractHost(rawUrl)
+        return host == "google.com" ||
+            host == "www.google.com" ||
+            host.endsWith(".google.com") && !isGoogleAuthUrl(rawUrl)
+    }
+
+    fun shouldPurgeGoogleAuthCookies(
+        blockGoogleSso: Boolean,
+        tabVisitedGoogleAuth: Boolean,
+        newUrl: String?
+    ): Boolean {
+        if (!blockGoogleSso || !tabVisitedGoogleAuth) return false
+        val host = extractHost(newUrl)
+        if (host.isEmpty()) return false
+        // Purge as soon as the tab leaves accounts.google.com (either returning to a 3rd-party
+        // site like GitHub after OAuth, or navigating to google.com search).
+        return !isGoogleAuthUrl(newUrl)
+    }
+}
+
+/**
+ * Pure, unit-testable layout model for movable Browser Menu items and client-side
+ * customizable section titles.
+ */
+object MenuLayoutPolicy {
+    const val SECTION_QUICK = "quick"
+    const val SECTION_LIBRARY = "library"
+    const val SECTION_TOGGLES = "toggles"
+    const val SECTION_TOOLS = "tools"
+
+    val SECTION_IDS = listOf(SECTION_QUICK, SECTION_LIBRARY, SECTION_TOGGLES, SECTION_TOOLS)
+
+    val DEFAULT_SECTION_TITLES = mapOf(
+        SECTION_QUICK to "QUICK ACTIONS",
+        SECTION_LIBRARY to "LIBRARY",
+        SECTION_TOGGLES to "TOGGLES",
+        SECTION_TOOLS to "TOOLS"
+    )
+
+    val DEFAULT_SECTION_ITEMS = mapOf(
+        SECTION_QUICK to listOf("qa_new_tab", "qa_private", "qa_share", "qa_find"),
+        SECTION_LIBRARY to listOf("lib_history", "lib_bookmarks", "lib_downloads", "lib_passwords"),
+        SECTION_TOGGLES to listOf("tog_shield", "tog_desktop", "tog_dark", "tog_nsfw"),
+        SECTION_TOOLS to listOf("tool_devtools", "tool_extensions", "tool_edit_home")
+    )
+
+    val ALL_ITEM_KEYS: List<String> = SECTION_IDS.flatMap { DEFAULT_SECTION_ITEMS[it].orEmpty() }
+
+    fun normalizeLayout(raw: Map<String, List<String>>): LinkedHashMap<String, MutableList<String>> {
+        val out = linkedMapOf<String, MutableList<String>>()
+        val seen = HashSet<String>()
+        SECTION_IDS.forEach { sec ->
+            val list = mutableListOf<String>()
+            raw[sec].orEmpty().forEach { key ->
+                if (key in ALL_ITEM_KEYS && seen.add(key)) {
+                    list.add(key)
+                }
+            }
+            out[sec] = list
+        }
+        // Ensure no valid menu item is ever lost
+        SECTION_IDS.forEach { sec ->
+            DEFAULT_SECTION_ITEMS[sec].orEmpty().forEach { key ->
+                if (seen.add(key)) {
+                    out[sec]!!.add(key)
+                }
+            }
+        }
+        return out
+    }
+
+    fun moveItem(
+        layout: Map<String, List<String>>,
+        itemKey: String,
+        targetSection: String,
+        targetIndex: Int? = null
+    ): LinkedHashMap<String, MutableList<String>> {
+        val normalized = normalizeLayout(layout)
+        if (itemKey !in ALL_ITEM_KEYS || targetSection !in SECTION_IDS) return normalized
+        SECTION_IDS.forEach { sec -> normalized[sec]?.remove(itemKey) }
+        val dest = normalized[targetSection]!!
+        val idx = (targetIndex ?: dest.size).coerceIn(0, dest.size)
+        dest.add(idx, itemKey)
+        return normalized
+    }
+
+    fun sanitizeSectionTitle(raw: String, sectionId: String): String {
+        val cleaned = raw
+            .map { if (it.code < 0x20 || it.code == 0x7F) ' ' else it }
+            .joinToString("")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(32)
+        return cleaned.ifBlank { DEFAULT_SECTION_TITLES[sectionId] ?: sectionId.uppercase() }
+    }
+}
+
 enum class WallpaperOption(
     val id: String,
     val label: String,
@@ -421,7 +539,7 @@ class PrefsManager(private val appContext: Context) {
         when (presetId) {
             "privacy" -> {
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -435,7 +553,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "developer" -> {
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = false
                 autoHibernateTabs = false
@@ -450,7 +568,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "reading" -> {
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -466,7 +584,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "family" -> {
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -480,7 +598,7 @@ class PrefsManager(private val appContext: Context) {
             }
             else -> { // everyday
                 adBlockEnabled = true
-                blockGoogleSso = false
+                blockGoogleSso = true
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -503,7 +621,7 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putBoolean("ad_block", v).apply()
 
     var blockGoogleSso: Boolean
-        get() = prefs.getBoolean("block_google_sso", false)
+        get() = prefs.getBoolean("block_google_sso", true)
         set(v) = prefs.edit().putBoolean("block_google_sso", v).apply()
 
     var stripTrackingParams: Boolean
@@ -1655,4 +1773,63 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putString("notif_origin", v.id).apply()
 
     val sitePermissions: SitePermissionStore by lazy { SitePermissionStore(prefs) }
+
+    // ==================== MOVABLE MENU LAYOUT & CUSTOM SECTION NAMES ====================
+    fun getMenuLayout(): LinkedHashMap<String, MutableList<String>> {
+        val raw = prefs.getString("menu_layout_v1_json", null)
+        if (raw.isNullOrBlank()) {
+            return MenuLayoutPolicy.normalizeLayout(MenuLayoutPolicy.DEFAULT_SECTION_ITEMS)
+        }
+        val parsed = mutableMapOf<String, List<String>>()
+        try {
+            val obj = JSONObject(raw)
+            MenuLayoutPolicy.SECTION_IDS.forEach { sec ->
+                val arr = obj.optJSONArray(sec)
+                if (arr != null) {
+                    val items = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        items.add(arr.optString(i))
+                    }
+                    parsed[sec] = items
+                }
+            }
+        } catch (_: Exception) {}
+        return MenuLayoutPolicy.normalizeLayout(parsed)
+    }
+
+    fun saveMenuLayout(layout: Map<String, List<String>>) {
+        val normalized = MenuLayoutPolicy.normalizeLayout(layout)
+        val obj = JSONObject()
+        MenuLayoutPolicy.SECTION_IDS.forEach { sec ->
+            val arr = JSONArray()
+            normalized[sec].orEmpty().forEach { arr.put(it) }
+            obj.put(sec, arr)
+        }
+        prefs.edit().putString("menu_layout_v1_json", obj.toString()).apply()
+    }
+
+    fun moveMenuItem(itemKey: String, targetSection: String, targetIndex: Int? = null) {
+        val updated = MenuLayoutPolicy.moveItem(getMenuLayout(), itemKey, targetSection, targetIndex)
+        saveMenuLayout(updated)
+    }
+
+    fun getMenuSectionTitle(sectionId: String): String {
+        val saved = prefs.getString("menu_sec_title_$sectionId", null)
+        return if (saved.isNullOrBlank()) {
+            MenuLayoutPolicy.DEFAULT_SECTION_TITLES[sectionId] ?: sectionId.uppercase()
+        } else {
+            saved
+        }
+    }
+
+    fun setMenuSectionTitle(sectionId: String, rawTitle: String) {
+        val clean = MenuLayoutPolicy.sanitizeSectionTitle(rawTitle, sectionId)
+        prefs.edit().putString("menu_sec_title_$sectionId", clean).apply()
+    }
+
+    fun resetMenuLayout() {
+        val ed = prefs.edit().remove("menu_layout_v1_json")
+        MenuLayoutPolicy.SECTION_IDS.forEach { sec -> ed.remove("menu_sec_title_$sec") }
+        ed.apply()
+    }
 }

@@ -52,6 +52,14 @@ class SitePermissionStore(private val prefs: SharedPreferences) {
             permissionLabel(permissionType) != null
     }
 
+    @Volatile
+    private var cachedRoot: JSONObject? = null
+
+    private fun saveRoot(root: JSONObject) {
+        cachedRoot = root
+        prefs.edit().putString(KEY_SITE_PERMS_JSON, root.toString()).apply()
+    }
+
     @Synchronized
     fun getDecision(rawUri: String?, permissionType: Int): Boolean? {
         val origin = normalizeOrigin(rawUri) ?: return null
@@ -68,7 +76,7 @@ class SitePermissionStore(private val prefs: SharedPreferences) {
         val root = loadJson()
         val siteObj = root.optJSONObject(origin) ?: JSONObject().also { root.put(origin, it) }
         siteObj.put(permissionType.toString(), allowed)
-        prefs.edit().putString(KEY_SITE_PERMS_JSON, root.toString()).apply()
+        saveRoot(root)
     }
 
     @Synchronized
@@ -82,7 +90,7 @@ class SitePermissionStore(private val prefs: SharedPreferences) {
             if (siteObj.length() == 0) {
                 root.remove(origin)
             }
-            prefs.edit().putString(KEY_SITE_PERMS_JSON, root.toString()).apply()
+            saveRoot(root)
         }
     }
 
@@ -92,12 +100,13 @@ class SitePermissionStore(private val prefs: SharedPreferences) {
         val root = loadJson()
         if (root.has(origin)) {
             root.remove(origin)
-            prefs.edit().putString(KEY_SITE_PERMS_JSON, root.toString()).apply()
+            saveRoot(root)
         }
     }
 
     @Synchronized
     fun clearAll() {
+        cachedRoot = JSONObject()
         prefs.edit().remove(KEY_SITE_PERMS_JSON).apply()
     }
 
@@ -122,11 +131,18 @@ class SitePermissionStore(private val prefs: SharedPreferences) {
     }
 
     private fun loadJson(): JSONObject {
-        val raw = prefs.getString(KEY_SITE_PERMS_JSON, null) ?: return JSONObject()
-        return try {
-            JSONObject(raw)
-        } catch (_: Exception) {
+        cachedRoot?.let { return it }
+        val raw = prefs.getString(KEY_SITE_PERMS_JSON, null)
+        val parsed = if (raw.isNullOrBlank()) {
             JSONObject()
+        } else {
+            try {
+                JSONObject(raw)
+            } catch (_: Exception) {
+                JSONObject()
+            }
         }
+        cachedRoot = parsed
+        return parsed
     }
 }

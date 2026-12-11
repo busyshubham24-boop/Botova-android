@@ -25,6 +25,7 @@ data class TabItem(
     var canGoForward: Boolean = false,
     var progress: Int = 0,
     var isSecure: Boolean = false,
+    var visitedGoogleAuth: Boolean = false,
     var thumbnail: Bitmap? = null,
     var session: GeckoSession? = null
 ) {

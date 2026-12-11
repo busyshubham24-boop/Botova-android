@@ -116,4 +116,62 @@ class UpdateAndClockPolicyTest {
             assertTrue(y in 0.06f..0.92f)
         }
     }
+
+    @Test
+    fun googleSsoIsolationPurgesCookiesAfterOAuthRedirectToThirdPartyOrSearch() {
+        assertTrue(GoogleSsoIsolationPolicy.isGoogleAuthUrl("https://accounts.google.com/o/oauth2/v2/auth?client_id=123"))
+        assertFalse(GoogleSsoIsolationPolicy.isGoogleAuthUrl("https://github.com/login"))
+        assertTrue(GoogleSsoIsolationPolicy.isGoogleSearchOrPortal("https://www.google.com/search?q=botova"))
+
+        // While still on accounts.google.com, do NOT purge yet (so OAuth finishes cleanly)
+        assertFalse(
+            GoogleSsoIsolationPolicy.shouldPurgeGoogleAuthCookies(
+                blockGoogleSso = true,
+                tabVisitedGoogleAuth = true,
+                newUrl = "https://accounts.google.com/v3/signin/challenge"
+            )
+        )
+        // Once redirected back to GitHub, immediately purge Google auth cookies
+        assertTrue(
+            GoogleSsoIsolationPolicy.shouldPurgeGoogleAuthCookies(
+                blockGoogleSso = true,
+                tabVisitedGoogleAuth = true,
+                newUrl = "https://github.com/session"
+            )
+        )
+        // Navigating to Google Search after OAuth also triggers purge
+        assertTrue(
+            GoogleSsoIsolationPolicy.shouldPurgeGoogleAuthCookies(
+                blockGoogleSso = true,
+                tabVisitedGoogleAuth = true,
+                newUrl = "https://www.google.com/"
+            )
+        )
+        // Disabled toggle does not purge
+        assertFalse(
+            GoogleSsoIsolationPolicy.shouldPurgeGoogleAuthCookies(
+                blockGoogleSso = false,
+                tabVisitedGoogleAuth = true,
+                newUrl = "https://github.com/"
+            )
+        )
+    }
+
+    @Test
+    fun menuLayoutPolicyMovesItemsAcrossSectionsAndSanitizesSectionTitles() {
+        val base = MenuLayoutPolicy.normalizeLayout(MenuLayoutPolicy.DEFAULT_SECTION_ITEMS)
+        assertTrue("lib_downloads" in base[MenuLayoutPolicy.SECTION_LIBRARY]!!)
+
+        // Move Downloads into Quick Actions at index 0
+        val moved = MenuLayoutPolicy.moveItem(base, "lib_downloads", MenuLayoutPolicy.SECTION_QUICK, 0)
+        assertEquals("lib_downloads", moved[MenuLayoutPolicy.SECTION_QUICK]!!.first())
+        assertFalse("lib_downloads" in moved[MenuLayoutPolicy.SECTION_LIBRARY]!!)
+
+        // Total item count remains invariant (zero lost or duplicated items)
+        val total = moved.values.sumOf { it.size }
+        assertEquals(MenuLayoutPolicy.ALL_ITEM_KEYS.size, total)
+
+        assertEquals("FAVORITES", MenuLayoutPolicy.sanitizeSectionTitle("  FAVORITES\n\t  ", MenuLayoutPolicy.SECTION_QUICK))
+        assertEquals("TOOLS", MenuLayoutPolicy.sanitizeSectionTitle("   ", MenuLayoutPolicy.SECTION_TOOLS))
+    }
 }

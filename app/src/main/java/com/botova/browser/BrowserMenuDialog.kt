@@ -204,7 +204,6 @@ class BrowserMenuDialog(
         val titleTv = UiKit.label(context, "Menu", 15f, UiKit.TEXT_PRIMARY, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val editBtn = UiKit.pillButton(context, "Edit", UiKit.BG_CARD, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {}
         val moveBtn = ImageView(context).apply {
             setImageDrawable(UiKit.iconDrawable("move", UiKit.TEXT_MUTED))
             setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
@@ -231,7 +230,6 @@ class BrowserMenuDialog(
 
         header.addView(brandIcon)
         header.addView(titleTv)
-        header.addView(editBtn)
         header.addView(moveBtn)
         header.addView(closeBtn)
         drawer.addView(header)
@@ -260,190 +258,305 @@ class BrowserMenuDialog(
             }
         }
 
-        lateinit var renderBody: () -> Unit
-        renderBody = {
-            body.removeAllViews()
-            editBtn.text = if (isEditMode) "Done" else "Edit"
-            editBtn.setTextColor(if (isEditMode) UiKit.ON_ACCENT else UiKit.TEXT_SECONDARY)
-            editBtn.background = UiKit.roundedBg(
-                context,
-                if (isEditMode) accent else UiKit.BG_CARD,
-                10,
-                if (isEditMode) Color.TRANSPARENT else UiKit.BORDER_LIGHT
-            )
+        data class MenuEntryDef(
+            val key: String,
+            val icon: String,
+            val label: String,
+            val badge: String? = null,
+            val badgeAccent: Int? = null,
+            val enabled: Boolean = true,
+            val onClick: () -> Unit
+        )
 
-            // Compact Navigation Strip
-            if (!app.prefs.isMenuItemHidden("nav_strip")) {
-                val navWrap = LinearLayout(context).apply {
+        lateinit var renderBody: () -> Unit
+
+        fun showRenameSectionDialog(sectionId: String) {
+            val currentName = app.prefs.getMenuSectionTitle(sectionId)
+            val et = UiKit.styledEditText(context, "Section name").apply {
+                setText(currentName)
+                setSelection(text.length)
+            }
+            UiKit.showModalDialog(
+                context = context,
+                title = "Rename section",
+                content = et,
+                positiveText = "Save",
+                negativeText = "Cancel",
+                accentColor = accent,
+                onPositive = {
+                    app.prefs.setMenuSectionTitle(sectionId, et.text.toString())
+                    renderBody()
+                    SlideNotice.show(context, "Section renamed", "check")
+                }
+            )
+        }
+
+        fun showMoveItemDialog(entry: MenuEntryDef, currentSection: String, currentIndex: Int, sectionSize: Int) {
+            val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            box.addView(UiKit.label(context, "Move \"${entry.label}\" within this section or into another section:", 12f, UiKit.TEXT_SECONDARY))
+            box.addView(UiKit.spacer(context, 10))
+
+            var moveDialog: Dialog? = null
+
+            val orderRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            orderRow.addView(UiKit.pillButton(
+                context,
+                "Move up",
+                if (currentIndex > 0) soft else UiKit.BG_CARD,
+                if (currentIndex > 0) accent else UiKit.TEXT_MUTED,
+                if (currentIndex > 0) accent else UiKit.BORDER_LIGHT
+            ) {
+                if (currentIndex > 0) {
+                    app.prefs.moveMenuItem(entry.key, currentSection, currentIndex - 1)
+                    moveDialog?.dismiss()
+                    renderBody()
+                    SlideNotice.show(context, "Moved ${entry.label} up", "check")
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(context, 6)
+                }
+            })
+            orderRow.addView(UiKit.pillButton(
+                context,
+                "Move down",
+                if (currentIndex < sectionSize - 1) soft else UiKit.BG_CARD,
+                if (currentIndex < sectionSize - 1) accent else UiKit.TEXT_MUTED,
+                if (currentIndex < sectionSize - 1) accent else UiKit.BORDER_LIGHT
+            ) {
+                if (currentIndex < sectionSize - 1) {
+                    app.prefs.moveMenuItem(entry.key, currentSection, currentIndex + 1)
+                    moveDialog?.dismiss()
+                    renderBody()
+                    SlideNotice.show(context, "Moved ${entry.label} down", "check")
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            box.addView(orderRow)
+            box.addView(UiKit.spacer(context, 12))
+            box.addView(UiKit.label(context, "Move to section (auto-adapts style)", 11.5f, UiKit.TEXT_MUTED, bold = true))
+            box.addView(UiKit.spacer(context, 6))
+
+            MenuLayoutPolicy.SECTION_IDS.forEach { secId ->
+                val secTitle = app.prefs.getMenuSectionTitle(secId)
+                val isCurrent = secId == currentSection
+                val styleHint = if (secId == MenuLayoutPolicy.SECTION_QUICK) "Tile grid" else "List row"
+                val secRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = UiKit.roundedBg(context, UiKit.BG_CARD, 12)
-                    setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
-                }
-                navWrap.addView(navIconBtn("back", activeTab?.canGoBack == true, accent) { closeThen(onBack) })
-                navWrap.addView(navIconBtn("forward", activeTab?.canGoForward == true, accent) { closeThen(onForward) })
-                navWrap.addView(navIconBtn("reload", true, accent) { closeThen(onReload) })
-                navWrap.addView(navIconBtn(if (isBookmarked) "bookmark_filled" else "bookmark", hasUrl, if (isBookmarked) accent else UiKit.TEXT_PRIMARY) {
-                    closeThen(onToggleBookmark)
-                })
-                if (isEditMode) {
-                    navWrap.addView(removeChip {
-                        app.prefs.setMenuItemHidden("nav_strip", true)
-                        renderBody()
-                    })
-                }
-                body.addView(navWrap)
-                body.addView(UiKit.spacer(context, 10))
-            }
-
-            // 2-Column Quick Actions Grid (visually lighter, flat integrated tiles)
-            val quickEntries = mutableListOf<Triple<String, Pair<String, String>, () -> Unit>>()
-            if (!app.prefs.isMenuItemHidden("qa_new_tab")) {
-                quickEntries.add(Triple("qa_new_tab", "plus" to "New tab") { closeThen { onNewTab(false) } })
-            }
-            if (!app.prefs.isMenuItemHidden("qa_private")) {
-                quickEntries.add(Triple("qa_private", "incognito" to "Private") { closeThen { onNewTab(true) } })
-            }
-            if (!app.prefs.isMenuItemHidden("qa_share")) {
-                quickEntries.add(Triple("qa_share", "share" to "Share") { if (hasUrl) closeThen(onShare) })
-            }
-            if (!app.prefs.isMenuItemHidden("qa_find")) {
-                quickEntries.add(Triple("qa_find", "search" to "Find in page") { if (hasUrl) closeThen(onFindInPage) })
-            }
-
-            if (quickEntries.isNotEmpty()) {
-                var i = 0
-                while (i < quickEntries.size) {
-                    val row = LinearLayout(context).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    }
-                    for (c in 0 until 2) {
-                        val item = quickEntries.getOrNull(i + c)
-                        if (item != null) {
-                            val tileEnabled = when (item.first) {
-                                "qa_share", "qa_find" -> hasUrl
-                                else -> true
-                            }
-                            val tile = quickActionTile(
-                                icon = item.second.first,
-                                label = item.second.second,
-                                enabled = tileEnabled,
-                                onClick = item.third,
-                                onRemove = if (isEditMode) {
-                                    {
-                                        app.prefs.setMenuItemHidden(item.first, true)
-                                        renderBody()
-                                    }
-                                } else null
-                            )
-                            tile.layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(context, 44), 1f).apply {
-                                if (c == 0) marginEnd = UiKit.dp(context, 8)
-                            }
-                            row.addView(tile)
-                        } else {
-                            row.addView(View(context).apply {
-                                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-                            })
+                    background = UiKit.roundedBg(
+                        context,
+                        if (isCurrent) soft else UiKit.BG_CARD,
+                        10,
+                        if (isCurrent) accent else UiKit.BORDER_LIGHT
+                    )
+                    setPadding(UiKit.dp(context, 12), UiKit.dp(context, 9), UiKit.dp(context, 12), UiKit.dp(context, 9))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = UiKit.dp(context, 6) }
+                    setOnClickListener {
+                        if (!isCurrent) {
+                            app.prefs.moveMenuItem(entry.key, secId)
+                            moveDialog?.dismiss()
+                            renderBody()
+                            SlideNotice.show(context, "Moved ${entry.label} to $secTitle", "check")
                         }
                     }
-                    body.addView(row)
-                    body.addView(UiKit.spacer(context, 8))
-                    i += 2
+                    addView(UiKit.label(context, secTitle, 12.5f, if (isCurrent) accent else UiKit.TEXT_PRIMARY, bold = true).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    addView(UiKit.label(context, if (isCurrent) "Current" else styleHint, 10.5f, if (isCurrent) accent else UiKit.TEXT_MUTED, bold = isCurrent))
+                }
+                box.addView(secRow)
+            }
+
+            moveDialog = UiKit.showModalDialog(
+                context = context,
+                title = "Arrange menu button",
+                content = box,
+                positiveText = "Done",
+                neutralText = "Reset layout",
+                accentColor = accent,
+                onNeutral = {
+                    app.prefs.resetMenuLayout()
+                    renderBody()
+                    SlideNotice.show(context, "Menu layout reset", "restore")
+                }
+            )
+        }
+
+        fun editableSectionHeader(sectionId: String): LinearLayout {
+            val title = app.prefs.getMenuSectionTitle(sectionId)
+            return LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.dp(context, 6), UiKit.dp(context, 2), UiKit.dp(context, 6), UiKit.dp(context, 5))
+                setOnClickListener { showRenameSectionDialog(sectionId) }
+                setOnLongClickListener {
+                    showRenameSectionDialog(sectionId)
+                    true
+                }
+                addView(UiKit.label(context, title.uppercase(), 10.5f, UiKit.TEXT_MUTED, bold = true).apply {
+                    letterSpacing = 0.08f
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(ImageView(context).apply {
+                    setImageDrawable(UiKit.iconDrawable("edit", UiKit.TEXT_MUTED))
+                    alpha = 0.65f
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 12), UiKit.dp(context, 12))
+                })
+            }
+        }
+
+        renderBody = {
+            body.removeAllViews()
+
+            // Compact Navigation Strip
+            val navWrap = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.roundedBg(context, UiKit.BG_CARD, 12)
+                setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
+            }
+            navWrap.addView(navIconBtn("back", activeTab?.canGoBack == true, accent) { closeThen(onBack) })
+            navWrap.addView(navIconBtn("forward", activeTab?.canGoForward == true, accent) { closeThen(onForward) })
+            navWrap.addView(navIconBtn("reload", true, accent) { closeThen(onReload) })
+            navWrap.addView(navIconBtn(if (isBookmarked) "bookmark_filled" else "bookmark", hasUrl, if (isBookmarked) accent else UiKit.TEXT_PRIMARY) {
+                closeThen(onToggleBookmark)
+            })
+            body.addView(navWrap)
+            body.addView(UiKit.spacer(context, 10))
+
+            // Unified registry of movable menu items (auto-adapts between Tile and Row by section)
+            val pwBadge = if (!app.passwordManager.isAccessAllowed()) "Locked"
+            else app.passwordManager.count().let { if (it > 0) "$it" else null }
+
+            val entriesByKey = mapOf(
+                "qa_new_tab" to MenuEntryDef("qa_new_tab", "plus", "New tab") { closeThen { onNewTab(false) } },
+                "qa_private" to MenuEntryDef("qa_private", "incognito", "Private") { closeThen { onNewTab(true) } },
+                "qa_share" to MenuEntryDef("qa_share", "share", "Share", enabled = hasUrl) { if (hasUrl) closeThen(onShare) },
+                "qa_find" to MenuEntryDef("qa_find", "search", "Find in page", enabled = hasUrl) { if (hasUrl) closeThen(onFindInPage) },
+                "lib_history" to MenuEntryDef("lib_history", "history", "History") { closeThen { onOpenLibrary("history") } },
+                "lib_bookmarks" to MenuEntryDef("lib_bookmarks", "bookmark", "Bookmarks") { closeThen { onOpenLibrary("bookmarks") } },
+                "lib_downloads" to MenuEntryDef("lib_downloads", "download", "Downloads") { closeThen { onOpenLibrary("downloads") } },
+                "lib_passwords" to MenuEntryDef("lib_passwords", "lock", "Passwords", badge = pwBadge) { closeThen { onOpenLibrary("passwords") } },
+                "tog_shield" to MenuEntryDef(
+                    "tog_shield", "shield", "Ad & tracker shield",
+                    badge = if (app.prefs.adBlockEnabled) "On" else "Off",
+                    badgeAccent = if (app.prefs.adBlockEnabled) accent else null
+                ) { closeThen(onToggleShield) },
+                "tog_desktop" to MenuEntryDef(
+                    "tog_desktop", "desktop", "Desktop site",
+                    badge = if (app.prefs.desktopMode) "On" else "Off",
+                    badgeAccent = if (app.prefs.desktopMode) accent else null
+                ) { closeThen(onToggleDesktop) },
+                "tog_dark" to MenuEntryDef(
+                    "tog_dark", "moon", "Force dark pages",
+                    badge = if (app.prefs.forcedDark) "On" else "Off",
+                    badgeAccent = if (app.prefs.forcedDark) accent else null
+                ) { closeThen(onToggleForceDark) },
+                "tog_nsfw" to MenuEntryDef(
+                    "tog_nsfw", "filter", "NSFW filter",
+                    badge = if (app.prefs.nsfwFilterEnabled) "On" else "Off",
+                    badgeAccent = if (app.prefs.nsfwFilterEnabled) accent else null
+                ) { closeThen(onToggleNsfw) },
+                "tool_devtools" to MenuEntryDef("tool_devtools", "code", "Developer tools") { closeThen(onOpenDevTools) },
+                "tool_extensions" to MenuEntryDef("tool_extensions", "extensions", "Firefox add-ons") { closeThen(onOpenExtensions) },
+                "tool_edit_home" to MenuEntryDef("tool_edit_home", "edit", "Customize home screen") { closeThen(onEditHomeLayout) }
+            )
+
+            val layout = app.prefs.getMenuLayout()
+            MenuLayoutPolicy.SECTION_IDS.forEach { secId ->
+                val secItems = layout[secId].orEmpty().mapNotNull { entriesByKey[it] }
+                if (secItems.isEmpty()) return@forEach
+
+                body.addView(editableSectionHeader(secId))
+                if (secId == MenuLayoutPolicy.SECTION_QUICK) {
+                    // Auto-adapt items in Quick section into 2-column compact tiles
+                    var i = 0
+                    while (i < secItems.size) {
+                        val row = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            )
+                        }
+                        for (c in 0 until 2) {
+                            val idx = i + c
+                            val item = secItems.getOrNull(idx)
+                            if (item != null) {
+                                val tile = quickActionTile(
+                                    icon = item.icon,
+                                    label = if (item.badge != null && (item.badge == "On" || item.badge == "Off")) "${item.label} · ${item.badge}" else item.label,
+                                    enabled = item.enabled,
+                                    onClick = item.onClick,
+                                    onRemove = null
+                                ).apply {
+                                    setOnLongClickListener {
+                                        showMoveItemDialog(item, secId, idx, secItems.size)
+                                        true
+                                    }
+                                }
+                                tile.layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(context, 44), 1f).apply {
+                                    if (c == 0) marginEnd = UiKit.dp(context, 8)
+                                }
+                                row.addView(tile)
+                            } else {
+                                row.addView(View(context).apply {
+                                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                                })
+                            }
+                        }
+                        body.addView(row)
+                        body.addView(UiKit.spacer(context, 8))
+                        i += 2
+                    }
+                    body.addView(UiKit.spacer(context, 2))
+                } else {
+                    // Auto-adapt items in list sections into full-width grouped rows
+                    val rows = secItems.mapIndexed { idx, item ->
+                        flatMenuRow(
+                            icon = item.icon,
+                            label = item.label,
+                            badgeText = item.badge,
+                            activeColor = item.badgeAccent,
+                            editing = false,
+                            onRemove = {}
+                        ) {
+                            if (item.enabled) item.onClick()
+                        }.apply {
+                            alpha = if (item.enabled) 1f else 0.4f
+                            setOnLongClickListener {
+                                showMoveItemDialog(item, secId, idx, secItems.size)
+                                true
+                            }
+                        }
+                    }
+                    addFlatGroup(body, rows)
+                    body.addView(UiKit.spacer(context, 10))
                 }
             }
 
-            // Flat Grouped Navigation List — Library
-            val libRows = mutableListOf<View>()
-            if (!app.prefs.isMenuItemHidden("lib_history")) {
-                libRows.add(flatMenuRow("history", "History", null, null, isEditMode, {
-                    app.prefs.setMenuItemHidden("lib_history", true); renderBody()
-                }) { closeThen { onOpenLibrary("history") } })
-            }
-            if (!app.prefs.isMenuItemHidden("lib_bookmarks")) {
-                libRows.add(flatMenuRow("bookmark", "Bookmarks", null, null, isEditMode, {
-                    app.prefs.setMenuItemHidden("lib_bookmarks", true); renderBody()
-                }) { closeThen { onOpenLibrary("bookmarks") } })
-            }
-            if (!app.prefs.isMenuItemHidden("lib_downloads")) {
-                libRows.add(flatMenuRow("download", "Downloads", null, null, isEditMode, {
-                    app.prefs.setMenuItemHidden("lib_downloads", true); renderBody()
-                }) { closeThen { onOpenLibrary("downloads") } })
-            }
-            if (!app.prefs.isMenuItemHidden("lib_passwords")) {
-                val pwBadge = if (!app.passwordManager.isAccessAllowed()) "Locked"
-                else app.passwordManager.count().let { if (it > 0) "$it" else null }
-                libRows.add(flatMenuRow("lock", "Passwords", pwBadge, null, isEditMode, {
-                    app.prefs.setMenuItemHidden("lib_passwords", true); renderBody()
-                }) { closeThen { onOpenLibrary("passwords") } })
-            }
-            if (libRows.isNotEmpty()) {
-                body.addView(sectionLabel("LIBRARY"))
-                addFlatGroup(body, libRows)
-                body.addView(UiKit.spacer(context, 10))
-            }
-
-            // Flat Grouped Page Controls & Shields
-            val pageRows = mutableListOf<View>()
-            if (!app.prefs.isMenuItemHidden("tog_shield")) {
-                val active = app.prefs.adBlockEnabled
-                pageRows.add(flatMenuRow("shield", "Ad & tracker shield", if (active) "On" else "Off", if (active) accent else null, isEditMode, {
-                    app.prefs.setMenuItemHidden("tog_shield", true); renderBody()
-                }) { closeThen(onToggleShield) })
-            }
-            if (!app.prefs.isMenuItemHidden("tog_desktop")) {
-                val active = app.prefs.desktopMode
-                pageRows.add(flatMenuRow("desktop", "Desktop site", if (active) "On" else "Off", if (active) accent else null, isEditMode, {
-                    app.prefs.setMenuItemHidden("tog_desktop", true); renderBody()
-                }) { closeThen(onToggleDesktop) })
-            }
-            if (!app.prefs.isMenuItemHidden("tog_dark")) {
-                val active = app.prefs.forcedDark
-                pageRows.add(flatMenuRow("moon", "Force dark pages", if (active) "On" else "Off", if (active) accent else null, isEditMode, {
-                    app.prefs.setMenuItemHidden("tog_dark", true); renderBody()
-                }) { closeThen(onToggleForceDark) })
-            }
-            if (!app.prefs.isMenuItemHidden("tog_nsfw")) {
-                val active = app.prefs.nsfwFilterEnabled
-                pageRows.add(flatMenuRow("filter", "NSFW filter", if (active) "On" else "Off", if (active) accent else null, isEditMode, {
-                    app.prefs.setMenuItemHidden("tog_nsfw", true); renderBody()
-                }) { closeThen(onToggleNsfw) })
-            }
-            if (pageRows.isNotEmpty()) {
-                body.addView(sectionLabel("PAGE & PRIVACY"))
-                addFlatGroup(body, pageRows)
-                body.addView(UiKit.spacer(context, 10))
-            }
-
-            // Tools
-            val toolRows = mutableListOf<View>()
-            if (!app.prefs.isMenuItemHidden("tool_devtools")) {
-                toolRows.add(flatMenuRow("code", "Developer tools", null, null, isEditMode, {
-                    app.prefs.setMenuItemHidden("tool_devtools", true); renderBody()
-                }) { closeThen(onOpenDevTools) })
-            }
-            if (!app.prefs.isMenuItemHidden("tool_extensions")) {
-                toolRows.add(flatMenuRow("extensions", "Firefox add-ons", null, null, isEditMode, {
-                    app.prefs.setMenuItemHidden("tool_extensions", true); renderBody()
-                }) { closeThen(onOpenExtensions) })
-            }
-            if (!app.prefs.isMenuItemHidden("tool_edit_home")) {
-                toolRows.add(flatMenuRow("edit", "Customize home screen", null, null, isEditMode, {
-                    app.prefs.setMenuItemHidden("tool_edit_home", true); renderBody()
-                }) { closeThen(onEditHomeLayout) })
-            }
-            if (toolRows.isNotEmpty()) {
-                body.addView(sectionLabel("TOOLS"))
-                addFlatGroup(body, toolRows)
-            }
+            // Subtle hint for long-press move & tap section rename
+            body.addView(UiKit.label(context, "Long-press any button to move · Tap a section title to rename", 10f, UiKit.TEXT_MUTED).apply {
+                setPadding(UiKit.dp(context, 6), 0, UiKit.dp(context, 6), UiKit.dp(context, 4))
+            })
 
             // ---- ABOUT BOTOVA (End of menu: GitHub repo + Update + Auto-update tick) ----
             body.addView(UiKit.spacer(context, 10))
             body.addView(sectionLabel("ABOUT BOTOVA"))
-            val currentVer = GitHubUpdateManager.currentVersionName(context)
             val aboutRows = mutableListOf<View>()
 
-            // Row 1: Botova version + short GitHub icon chip
+            // Row 1: Simple Botova label + short GitHub icon chip
             val brandRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -453,7 +566,7 @@ class BrowserMenuDialog(
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            verCol.addView(UiKit.label(context, "Botova v$currentVer", 13f, UiKit.TEXT_PRIMARY, bold = true))
+            verCol.addView(UiKit.label(context, "Botova", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
             val updateStatusTv = UiKit.label(context, "Checks every 3 days", 10.5f, UiKit.TEXT_MUTED)
             verCol.addView(updateStatusTv)
             brandRow.addView(verCol)
@@ -594,52 +707,9 @@ class BrowserMenuDialog(
             aboutRows.add(updateWrap)
             addFlatGroup(body, aboutRows)
 
-            // Hidden Items Restore Section (visible in Edit Mode)
-            val hiddenKeys = app.prefs.getHiddenMenuItems()
-            if (isEditMode && hiddenKeys.isNotEmpty()) {
-                body.addView(UiKit.spacer(context, 12))
-                val hdrRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                hdrRow.addView(sectionLabel("HIDDEN ITEMS (${hiddenKeys.size})").apply {
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                hdrRow.addView(UiKit.pillButton(context, "Restore all", soft, accent) {
-                    app.prefs.restoreAllMenuItems()
-                    renderBody()
-                    SlideNotice.show(context, "All menu items restored", "restore")
-                })
-                body.addView(hdrRow)
-                body.addView(UiKit.spacer(context, 4))
-
-                val hiddenRows = allMenuItems.filter { hiddenKeys.contains(it.key) }.map { meta ->
-                    LinearLayout(context).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(UiKit.dp(context, 12), UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 8))
-                        addView(UiKit.label(context, meta.label, 12.5f, UiKit.TEXT_SECONDARY).apply {
-                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                        })
-                        addView(UiKit.pillButton(context, "Restore", soft, accent) {
-                            app.prefs.setMenuItemHidden(meta.key, false)
-                            renderBody()
-                        })
-                    }
-                }
-                addFlatGroup(body, hiddenRows)
-            }
-
             UiKit.applyFontTree(context, body)
         }
 
-        editBtn.setOnClickListener {
-            AnimKit.animateTap(editBtn) {
-                isEditMode = !isEditMode
-                renderBody()
-                drawer.post { clampDrawerToSafeBounds() }
-            }
-        }
         renderBody()
 
         // ---- 3. PINNED BOTTOM SETTINGS ACTION ----
