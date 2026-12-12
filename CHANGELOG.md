@@ -4,7 +4,7 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 
 ## [V2] — 2026-12-12
 
-**Version**: `2.8.0` (`versionCode = 3`) · **Target SDK**: `36` (Android 16) · **Asset**: `Botova V2.apk`
+**Release**: `V2` · **Target SDK**: `36` (Android 16) · **Asset**: `Botova V2.apk`
 
 ### Added
 - **Per-Site Google Auth Isolation (`GoogleSsoIsolationPolicy`)**: Keeps you signed into third-party websites authenticated via Google while automatically clearing `accounts.google.com` and `google.com` session cookies `1500ms` after the OAuth redirect settles on the destination host (configurable via **Keep Google sign-in per site** in Settings).
@@ -27,7 +27,7 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 
 ## [V1] — 2026-12-09
 
-**Version**: `2.6.0` (`Build 1 fix3`)
+**Release**: `V1`
 
 ### Added
 - Initial public open-source release powered by **Mozilla GeckoView (`arm64-v8a`)** and Rust JNI core (`libbotova_core.so`).

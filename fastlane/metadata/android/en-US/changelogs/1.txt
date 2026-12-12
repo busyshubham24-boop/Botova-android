@@ -1,3 +1,3 @@
-- Initial public release V1 (2.6.0 Build 1 fix3)
+- Initial public release V1
 - Fixed live minute/timezone updates on the Home Clock & Date widget
 - Added full Settings customization (custom window title, tab order/titles/visibility, and section headers)
