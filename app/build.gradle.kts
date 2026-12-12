@@ -82,5 +82,5 @@ dependencies {
     implementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261204170453")
     implementation("androidx.core:core-ktx:1.15.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation("com.vaadin.external.google:android-json:0.0.20131108.vaadin1")
 }
