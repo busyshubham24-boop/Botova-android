@@ -24,10 +24,10 @@ class UpdateAndClockPolicyTest {
 
     @Test
     fun semverComparisonDetectsNewerReleasesFromTagOrApkName() {
-        assertTrue(UpdateVersionPolicy.isNewerVersion("v2.8.0", "Botova 2.8.0", null, "2.7.0"))
-        assertTrue(UpdateVersionPolicy.isNewerVersion("V2", "Release 2", "Botova-2.7.1-arm64.apk", "2.7.0"))
-        assertFalse(UpdateVersionPolicy.isNewerVersion("V1", "V1", "Botova-2.6.0-Build1-fix3.apk", "2.7.0"))
-        assertFalse(UpdateVersionPolicy.isNewerVersion("v2.7.0", "v2.7.0", null, "2.7.0"))
+        assertTrue(UpdateVersionPolicy.isNewerVersion("v2.2.0", "Botova 2.2.0", null, "2.1"))
+        assertTrue(UpdateVersionPolicy.isNewerVersion("V2", "Release 2", "Botova-2.7.1-arm64.apk", "2.1"))
+        assertFalse(UpdateVersionPolicy.isNewerVersion("V1", "V1", "Botova-2.0.0-Build1-fix3.apk", "2.1"))
+        assertFalse(UpdateVersionPolicy.isNewerVersion("v2.1", "v2.1", null, "2.1"))
     }
 
     @Test
@@ -42,14 +42,14 @@ class UpdateAndClockPolicyTest {
     @Test
     fun autoInstallPolicyOnlyTriggersWhenTickedAndAssetTrusted() {
         val trustedAsset = ReleaseApkAsset(
-            name = "Botova-2.8.0-arm64.apk",
-            downloadUrl = "https://github.com/busyshubham24-boop/Botova-android/releases/download/v2.8.0/Botova-2.8.0-arm64.apk",
+            name = "Botova-2.2.0-arm64.apk",
+            downloadUrl = "https://github.com/busyshubham24-boop/Botova-android/releases/download/v2.2.0/Botova-2.2.0-arm64.apk",
             sizeBytes = 90_000_000L
         )
         val release = GitHubReleaseInfo(
-            tagName = "v2.8.0",
-            releaseName = "Botova 2.8.0",
-            displayVersion = "v2.8.0",
+            tagName = "v2.2.0",
+            releaseName = "Botova 2.2.0",
+            displayVersion = "v2.2.0",
             releaseNotes = "Release notes",
             htmlUrl = UpdateVersionPolicy.RELEASES_PAGE_URL,
             apkAsset = trustedAsset
@@ -73,13 +73,13 @@ class UpdateAndClockPolicyTest {
     @Test
     fun apkAssetSelectionEnforcesTrustedHttpsHostsAndPrefersArm64Release() {
         val assets = listOf(
-            ReleaseApkAsset("Botova-2.8.0-debug.apk", "https://github.com/busyshubham24-boop/Botova-android/releases/download/v2.8.0/Botova-2.8.0-debug.apk", 95_000_000L),
-            ReleaseApkAsset("Botova-2.8.0-arm64.apk", "https://objects.githubusercontent.com/github-production-release-asset/123/Botova-2.8.0-arm64.apk", 92_000_000L),
+            ReleaseApkAsset("Botova-2.2.0-debug.apk", "https://github.com/busyshubham24-boop/Botova-android/releases/download/v2.2.0/Botova-2.2.0-debug.apk", 95_000_000L),
+            ReleaseApkAsset("Botova-2.2.0-arm64.apk", "https://objects.githubusercontent.com/github-production-release-asset/123/Botova-2.2.0-arm64.apk", 92_000_000L),
             ReleaseApkAsset("evil.apk", "https://evil.example.com/evil.apk", 10_000L)
         )
         val picked = UpdateVersionPolicy.selectBestApkAsset(assets)
         assertNotNull(picked)
-        assertEquals("Botova-2.8.0-arm64.apk", picked!!.name)
+        assertEquals("Botova-2.2.0-arm64.apk", picked!!.name)
 
         assertNull(
             UpdateVersionPolicy.selectBestApkAsset(

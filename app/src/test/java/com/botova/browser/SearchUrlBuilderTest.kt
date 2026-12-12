@@ -132,12 +132,13 @@ class SearchUrlBuilderTest {
         val brave = SearchProviderRegistry.builtInById("brave")!!
         val startpage = SearchProviderRegistry.builtInById("startpage")!!
 
+        // All built-in search providers have SafeSearch turned off by default (Issue #21).
         assertEquals(
-            "https://www.google.com/search?q=cats&safe=active",
+            "https://www.google.com/search?q=cats",
             SearchUrlBuilder.buildUrl(google, "cats", enforceSafeSearch = true)
         )
         assertEquals(
-            "https://duckduckgo.com/?q=cats&kp=1",
+            "https://duckduckgo.com/?q=cats",
             SearchUrlBuilder.buildUrl(ddg, "cats", enforceSafeSearch = true)
         )
         // Brave and Startpage have no verified URL SafeSearch parameter — URL must remain unmodified.

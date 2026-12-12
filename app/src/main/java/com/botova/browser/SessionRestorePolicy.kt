@@ -15,6 +15,10 @@ object SessionRestorePolicy {
     const val MAX_TITLE_LENGTH = 160
     const val MAX_URL_LENGTH = 4096
     const val CRASH_LOOP_WINDOW_MS = 10_000L
+    const val HOME_TAB_SENTINEL = "botova:home"
+
+    fun isHomeSentinel(url: String?): Boolean =
+        url?.trim()?.equals(HOME_TAB_SENTINEL, ignoreCase = true) == true
 
     fun isPersistableUrl(url: String?): Boolean {
         val trimmed = url?.trim().orEmpty()
@@ -47,6 +51,13 @@ object SessionRestorePolicy {
         records.forEachIndexed { idx, rec ->
             if (valid.size >= MAX_SAVED_TABS) return@forEachIndexed
             val cleanUrl = rec.url.trim()
+            if (isHomeSentinel(cleanUrl)) {
+                if (idx == requestedActiveIndex) {
+                    mappedActive = valid.size
+                }
+                valid.add(SavedTabRecord(HOME_TAB_SENTINEL, "New tab"))
+                return@forEachIndexed
+            }
             if (!isPersistableUrl(cleanUrl)) return@forEachIndexed
             if (idx == requestedActiveIndex) {
                 mappedActive = valid.size
@@ -68,7 +79,11 @@ object SessionRestorePolicy {
     ): Pair<List<SavedTabRecord>, Int> {
         val eligible = ArrayList<Pair<String, SavedTabRecord>>()
         tabs.forEach { tab ->
-            if (tab.isPrivate || tab.isHomePage) return@forEach
+            if (tab.isPrivate) return@forEach
+            if (tab.isHomePage) {
+                eligible.add(tab.id to SavedTabRecord(HOME_TAB_SENTINEL, "New tab"))
+                return@forEach
+            }
             val cleanUrl = tab.url.trim()
             if (!isPersistableUrl(cleanUrl)) return@forEach
             eligible.add(tab.id to SavedTabRecord(cleanUrl, sanitizeTitle(tab.title, cleanUrl)))
@@ -112,3 +127,19 @@ data class PersistableTabCandidate(
     val isPrivate: Boolean,
     val isHomePage: Boolean
 )
+
+
+/**
+ * Silent background cache maintenance policy (runs every 5th cold launch).
+ * Clears strictly non-essential temporary caches; never touches cookies,
+ * auth sessions, DOM storage, site data, permissions, or user files.
+ */
+object LaunchCacheMaintenancePolicy {
+    const val CLEANUP_INTERVAL_LAUNCHES = 5
+
+    fun shouldClearCaches(launchCount: Int): Boolean =
+        launchCount > 0 && launchCount % CLEANUP_INTERVAL_LAUNCHES == 0
+
+    fun safeGeckoClearFlags(): Long =
+        org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES
+}

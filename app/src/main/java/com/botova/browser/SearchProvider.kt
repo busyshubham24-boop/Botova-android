@@ -44,7 +44,7 @@ object SearchProviderRegistry {
             description = "Broad web index with fast results",
             queryTemplate = "https://www.google.com/search?q={searchTerms}",
             suggestionEndpoint = "https://suggestqueries.google.com/complete/search?client=firefox&q={searchTerms}",
-            safeSearchParam = "safe" to "active"
+            safeSearchParam = null
         ),
         SearchProvider(
             id = SearchEngine.DUCKDUCKGO.id,
@@ -52,7 +52,7 @@ object SearchProviderRegistry {
             description = "Privacy-focused search with no user profiling",
             queryTemplate = "https://duckduckgo.com/?q={searchTerms}",
             suggestionEndpoint = "https://duckduckgo.com/ac/?q={searchTerms}&type=list",
-            safeSearchParam = "kp" to "1"
+            safeSearchParam = null
         ),
         SearchProvider(
             id = SearchEngine.BRAVE.id,
@@ -73,10 +73,10 @@ object SearchProviderRegistry {
         SearchProvider(
             id = SearchEngine.BING.id,
             displayName = "Bing",
-            description = "Microsoft web search with SafeSearch support",
+            description = "Microsoft web search",
             queryTemplate = "https://www.bing.com/search?q={searchTerms}",
             suggestionEndpoint = "https://api.bing.com/osjson.aspx?query={searchTerms}",
-            safeSearchParam = "adlt" to "strict"
+            safeSearchParam = null
         ),
         SearchProvider(
             id = SearchEngine.ECOSIA.id,
@@ -108,7 +108,7 @@ object SearchProviderRegistry {
             description = "Independent crawler-based search engine",
             queryTemplate = "https://www.mojeek.com/search?q={searchTerms}",
             suggestionEndpoint = null,
-            safeSearchParam = "safe" to "1"
+            safeSearchParam = null
         ),
         SearchProvider(
             id = SearchEngine.YAHOO.id,

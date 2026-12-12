@@ -247,21 +247,60 @@ data class MenuDragSlot(
     val bottom: Float
 )
 
+data class MenuSectionDropZone(
+    val sectionId: String,
+    val itemCount: Int,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
 object MenuDragLayoutPolicy {
     /**
      * Resolves the closest (sectionId, index) drop target for a dragged menu item center
-     * across both 2-column Quick Action tiles and full-width section rows.
+     * across 2-column Quick Action tiles, full-width rows, section ends, and empty sections.
      */
     fun resolveTargetSlot(
         dragCenterX: Float,
         dragCenterY: Float,
-        slots: List<MenuDragSlot>
+        slots: List<MenuDragSlot>,
+        sectionZones: List<MenuSectionDropZone> = emptyList()
     ): Pair<String, Int>? {
-        if (slots.isEmpty()) return null
+        // 1. Direct hit on an existing item slot
         slots.firstOrNull { s ->
             dragCenterX in s.left..s.right && dragCenterY in s.top..s.bottom
         }?.let { return it.sectionId to it.index }
 
+        // 2. Direct hit inside a section container (supports empty sections & appending at end)
+        sectionZones.firstOrNull { z ->
+            dragCenterX in z.left..z.right && dragCenterY in z.top..z.bottom
+        }?.let { zone ->
+            val secSlots = slots.filter { it.sectionId == zone.sectionId }
+            if (secSlots.isEmpty()) return zone.sectionId to 0
+            val last = secSlots.maxByOrNull { it.bottom }
+            if (last != null && dragCenterY > last.bottom) {
+                return zone.sectionId to zone.itemCount
+            }
+            val nearestInSec = secSlots.minByOrNull { s ->
+                val cx = (s.left + s.right) * 0.5f
+                val cy = (s.top + s.bottom) * 0.5f
+                val dx = dragCenterX - cx
+                val dy = (dragCenterY - cy) * 1.25f
+                dx * dx + dy * dy
+            }
+            if (nearestInSec != null) return nearestInSec.sectionId to nearestInSec.index
+        }
+
+        if (slots.isEmpty()) {
+            val nearestZone = sectionZones.minByOrNull { z ->
+                val cy = (z.top + z.bottom) * 0.5f
+                kotlin.math.abs(dragCenterY - cy)
+            } ?: return null
+            return nearestZone.sectionId to nearestZone.itemCount
+        }
+
+        // 3. Nearest slot fallback
         val best = slots.minByOrNull { s ->
             val cx = (s.left + s.right) * 0.5f
             val cy = (s.top + s.bottom) * 0.5f
@@ -509,10 +548,10 @@ class PrefsManager(private val appContext: Context) {
             ),
             BrowserPreset(
                 id = "family",
-                title = "Safe & filtered",
-                subtitle = "Blocks known adult domains and enables provider SafeSearch where supported.",
-                iconKind = "filter",
-                tags = listOf("Adult filter", "SafeSearch", "HTTPS only")
+                title = "Clean browsing",
+                subtitle = "Strong ad & tracker shield with HTTPS-only upgrades and fresh tabs on restart.",
+                iconKind = "shield",
+                tags = listOf("Ad blocker", "HTTPS only", "Fresh start")
             )
         )
 
@@ -639,7 +678,7 @@ class PrefsManager(private val appContext: Context) {
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
-                nsfwFilterEnabled = true
+                nsfwFilterEnabled = false
                 newTabOnRestart = true
                 searchEngine = SearchEngine.DUCKDUCKGO
                 showHomeStats = false
@@ -1070,6 +1109,25 @@ class PrefsManager(private val appContext: Context) {
         saveHomeShortcuts(updatedS)
     }
 
+    /** Repositions only shortcuts for the active ShortcutStyle without wiping custom dragged widget positions. */
+    fun tidyShortcutsOnly() {
+        val shortcuts = getHomeShortcuts()
+        val style = shortcutStyle
+        val startY = shortcuts.minOfOrNull { it.yFrac }?.coerceIn(0.45f, 0.72f) ?: 0.65f
+        val updatedS = shortcuts.mapIndexed { idx, sc ->
+            val (nx, ny) = ShortcutPolicy.gridPositionForIndex(idx, style, startY)
+            sc.copy(xFrac = nx, yFrac = ny)
+        }
+        saveHomeShortcuts(updatedS)
+    }
+
+    /** Internal cold-launch counter for silent periodic cache maintenance. */
+    fun incrementLaunchCount(): Int {
+        val next = prefs.getInt("internal_launch_count", 0) + 1
+        prefs.edit().putInt("internal_launch_count", next).apply()
+        return next
+    }
+
     fun resetAllLayoutPositions() {
         val ed = prefs.edit()
         listOf("menu", "settings", "tabs").forEach { k ->
@@ -1081,13 +1139,10 @@ class PrefsManager(private val appContext: Context) {
             .remove("settings_float_h")
         ed.apply()
         saveHomeWidgets(defaultHomeWidgets())
+        val style = shortcutStyle
         val shortcuts = getHomeShortcuts().mapIndexed { idx, sc ->
-            val col = idx % 3
-            val row = idx / 3
-            sc.copy(
-                xFrac = 0.20f + col * 0.30f,
-                yFrac = (0.64f + row * 0.13f).coerceAtMost(0.92f)
-            )
+            val (nx, ny) = ShortcutPolicy.gridPositionForIndex(idx, style, 0.64f)
+            sc.copy(xFrac = nx, yFrac = ny)
         }
         saveHomeShortcuts(shortcuts)
     }
