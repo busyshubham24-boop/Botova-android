@@ -334,7 +334,7 @@ object MenuLayoutPolicy {
     val DEFAULT_SECTION_ITEMS = mapOf(
         SECTION_QUICK to listOf("qa_new_tab", "qa_private", "qa_share", "qa_find"),
         SECTION_LIBRARY to listOf("lib_history", "lib_bookmarks", "lib_downloads", "lib_passwords"),
-        SECTION_TOGGLES to listOf("tog_shield", "tog_desktop", "tog_dark", "tog_nsfw"),
+        SECTION_TOGGLES to listOf("tog_shield", "tog_desktop", "tog_dark", "tog_nsfw", "tog_toolbar_pos"),
         SECTION_TOOLS to listOf("tool_devtools", "tool_extensions", "tool_edit_home")
     )
 

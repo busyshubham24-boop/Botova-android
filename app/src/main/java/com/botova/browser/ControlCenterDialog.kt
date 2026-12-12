@@ -1596,7 +1596,53 @@ class ControlCenterDialog(
                     SlideNotice.show(context, "$title: ${if (it) "on" else "off"}", "sliders")
                 })
             }
-            addBarToggle("Bottom address bar", "Move search bar to bottom of screen", app.prefs.bottomOmnibar) { app.prefs.bottomOmnibar = it }
+            val posRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.dp(context, 14), UiKit.dp(context, 11), UiKit.dp(context, 14), UiKit.dp(context, 11))
+            }
+            val posCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(context, 10)
+                }
+            }
+            posCol.addView(UiKit.label(context, "Toolbar position", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+            posCol.addView(UiKit.label(context, "Place the address bar at the top or bottom", 11f, UiKit.TEXT_MUTED))
+            posRow.addView(posCol)
+
+            fun posPill(label: String, isBottomTarget: Boolean): TextView {
+                val active = app.prefs.bottomOmnibar == isBottomTarget
+                return UiKit.pillButton(
+                    context,
+                    label,
+                    if (active) soft else UiKit.BG_SURFACE,
+                    if (active) accent else UiKit.TEXT_SECONDARY,
+                    if (active) accent else UiKit.BORDER_LIGHT
+                ) {
+                    if (app.prefs.bottomOmnibar != isBottomTarget) {
+                        app.prefs.bottomOmnibar = isBottomTarget
+                        app.prefs.syncCurrentToActiveProfile()
+                        onThemeOrLayoutChanged()
+                        refresh()
+                        SlideNotice.show(
+                            context,
+                            if (isBottomTarget) "Toolbar moved to bottom" else "Toolbar moved to top",
+                            if (isBottomTarget) "hide_down" else "hide_up"
+                        )
+                    }
+                }
+            }
+            val topBtn = posPill("Top", false).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = UiKit.dp(context, 6) }
+            }
+            val bottomBtn = posPill("Bottom", true)
+            posRow.addView(topBtn)
+            posRow.addView(bottomBtn)
+            barGroup.addView(posRow)
             addBarToggle("Keep hidden toolbar locked", "Stop swipes, touches, and page loads from reopening a hidden toolbar", app.prefs.lockHiddenToolbar) { app.prefs.lockHiddenToolbar = it }
             addBarToggle("New tab button", "Show + button on the toolbar", app.prefs.showBarNewTabBtn) { app.prefs.showBarNewTabBtn = it }
             addBarToggle("Back button", "Show back arrow on the toolbar", app.prefs.showBarBackBtn) { app.prefs.showBarBackBtn = it }
@@ -2910,8 +2956,8 @@ class ControlCenterDialog(
             "design.extensions" -> UiKit.toggleRow(context, "Enable Firefox add-ons", "", app.prefs.extensionsUnlocked, accent, grouped = true) {
                 app.prefs.extensionsUnlocked = it; refresh()
             }
-            "design.toolbar" -> UiKit.toggleRow(context, "Bottom address bar", "", app.prefs.bottomOmnibar, accent, grouped = true) {
-                app.prefs.bottomOmnibar = it; onThemeOrLayoutChanged(); refresh()
+            "design.toolbar" -> UiKit.toggleRow(context, "Toolbar at bottom (off = top)", "", app.prefs.bottomOmnibar, accent, grouped = true) {
+                app.prefs.bottomOmnibar = it; app.prefs.syncCurrentToActiveProfile(); onThemeOrLayoutChanged(); refresh()
             }
             else -> null
         }

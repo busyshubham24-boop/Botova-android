@@ -124,4 +124,35 @@ class UiStateSyncAuditTest {
         // Zero dimensions return previous stable height safely
         assertEquals(1800, HomeCanvasHeightPolicy.resolveLayoutHeight(0, 0, 1080, 1800))
     }
+
+    @Test
+    fun toolbarPositionTopBottomOptionIsWiredInMenuSettingsAndMainActivity() {
+        assertTrue(
+            "MenuLayoutPolicy must include tog_toolbar_pos",
+            MenuLayoutPolicy.ALL_ITEM_KEYS.contains("tog_toolbar_pos")
+        )
+        // Existing saved layouts without tog_toolbar_pos must auto-receive it on normalizeLayout
+        val legacyLayout = mapOf(
+            MenuLayoutPolicy.SECTION_QUICK to listOf("qa_new_tab", "qa_private", "qa_share", "qa_find"),
+            MenuLayoutPolicy.SECTION_LIBRARY to listOf("lib_history", "lib_bookmarks", "lib_downloads", "lib_passwords"),
+            MenuLayoutPolicy.SECTION_TOGGLES to listOf("tog_shield", "tog_desktop", "tog_dark", "tog_nsfw"),
+            MenuLayoutPolicy.SECTION_TOOLS to listOf("tool_devtools", "tool_extensions", "tool_edit_home")
+        )
+        val normalized = MenuLayoutPolicy.normalizeLayout(legacyLayout)
+        assertTrue(
+            "normalizeLayout must inject tog_toolbar_pos for existing users",
+            normalized[MenuLayoutPolicy.SECTION_TOGGLES].orEmpty().contains("tog_toolbar_pos")
+        )
+
+        val menuSrc = repoFile("src/main/java/com/botova/browser/BrowserMenuDialog.kt").readText()
+        assertTrue("BrowserMenuDialog must expose tog_toolbar_pos", menuSrc.contains("\"tog_toolbar_pos\""))
+        assertTrue("BrowserMenuDialog must invoke onToggleToolbarPosition", menuSrc.contains("onToggleToolbarPosition"))
+
+        val ccSrc = repoFile("src/main/java/com/botova/browser/ControlCenterDialog.kt").readText()
+        assertTrue("ControlCenterDialog must expose Toolbar position Top/Bottom selector", ccSrc.contains("\"Toolbar position\""))
+
+        val maSrc = repoFile("src/main/java/com/botova/browser/MainActivity.kt").readText()
+        assertTrue("MainActivity must wire onToggleToolbarPosition", maSrc.contains("onToggleToolbarPosition ="))
+        assertTrue("MainActivity must reset compressed toolbar state when switching top/bottom", maSrc.contains("if (isBarCompressed)"))
+    }
 }

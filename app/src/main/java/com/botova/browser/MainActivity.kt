@@ -1080,6 +1080,14 @@ class MainActivity : Activity() {
     }
 
     private fun assembleLayoutOrder() {
+        if (isBarCompressed) {
+            isBarCompressed = false
+            omnibarContainer.visibility = View.VISIBLE
+            omnibarContainer.translationY = 0f
+            omnibarContainer.alpha = 1f
+            omnibarContainer.scaleY = 1f
+            restoreBarBtn.visibility = View.GONE
+        }
         rootLayout.removeAllViews()
         positionRestoreButton()
         hideBarBtn.setImageDrawable(
@@ -2695,6 +2703,16 @@ class MainActivity : Activity() {
                 SlideNotice.show(this, if (app.prefs.adBlockEnabled) "Shield enabled" else "Shield paused", "shield")
             },
             onToggleNsfw = { handleNsfwToggle(!app.prefs.nsfwFilterEnabled) },
+            onToggleToolbarPosition = {
+                app.prefs.bottomOmnibar = !app.prefs.bottomOmnibar
+                app.prefs.syncCurrentToActiveProfile()
+                applyFullThemeRefresh()
+                SlideNotice.show(
+                    this,
+                    if (app.prefs.bottomOmnibar) "Toolbar moved to bottom" else "Toolbar moved to top",
+                    if (app.prefs.bottomOmnibar) "hide_down" else "hide_up"
+                )
+            },
             onOpenDevTools = {
                 devToolsSheet.show()
                 updateChrome()

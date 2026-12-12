@@ -53,6 +53,7 @@ class BrowserMenuDialog(
     private val onToggleForceDark: () -> Unit,
     private val onToggleShield: () -> Unit,
     private val onToggleNsfw: () -> Unit,
+    private val onToggleToolbarPosition: () -> Unit,
     private val onOpenDevTools: () -> Unit,
     private val onOpenExtensions: () -> Unit,
     private val onEditHomeLayout: () -> Unit,
@@ -75,6 +76,7 @@ class BrowserMenuDialog(
         MenuItemMeta("tog_desktop", "Desktop site"),
         MenuItemMeta("tog_dark", "Force dark pages"),
         MenuItemMeta("tog_nsfw", "NSFW filter"),
+        MenuItemMeta("tog_toolbar_pos", "Toolbar position"),
         MenuItemMeta("tool_devtools", "Developer tools"),
         MenuItemMeta("tool_extensions", "Firefox add-ons"),
         MenuItemMeta("tool_edit_home", "Customize home screen")
@@ -104,9 +106,10 @@ class BrowserMenuDialog(
         val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val statusH = if (isLandscape) UiKit.dp(context, 12) else maxOf(getStatusBarHeight(), UiKit.dp(context, 36))
         val navH = if (isLandscape) UiKit.dp(context, 12) else maxOf(getNavBarHeight(), UiKit.dp(context, 16))
-        val toolbarReserve = if (app.prefs.bottomOmnibar && !isLandscape) UiKit.dp(context, 56) else UiKit.dp(context, 12)
-        val initialSafeTop = statusH + UiKit.dp(context, 16)
-        val initialSafeBottom = navH + toolbarReserve
+        val topToolbarReserve = if (!app.prefs.bottomOmnibar && !isLandscape) UiKit.dp(context, 56) else UiKit.dp(context, 16)
+        val bottomToolbarReserve = if (app.prefs.bottomOmnibar && !isLandscape) UiKit.dp(context, 56) else UiKit.dp(context, 12)
+        val initialSafeTop = statusH + topToolbarReserve
+        val initialSafeBottom = navH + bottomToolbarReserve
         var dynamicMaxDrawerH = (dm.heightPixels - initialSafeTop - initialSafeBottom - UiKit.dp(context, 12))
             .coerceAtLeast(UiKit.dp(context, 220))
 
@@ -169,7 +172,7 @@ class BrowserMenuDialog(
                 FrameLayout.LayoutParams(
                     drawerWidth,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
-                    horizGravity or Gravity.BOTTOM
+                    horizGravity or (if (app.prefs.bottomOmnibar) Gravity.BOTTOM else Gravity.TOP)
                 )
             }
         }
@@ -191,12 +194,12 @@ class BrowserMenuDialog(
             val safeT = if (isLandscape) {
                 UiKit.dp(context, 12)
             } else {
-                maxOf(bars.top, statusH) + UiKit.dp(context, 16)
+                maxOf(bars.top, statusH) + topToolbarReserve
             }
             val safeB = if (isLandscape) {
                 UiKit.dp(context, 12)
             } else {
-                maxOf(bars.bottom, navH) + toolbarReserve
+                maxOf(bars.bottom, navH) + bottomToolbarReserve
             }
             v.setPadding(safeL, safeT, safeR, safeB)
             dynamicMaxDrawerH = (dm.heightPixels - safeT - safeB - UiKit.dp(context, 12))
@@ -828,6 +831,13 @@ class BrowserMenuDialog(
                     badge = if (app.prefs.nsfwFilterEnabled) "On" else "Off",
                     badgeAccent = if (app.prefs.nsfwFilterEnabled) accent else null
                 ) { closeThen(onToggleNsfw) },
+                "tog_toolbar_pos" to MenuEntryDef(
+                    "tog_toolbar_pos",
+                    if (app.prefs.bottomOmnibar) "hide_up" else "hide_down",
+                    "Toolbar position",
+                    badge = if (app.prefs.bottomOmnibar) "Bottom" else "Top",
+                    badgeAccent = if (!app.prefs.bottomOmnibar) accent else null
+                ) { closeThen(onToggleToolbarPosition) },
                 "tool_devtools" to MenuEntryDef("tool_devtools", "code", "Developer tools") { closeThen(onOpenDevTools) },
                 "tool_extensions" to MenuEntryDef("tool_extensions", "extensions", "Firefox add-ons") { closeThen(onOpenExtensions) },
                 "tool_edit_home" to MenuEntryDef("tool_edit_home", "edit", "Customize home screen") { closeThen(onEditHomeLayout) }
