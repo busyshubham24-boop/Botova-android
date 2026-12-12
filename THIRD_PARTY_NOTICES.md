@@ -59,7 +59,7 @@ Botova's `AdBlockSyncManager` can optionally synchronize hosts/filter lists from
 ## Test-Only Dependencies (Not Shipped in APK)
 
 - **JUnit 4** (`junit:junit:4.13.2`) — Eclipse Public License 1.0 (EPL-1.0)
-- **JSON-java** (`org.json:json:20240303`) — Public Domain / JSON License
+- **Android JSON (AOSP clean-room)** (`com.vaadin.external.google:android-json:0.0.20131108.vaadin1`) — Apache License 2.0
 
 ---
 
