@@ -81,9 +81,7 @@ object SearchEngineDialogs {
             if (provider.isCustom) {
                 titleRow.addView(capabilityTag(context, "Custom", accent, soft))
             }
-            if (provider.supportsSafeSearch) {
-                titleRow.addView(capabilityTag(context, "SafeSearch", UiKit.COLOR_SUCCESS, UiKit.BG_CARD))
-            }
+            titleRow.addView(capabilityTag(context, "SafeSearch: Off", UiKit.TEXT_MUTED, UiKit.BG_CARD))
             if (provider.supportsSuggestions) {
                 titleRow.addView(capabilityTag(context, "Suggestions", UiKit.TEXT_SECONDARY, UiKit.BG_CARD))
             }

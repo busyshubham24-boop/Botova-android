@@ -93,7 +93,7 @@ class BrowserMenuDialog(
         val soft = app.prefs.accent.softHex
         val isBrowsingPage = activeTab != null && !activeTab.isHome
         val hasUrl = activeTab != null && activeTab.url.startsWith("http")
-        val isBookmarked = hasUrl && app.prefs.isBookmarked(activeTab!!.url)
+        val isBookmarked = hasUrl && app.prefs.isBookmarked(activeTab.url)
 
         val dm = context.resources.displayMetrics
         val margin16 = UiKit.dp(context, 16)
@@ -116,11 +116,23 @@ class BrowserMenuDialog(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             setPadding(margin16, initialSafeTop, margin16, initialSafeBottom)
-            clipToPadding = true
+            clipToPadding = false
+            clipChildren = false
             setBackgroundColor(if (isBrowsingPage) Color.parseColor("#3D06080D") else Color.parseColor("#5C06080D"))
             setOnClickListener {
                 AnimKit.animateDrawerExit(getChildAt(0), fromRight) { dialog.dismiss() }
             }
+        }
+        val dragOverlay = FrameLayout(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            clipChildren = false
+            clipToPadding = false
+            isClickable = false
+            isFocusable = false
+            elevation = UiKit.dp(context, 24).toFloat()
         }
 
         val surfaceColor = if (isBrowsingPage) UiKit.BG_SURFACE_TRANSLUCENT else UiKit.BG_SURFACE
@@ -429,25 +441,128 @@ class BrowserMenuDialog(
             val view: View
         )
 
+        data class SectionContainerBinding(
+            val sectionId: String,
+            val container: View,
+            val itemCount: Int
+        )
+
         val dragHandler = Handler(Looper.getMainLooper())
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         val dragBindings = mutableListOf<DragItemBinding>()
+        val sectionContainers = mutableListOf<SectionContainerBinding>()
+
+        fun createDragGhost(entry: MenuEntryDef, widthPx: Int, heightPx: Int): LinearLayout {
+            return LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, accent, 2)
+                elevation = UiKit.dp(context, 16).toFloat()
+                setPadding(UiKit.dp(context, 12), UiKit.dp(context, 8), UiKit.dp(context, 12), UiKit.dp(context, 8))
+                layoutParams = FrameLayout.LayoutParams(widthPx, heightPx)
+                addView(ImageView(context).apply {
+                    setImageDrawable(UiKit.iconDrawable(entry.icon, accent))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 18), UiKit.dp(context, 18)).apply {
+                        marginEnd = UiKit.dp(context, 10)
+                    }
+                })
+                addView(UiKit.label(context, entry.label, 13f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+            }
+        }
 
         fun attachHoldToDrag(itemView: View, entry: MenuEntryDef, originSec: String, originIdx: Int) {
             var downRawX = 0f
             var downRawY = 0f
+            var lastRawX = 0f
+            var lastRawY = 0f
             var isDragging = false
             var holdFired = false
             var slots: List<MenuDragSlot> = emptyList()
+            var sectionZones: List<MenuSectionDropZone> = emptyList()
             var lastTarget: Pair<String, Int>? = null
             val loc = IntArray(2)
-            var originCenterX = 0f
-            var originCenterY = 0f
+            val overlayLoc = IntArray(2)
+            val scrollLoc = IntArray(2)
+            var ghostView: View? = null
+            var ghostOriginX = 0f
+            var ghostOriginY = 0f
+            var ghostHalfW = 0f
+            var ghostHalfH = 0f
+            var quickColStride = 0f
+            var quickRowStride = 0f
+            var listRowStride = 0f
+
+            fun captureGeometry() {
+                slots = dragBindings.map { b ->
+                    b.view.getLocationOnScreen(loc)
+                    val left = loc[0].toFloat() - b.view.translationX
+                    val top = loc[1].toFloat() - b.view.translationY
+                    MenuDragSlot(
+                        sectionId = b.sectionId,
+                        index = b.index,
+                        left = left,
+                        top = top,
+                        right = left + b.view.width,
+                        bottom = top + b.view.height
+                    )
+                }
+                sectionZones = sectionContainers.map { sc ->
+                    sc.container.getLocationOnScreen(loc)
+                    MenuSectionDropZone(
+                        sectionId = sc.sectionId,
+                        itemCount = sc.itemCount,
+                        left = loc[0].toFloat(),
+                        top = loc[1].toFloat(),
+                        right = (loc[0] + sc.container.width).toFloat(),
+                        bottom = (loc[1] + sc.container.height).toFloat()
+                    )
+                }
+                val qSlots = slots.filter { it.sectionId == MenuLayoutPolicy.SECTION_QUICK }
+                quickColStride = if (qSlots.size >= 2) {
+                    kotlin.math.abs(qSlots[1].left - qSlots[0].left).coerceAtLeast(UiKit.dp(context, 120).toFloat())
+                } else {
+                    (body.width * 0.5f).coerceAtLeast(UiKit.dp(context, 120).toFloat())
+                }
+                quickRowStride = if (qSlots.size >= 3) {
+                    kotlin.math.abs(qSlots[2].top - qSlots[0].top).coerceAtLeast(UiKit.dp(context, 52).toFloat())
+                } else {
+                    UiKit.dp(context, 52).toFloat()
+                }
+                val lSlots = slots.filter { it.sectionId != MenuLayoutPolicy.SECTION_QUICK }
+                listRowStride = if (lSlots.isNotEmpty()) {
+                    (lSlots[0].bottom - lSlots[0].top + 1f).coerceAtLeast(UiKit.dp(context, 44).toFloat())
+                } else {
+                    UiKit.dp(context, 45).toFloat()
+                }
+            }
+
+            fun gridShift(fromIdx: Int, toIdx: Int): Pair<Float, Float> {
+                val fromCol = fromIdx % 2
+                val fromRow = fromIdx / 2
+                val toCol = toIdx % 2
+                val toRow = toIdx / 2
+                return ((toCol - fromCol) * quickColStride) to ((toRow - fromRow) * quickRowStride)
+            }
 
             fun animateReflow(target: Pair<String, Int>?) {
-                val shiftRowPx = UiKit.dp(context, 48).toFloat()
-                val shiftTilePx = UiKit.dp(context, 52).toFloat()
-                val dropCuePx = UiKit.dp(context, 14).toFloat()
+                sectionContainers.forEach { sc ->
+                    val isTargetSec = target != null && sc.sectionId == target.first && sc.sectionId != originSec
+                    sc.container.background = if (sc.sectionId == MenuLayoutPolicy.SECTION_QUICK) {
+                        if (isTargetSec) UiKit.roundedBg(context, soft, 14, accent, 1) else null
+                    } else {
+                        UiKit.roundedBg(
+                            context,
+                            if (isTargetSec) soft else UiKit.BG_CARD,
+                            14,
+                            if (isTargetSec) accent else Color.TRANSPARENT,
+                            if (isTargetSec) 1 else 0
+                        )
+                    }
+                }
 
                 dragBindings.forEach { b ->
                     if (b.view === itemView) return@forEach
@@ -455,26 +570,111 @@ class BrowserMenuDialog(
                     var ty = 0f
                     if (target != null) {
                         val (tSec, tIdx) = target
+                        val isQuick = b.sectionId == MenuLayoutPolicy.SECTION_QUICK
                         if (tSec == originSec && b.sectionId == originSec) {
-                            val step = if (originSec == MenuLayoutPolicy.SECTION_QUICK) shiftTilePx else shiftRowPx
                             if (originIdx < tIdx && b.index in (originIdx + 1)..tIdx) {
-                                ty = -step * 0.45f
+                                if (isQuick) {
+                                    val shift = gridShift(b.index, b.index - 1)
+                                    tx = shift.first
+                                    ty = shift.second
+                                } else {
+                                    ty = -listRowStride
+                                }
                             } else if (originIdx > tIdx && b.index in tIdx until originIdx) {
-                                ty = step * 0.45f
+                                if (isQuick) {
+                                    val shift = gridShift(b.index, b.index + 1)
+                                    tx = shift.first
+                                    ty = shift.second
+                                } else {
+                                    ty = listRowStride
+                                }
                             }
-                        } else if (tSec != originSec && b.sectionId == tSec) {
-                            if (b.index >= tIdx) {
-                                ty = dropCuePx
+                        } else if (tSec != originSec) {
+                            if (b.sectionId == originSec && b.index > originIdx) {
+                                // Close vacated space in origin section
+                                if (isQuick) {
+                                    val shift = gridShift(b.index, b.index - 1)
+                                    tx = shift.first
+                                    ty = shift.second
+                                } else {
+                                    ty = -listRowStride
+                                }
+                            } else if (b.sectionId == tSec && b.index >= tIdx) {
+                                // Make full space for the incoming button in target section
+                                if (isQuick) {
+                                    val shift = gridShift(b.index, b.index + 1)
+                                    tx = shift.first
+                                    ty = shift.second
+                                } else {
+                                    ty = listRowStride
+                                }
                             }
                         }
                     }
                     b.view.animate()
                         .translationX(tx)
                         .translationY(ty)
-                        .setDuration(165L)
+                        .setDuration(155L)
                         .setInterpolator(AnimKit.STANDARD_FAST_SPATIAL)
                         .start()
                 }
+            }
+
+            fun updateDragTarget(rawX: Float, rawY: Float) {
+                val dx = rawX - downRawX
+                val dy = rawY - downRawY
+                ghostView?.let { gv ->
+                    gv.x = ghostOriginX + dx
+                    gv.y = ghostOriginY + dy
+                }
+                dragOverlay.getLocationOnScreen(overlayLoc)
+                val centerX = overlayLoc[0] + ghostOriginX + dx + ghostHalfW
+                val centerY = overlayLoc[1] + ghostOriginY + dy + ghostHalfH
+                val target = MenuDragLayoutPolicy.resolveTargetSlot(
+                    dragCenterX = centerX,
+                    dragCenterY = centerY,
+                    slots = slots,
+                    sectionZones = sectionZones
+                )
+                if (target != null && target != lastTarget) {
+                    lastTarget = target
+                    itemView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    animateReflow(target)
+                }
+            }
+
+            val autoScrollRunnable = object : Runnable {
+                override fun run() {
+                    if (!isDragging) return
+                    scroll.getLocationOnScreen(scrollLoc)
+                    val topEdge = scrollLoc[1].toFloat()
+                    val bottomEdge = topEdge + scroll.height
+                    val edgeZone = UiKit.dp(context, 56).toFloat()
+                    val maxStep = UiKit.dp(context, 10)
+                    var delta = 0
+                    if (lastRawY < topEdge + edgeZone) {
+                        val factor = ((topEdge + edgeZone - lastRawY) / edgeZone).coerceIn(0f, 1f)
+                        delta = -(maxStep * factor).toInt().coerceAtLeast(2)
+                    } else if (lastRawY > bottomEdge - edgeZone) {
+                        val factor = ((lastRawY - (bottomEdge - edgeZone)) / edgeZone).coerceIn(0f, 1f)
+                        delta = (maxStep * factor).toInt().coerceAtLeast(2)
+                    }
+                    if (delta != 0) {
+                        val before = scroll.scrollY
+                        scroll.scrollBy(0, delta)
+                        if (scroll.scrollY != before) {
+                            captureGeometry()
+                            updateDragTarget(lastRawX, lastRawY)
+                        }
+                    }
+                    dragHandler.postDelayed(this, 16L)
+                }
+            }
+
+            fun clearGhost() {
+                dragHandler.removeCallbacks(autoScrollRunnable)
+                ghostView?.let { gv -> dragOverlay.removeView(gv) }
+                ghostView = null
             }
 
             val holdRunnable = Runnable {
@@ -483,30 +683,39 @@ class BrowserMenuDialog(
                 lastTarget = originSec to originIdx
                 itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 scroll.requestDisallowInterceptTouchEvent(true)
-                slots = dragBindings.map { b ->
-                    b.view.getLocationOnScreen(loc)
-                    MenuDragSlot(
-                        sectionId = b.sectionId,
-                        index = b.index,
-                        left = loc[0].toFloat(),
-                        top = loc[1].toFloat(),
-                        right = (loc[0] + b.view.width).toFloat(),
-                        bottom = (loc[1] + b.view.height).toFloat()
-                    )
-                }
-                itemView.getLocationOnScreen(loc)
-                originCenterX = loc[0] + itemView.width * 0.5f
-                originCenterY = loc[1] + itemView.height * 0.5f
+                captureGeometry()
 
-                itemView.elevation = UiKit.dp(context, 14).toFloat()
-                itemView.bringToFront()
-                itemView.animate()
+                itemView.getLocationOnScreen(loc)
+                dragOverlay.getLocationOnScreen(overlayLoc)
+                val w = itemView.width.coerceAtLeast(UiKit.dp(context, 140))
+                val h = itemView.height.coerceAtLeast(UiKit.dp(context, 42))
+                ghostOriginX = (loc[0] - overlayLoc[0]).toFloat()
+                ghostOriginY = (loc[1] - overlayLoc[1]).toFloat()
+                ghostHalfW = w * 0.5f
+                ghostHalfH = h * 0.5f
+
+                val ghost = createDragGhost(entry, w, h).apply {
+                    x = ghostOriginX
+                    y = ghostOriginY
+                    scaleX = 1.0f
+                    scaleY = 1.0f
+                    alpha = 0.96f
+                }
+                dragOverlay.addView(ghost)
+                ghostView = ghost
+                ghost.animate()
                     .scaleX(1.04f)
                     .scaleY(1.04f)
-                    .alpha(0.95f)
-                    .setDuration(130L)
+                    .setDuration(120L)
                     .setInterpolator(AnimKit.STANDARD_FAST_SPATIAL)
                     .start()
+
+                itemView.animate()
+                    .alpha(0.16f)
+                    .setDuration(120L)
+                    .start()
+
+                dragHandler.postDelayed(autoScrollRunnable, 16L)
             }
 
             itemView.setOnTouchListener { v, ev ->
@@ -514,13 +723,17 @@ class BrowserMenuDialog(
                     MotionEvent.ACTION_DOWN -> {
                         downRawX = ev.rawX
                         downRawY = ev.rawY
+                        lastRawX = ev.rawX
+                        lastRawY = ev.rawY
                         isDragging = false
                         holdFired = false
                         dragHandler.removeCallbacks(holdRunnable)
-                        dragHandler.postDelayed(holdRunnable, 260L)
+                        dragHandler.postDelayed(holdRunnable, 240L)
                         false
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        lastRawX = ev.rawX
+                        lastRawY = ev.rawY
                         val dx = ev.rawX - downRawX
                         val dy = ev.rawY - downRawY
                         if (!isDragging) {
@@ -529,18 +742,7 @@ class BrowserMenuDialog(
                             }
                             false
                         } else {
-                            v.translationX = dx
-                            v.translationY = dy
-                            val target = MenuDragLayoutPolicy.resolveTargetSlot(
-                                dragCenterX = originCenterX + dx,
-                                dragCenterY = originCenterY + dy,
-                                slots = slots
-                            )
-                            if (target != null && target != lastTarget) {
-                                lastTarget = target
-                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                animateReflow(target)
-                            }
+                            updateDragTarget(ev.rawX, ev.rawY)
                             true
                         }
                     }
@@ -549,6 +751,7 @@ class BrowserMenuDialog(
                         if (isDragging) {
                             isDragging = false
                             scroll.requestDisallowInterceptTouchEvent(false)
+                            clearGhost()
                             val finalTarget = if (ev.actionMasked == MotionEvent.ACTION_UP) lastTarget else null
                             if (finalTarget != null && finalTarget != (originSec to originIdx)) {
                                 app.prefs.moveMenuItem(entry.key, finalTarget.first, finalTarget.second)
@@ -557,14 +760,8 @@ class BrowserMenuDialog(
                             } else {
                                 animateReflow(null)
                                 v.animate()
-                                    .translationX(0f)
-                                    .translationY(0f)
-                                    .scaleX(1f)
-                                    .scaleY(1f)
                                     .alpha(if (entry.enabled) 1f else 0.4f)
-                                    .setDuration(170L)
-                                    .setInterpolator(AnimKit.STANDARD_FAST_SPATIAL)
-                                    .withEndAction { v.elevation = 0f }
+                                    .setDuration(150L)
                                     .start()
                             }
                             true
@@ -580,6 +777,7 @@ class BrowserMenuDialog(
         renderBody = {
             body.removeAllViews()
             dragBindings.clear()
+            sectionContainers.clear()
 
             // Compact Navigation Strip
             val navWrap = LinearLayout(context).apply {
@@ -638,68 +836,98 @@ class BrowserMenuDialog(
             val layout = app.prefs.getMenuLayout()
             MenuLayoutPolicy.SECTION_IDS.forEach { secId ->
                 val secItems = layout[secId].orEmpty().mapNotNull { entriesByKey[it] }
-                if (secItems.isEmpty()) return@forEach
-
                 body.addView(editableSectionHeader(secId))
                 if (secId == MenuLayoutPolicy.SECTION_QUICK) {
-                    // Auto-adapt items in Quick section into 2-column compact tiles
-                    var i = 0
-                    while (i < secItems.size) {
-                        val row = LinearLayout(context).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                LinearLayout.LayoutParams.WRAP_CONTENT
-                            )
+                    val quickWrap = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        clipChildren = false
+                        clipToPadding = false
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        )
+                    }
+                    if (secItems.isEmpty()) {
+                        quickWrap.addView(UiKit.label(context, "Drop items here", 11f, UiKit.TEXT_MUTED).apply {
+                            gravity = Gravity.CENTER
+                            background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, UiKit.BORDER_LIGHT, 1)
+                            setPadding(UiKit.dp(context, 12), UiKit.dp(context, 12), UiKit.dp(context, 12), UiKit.dp(context, 12))
+                        })
+                    } else {
+                        var i = 0
+                        while (i < secItems.size) {
+                            val row = LinearLayout(context).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                clipChildren = false
+                                clipToPadding = false
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT
+                                )
+                            }
+                            for (c in 0 until 2) {
+                                val idx = i + c
+                                val item = secItems.getOrNull(idx)
+                                if (item != null) {
+                                    val tile = quickActionTile(
+                                        icon = item.icon,
+                                        label = if (item.badge != null && (item.badge == "On" || item.badge == "Off")) "${item.label} · ${item.badge}" else item.label,
+                                        enabled = item.enabled,
+                                        onClick = item.onClick,
+                                        onRemove = null
+                                    ).also { tileView ->
+                                        dragBindings.add(DragItemBinding(item.key, item.label, secId, idx, tileView))
+                                        attachHoldToDrag(tileView, item, secId, idx)
+                                    }
+                                    tile.layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(context, 44), 1f).apply {
+                                        if (c == 0) marginEnd = UiKit.dp(context, 8)
+                                    }
+                                    row.addView(tile)
+                                } else {
+                                    row.addView(View(context).apply {
+                                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                                    })
+                                }
+                            }
+                            quickWrap.addView(row)
+                            if (i + 2 < secItems.size) {
+                                quickWrap.addView(UiKit.spacer(context, 8))
+                            }
+                            i += 2
                         }
-                        for (c in 0 until 2) {
-                            val idx = i + c
-                            val item = secItems.getOrNull(idx)
-                            if (item != null) {
-                                val tile = quickActionTile(
-                                    icon = item.icon,
-                                    label = if (item.badge != null && (item.badge == "On" || item.badge == "Off")) "${item.label} · ${item.badge}" else item.label,
-                                    enabled = item.enabled,
-                                    onClick = item.onClick,
-                                    onRemove = null
-                                ).also { tileView ->
-                                    dragBindings.add(DragItemBinding(item.key, item.label, secId, idx, tileView))
-                                    attachHoldToDrag(tileView, item, secId, idx)
-                                }
-                                tile.layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(context, 44), 1f).apply {
-                                    if (c == 0) marginEnd = UiKit.dp(context, 8)
-                                }
-                                row.addView(tile)
-                            } else {
-                                row.addView(View(context).apply {
-                                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-                                })
+                    }
+                    body.addView(quickWrap)
+                    sectionContainers.add(SectionContainerBinding(secId, quickWrap, secItems.size))
+                    body.addView(UiKit.spacer(context, 10))
+                } else {
+                    if (secItems.isEmpty()) {
+                        val emptyZone = UiKit.label(context, "Drop items here", 11f, UiKit.TEXT_MUTED).apply {
+                            gravity = Gravity.CENTER
+                            background = UiKit.roundedBg(context, UiKit.BG_CARD, 14, UiKit.BORDER_LIGHT, 1)
+                            setPadding(UiKit.dp(context, 12), UiKit.dp(context, 12), UiKit.dp(context, 12), UiKit.dp(context, 12))
+                        }
+                        body.addView(emptyZone)
+                        sectionContainers.add(SectionContainerBinding(secId, emptyZone, 0))
+                    } else {
+                        val rows = secItems.mapIndexed { idx, item ->
+                            flatMenuRow(
+                                icon = item.icon,
+                                label = item.label,
+                                badgeText = item.badge,
+                                activeColor = item.badgeAccent,
+                                editing = false,
+                                onRemove = {}
+                            ) {
+                                if (item.enabled) item.onClick()
+                            }.apply {
+                                alpha = if (item.enabled) 1f else 0.4f
+                                dragBindings.add(DragItemBinding(item.key, item.label, secId, idx, this))
+                                attachHoldToDrag(this, item, secId, idx)
                             }
                         }
-                        body.addView(row)
-                        body.addView(UiKit.spacer(context, 8))
-                        i += 2
+                        val group = addFlatGroup(body, rows)
+                        sectionContainers.add(SectionContainerBinding(secId, group, secItems.size))
                     }
-                    body.addView(UiKit.spacer(context, 2))
-                } else {
-                    // Auto-adapt items in list sections into full-width grouped rows
-                    val rows = secItems.mapIndexed { idx, item ->
-                        flatMenuRow(
-                            icon = item.icon,
-                            label = item.label,
-                            badgeText = item.badge,
-                            activeColor = item.badgeAccent,
-                            editing = false,
-                            onRemove = {}
-                        ) {
-                            if (item.enabled) item.onClick()
-                        }.apply {
-                            alpha = if (item.enabled) 1f else 0.4f
-                            dragBindings.add(DragItemBinding(item.key, item.label, secId, idx, this))
-                            attachHoldToDrag(this, item, secId, idx)
-                        }
-                    }
-                    addFlatGroup(body, rows)
                     body.addView(UiKit.spacer(context, 10))
                 }
             }
@@ -909,6 +1137,7 @@ class BrowserMenuDialog(
         drawer.addView(settingsRow)
 
         scrim.addView(drawer)
+        scrim.addView(dragOverlay)
         dialog.window?.let { win ->
             WindowCompat.setDecorFitsSystemWindows(win, false)
             if (isLandscape) {
@@ -961,9 +1190,11 @@ class BrowserMenuDialog(
         }
     }
 
-    private fun addFlatGroup(parent: LinearLayout, rows: List<View>) {
+    private fun addFlatGroup(parent: LinearLayout, rows: List<View>): LinearLayout {
         val group = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             background = UiKit.roundedBg(context, UiKit.BG_CARD, 14)
         }
         rows.forEachIndexed { idx, row ->
@@ -978,6 +1209,7 @@ class BrowserMenuDialog(
             group.addView(row)
         }
         parent.addView(group)
+        return group
     }
 
     private fun navIconBtn(icon: String, enabled: Boolean, tint: Int, onClick: () -> Unit): FrameLayout {

@@ -54,7 +54,7 @@ class DevToolsSheet(
 
     private lateinit var sizeBtn: TextView
     private lateinit var closeBtn: ImageView
-    private lateinit var headerDivider: View
+    private var headerDivider: View? = null
 
     private val contentHost = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -74,8 +74,9 @@ class DevToolsSheet(
     init {
         buildHeader()
         root.addView(headerBar)
-        headerDivider = UiKit.divider(context)
-        root.addView(headerDivider)
+        val div = UiKit.divider(context)
+        headerDivider = div
+        root.addView(div)
         root.addView(contentHost)
         bindBridgeCallbacks()
         renderActiveTab()
@@ -83,7 +84,7 @@ class DevToolsSheet(
 
     fun applyTheme() {
         root.background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 16, UiKit.BORDER_SUBTLE)
-        headerDivider.setBackgroundColor(UiKit.BORDER_LIGHT)
+        headerDivider?.setBackgroundColor(UiKit.BORDER_LIGHT)
         sizeBtn.background = UiKit.roundedBg(context, UiKit.BG_CARD, 8, UiKit.BORDER_LIGHT)
         sizeBtn.setTextColor(UiKit.TEXT_SECONDARY)
         closeBtn.background = UiKit.roundedBg(context, UiKit.BG_CARD, 8, UiKit.BORDER_LIGHT)

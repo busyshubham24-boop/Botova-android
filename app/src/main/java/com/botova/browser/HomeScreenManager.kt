@@ -70,7 +70,8 @@ class HomeScreenManager(
     private val onVisualSearch: () -> Unit,
     private val onPickSearchEngine: () -> Unit,
     private val onOpenSettings: (tabIndex: Int) -> Unit,
-    private val onAddShortcutRequested: (onAdded: () -> Unit) -> Unit
+    private val onAddShortcutRequested: (onAdded: () -> Unit) -> Unit,
+    private val onPrivateSearchToggled: () -> Unit = {}
 ) {
     /**
      * Custom FrameLayout that places tagged children directly at their saved (xFrac, yFrac)
@@ -81,6 +82,27 @@ class HomeScreenManager(
         private var lastWidth: Int = 0
         var stableHeight: Int = 0
             private set
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val h = MeasureSpec.getSize(heightMeasureSpec)
+            val resolvedH = HomeCanvasHeightPolicy.resolveLayoutHeight(
+                currentWidth = w,
+                currentHeight = h,
+                lastWidth = lastWidth,
+                stableHeight = stableHeight
+            )
+            if (w > 0 && h > 0) {
+                lastWidth = w
+                stableHeight = resolvedH
+            }
+            val effectiveSpec = if (resolvedH > h && resolvedH > 0) {
+                MeasureSpec.makeMeasureSpec(resolvedH, MeasureSpec.EXACTLY)
+            } else {
+                heightMeasureSpec
+            }
+            super.onMeasure(widthMeasureSpec, effectiveSpec)
+        }
 
         override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
             super.onLayout(changed, left, top, right, bottom)
@@ -118,6 +140,7 @@ class HomeScreenManager(
 
     private val homeWallpaper: ImageView
     private val homeScrim: View
+    private val homeCanvasScroll: ScrollView
     private val homeCanvas: HomeCanvasLayout
     private val editTopBarHost: FrameLayout
     private val sidebarHost: FrameLayout
@@ -228,6 +251,18 @@ class HomeScreenManager(
                 true
             }
         }
+        homeCanvasScroll = ScrollView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipChildren = false
+            clipToPadding = false
+            addView(homeCanvas)
+        }
         editTopBarHost = FrameLayout(context).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -251,7 +286,7 @@ class HomeScreenManager(
         })
         homeOverlay.addView(homeWallpaper)
         homeOverlay.addView(homeScrim)
-        homeOverlay.addView(homeCanvas)
+        homeOverlay.addView(homeCanvasScroll)
         homeOverlay.addView(editTopBarHost)
         homeOverlay.addView(sidebarHost)
     }
@@ -325,7 +360,7 @@ class HomeScreenManager(
         val shortcuts = app.prefs.getHomeShortcuts()
         val customTs = if (app.prefs.wallpaper == WallpaperOption.CUSTOM) app.prefs.customWallpaperFile().lastModified() else 0L
         val widgetSig = widgets.joinToString(",") { "${it.id}:${it.enabled}:${"%.3f".format(it.xFrac)}:${"%.3f".format(it.yFrac)}" }
-        val shortcutSig = shortcuts.joinToString(",") { "${it.id}:${it.title}:${"%.3f".format(it.xFrac)}:${"%.3f".format(it.yFrac)}" }
+        val shortcutSig = shortcuts.joinToString(",") { "${it.id}:${it.title}:${it.url}:${"%.3f".format(it.xFrac)}:${"%.3f".format(it.yFrac)}" }
         val mediaActive = isMediaPlaybackActive()
         lastObservedMusicActive = mediaActive
         if (app.prefs.homeMediaPlayerEnabled && homeOverlay.visibility == View.VISIBLE) {
@@ -333,7 +368,7 @@ class HomeScreenManager(
         } else {
             stopMediaPolling()
         }
-        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.activeSearchProvider.id}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.clockUse24Hour}|${app.prefs.shortcutStyle.id}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.showHomeShortcutPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
+        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|${app.prefs.activeSearchProvider.id}|${app.prefs.activeSearchProvider.displayName}|${activeTab?.isPrivate == true}|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.iconTheme.id}|$isEditing|$mediaActive|${app.prefs.homeMediaPlayerEnabled}|${app.prefs.clockUse24Hour}|${app.prefs.shortcutStyle.id}|${app.prefs.showUrlShortcuts}|${app.prefs.adBlockEnabled}|${app.prefs.httpsOnly}|${app.prefs.nsfwFilterEnabled}|${app.prefs.showHomeDesignPill}|${app.prefs.showHomeEditPill}|${app.prefs.showHomeShortcutPill}|${app.prefs.privateSearchMode}|$widgetSig|$shortcutSig"
         if (!forceRebuild && key == builtKey && homeCanvas.childCount > 0) {
             refreshStatsAndClock()
             return
@@ -505,7 +540,9 @@ class HomeScreenManager(
         // Render each individual freely-positioned shortcut in the active ShortcutStyle mode
         val shortcutStyle = app.prefs.shortcutStyle
         val tileSize = UiKit.dp(context, 86)
-        if (shortcuts.isEmpty() && !isEditing) {
+        if (!app.prefs.showUrlShortcuts && !isEditing) {
+            // Shortcuts hidden by preference
+        } else if (shortcuts.isEmpty() && !isEditing) {
             val emptyAddPill = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -674,6 +711,7 @@ class HomeScreenManager(
                     AnimKit.animateTap(this) {
                         val next = !app.prefs.privateSearchMode
                         app.prefs.privateSearchMode = next
+                        onPrivateSearchToggled()
                         refresh(forceRebuild = true)
                         SlideNotice.show(
                             context,
@@ -1422,6 +1460,7 @@ class HomeScreenManager(
                 compact = true
             ) { use24 ->
                 app.prefs.clockUse24Hour = use24
+                app.prefs.syncCurrentToActiveProfile()
                 refreshStatsAndClock()
                 refresh(forceRebuild = true)
             }
@@ -1463,7 +1502,7 @@ class HomeScreenManager(
                     if (app.prefs.shortcutStyle != st) {
                         AnimKit.animateTap(this) {
                             app.prefs.shortcutStyle = st
-                            app.prefs.tidyHomeLayout()
+                            app.prefs.tidyShortcutsOnly()
                             app.prefs.syncCurrentToActiveProfile()
                             refresh(forceRebuild = true)
                             rebuildSidebarContent()

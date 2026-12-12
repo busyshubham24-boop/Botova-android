@@ -188,6 +188,9 @@ class MainActivity : Activity() {
         }
 
         buildUi()
+        val shouldRunSilentCacheCleanup = if (savedInstanceState == null) {
+            LaunchCacheMaintenancePolicy.shouldClearCaches(app.prefs.incrementLaunchCount())
+        } else false
         if (savedInstanceState == null) {
             AnimKit.animateColdStartReveal(rootLayout)
         }
@@ -272,6 +275,12 @@ class MainActivity : Activity() {
                     false
                 }
             }
+        }
+        if (shouldRunSilentCacheCleanup) {
+            rootLayout.postDelayed({
+                if (isFinishing || isDestroyed) return@postDelayed
+                runSilentPeriodicCacheCleanup()
+            }, 3600L)
         }
         rootLayout.postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
@@ -849,7 +858,8 @@ class MainActivity : Activity() {
             onVisualSearch = { launchVisualSearch() },
             onPickSearchEngine = { showQuickSearchEnginePicker() },
             onOpenSettings = { tabIdx -> openControlCenter(tabIdx) },
-            onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) }
+            onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) },
+            onPrivateSearchToggled = { updateChrome() }
         )
         viewportContainer.addView(homeOverlay)
 
@@ -1629,6 +1639,7 @@ class MainActivity : Activity() {
             homeManager.refresh(forceRebuild = true)
             updateNativeSearchWidgets()
             updateChrome()
+            _settingsController?.refreshIfOpen()
             if (::suggestionsEnginePill.isInitialized) {
                 suggestionsEnginePill.text = "Engine: ${app.prefs.activeSearchProvider.displayName}"
             }
@@ -2380,15 +2391,66 @@ class MainActivity : Activity() {
     }
 
     private fun goHome(tab: TabItem) {
+        val oldSession = tab.session
+        if (oldSession != null) {
+            if (_geckoView?.session === oldSession) {
+                try { _geckoView?.releaseSession() } catch (_: Exception) {}
+            }
+            try { oldSession.setActive(false) } catch (_: Exception) {}
+            try { oldSession.stop() } catch (_: Exception) {}
+            try { oldSession.close() } catch (_: Exception) {}
+        }
+        tab.session = null
         tab.isHomePage = true
         tab.isLoading = false
+        tab.isHibernated = false
         tab.url = ""
         tab.title = if (tab.isPrivate) "Private tab" else "New tab"
         tab.blockedOnTab = 0
-        tab.session?.loadUri("about:blank")
+        tab.canGoBack = false
+        tab.canGoForward = false
+        tab.isSecure = false
+        tab.visitedGoogleAuth = false
+        tab.progress = 0
+        tab.thumbnail?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() }
+        tab.thumbnail = null
+        backNavTracker.reset()
+        app.tabManager.persistTabs()
         expandToolbar(animated = true)
         homeManager.refresh(forceRebuild = true)
         updateChrome()
+    }
+
+    /**
+     * Silently clears volatile HTTP/image/network caches every 5th cold launch without
+     * touching cookies, auth sessions, DOM storage, site data, permissions, or vault data.
+     */
+    private fun runSilentPeriodicCacheCleanup() {
+        try {
+            if (app.isGeckoReady()) {
+                app.geckoRuntime.storageController.clearData(LaunchCacheMaintenancePolicy.safeGeckoClearFlags())
+            }
+        } catch (_: Exception) {}
+        Thread({
+            try {
+                fun purgeTempDir(dir: java.io.File?) {
+                    if (dir == null || !dir.exists() || !dir.isDirectory) return
+                    dir.listFiles()?.forEach { child ->
+                        val lower = child.name.lowercase()
+                        // Never touch Gecko/Mozilla runtime profile directories if any live under cacheDir
+                        if (lower.contains("gecko") || lower.contains("mozilla") || lower.contains("profile")) {
+                            return@forEach
+                        }
+                        try { child.deleteRecursively() } catch (_: Exception) {}
+                    }
+                }
+                purgeTempDir(cacheDir)
+                purgeTempDir(externalCacheDir)
+            } catch (_: Exception) {}
+        }, "botova-cache-maint").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun navigateInput(rawInput: String) {
@@ -2499,17 +2561,21 @@ class MainActivity : Activity() {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
-        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|${app.prefs.adBlockEnabled}|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv|$isLoadingNow"
+        val shieldActiveHere = app.prefs.adBlockEnabled && !pausedNow
+        val canGoBackNow = !isHome && tab.canGoBack
+        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|$shieldActiveHere|$pausedNow|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv|$isLoadingNow|$isHome|$canGoBackNow"
         if (iconKey != lastChromeIconKey) {
             lastChromeIconKey = iconKey
-            backBtn.setImageDrawable(UiKit.iconDrawable("back", UiKit.TEXT_SECONDARY))
+            backBtn.setImageDrawable(UiKit.iconDrawable("back", if (isHome) UiKit.TEXT_MUTED else UiKit.TEXT_SECONDARY))
+            backBtn.alpha = if (isHome) 0.35f else 1f
+            backBtn.isEnabled = !isHome
             reloadBtn.setImageDrawable(UiKit.iconDrawable(if (isLoadingNow) "close" else "reload", UiKit.TEXT_PRIMARY))
             homeBtn.setImageDrawable(UiKit.iconDrawable("home", UiKit.TEXT_PRIMARY))
             newTabBtn.setImageDrawable(UiKit.iconDrawable("plus", UiKit.TEXT_PRIMARY))
             menuBtn.setImageDrawable(UiKit.iconDrawable("menu", UiKit.TEXT_PRIMARY))
             hideBarBtn.setImageDrawable(UiKit.iconDrawable(if (app.prefs.bottomOmnibar) "hide_down" else "hide_up", UiKit.TEXT_SECONDARY))
             shieldIconView.setImageDrawable(
-                UiKit.iconDrawable(if (app.prefs.adBlockEnabled) "shield" else "shield_off", if (app.prefs.adBlockEnabled) accent else UiKit.TEXT_MUTED)
+                UiKit.iconDrawable(if (shieldActiveHere) "shield" else "shield_off", if (shieldActiveHere) accent else UiKit.TEXT_MUTED)
             )
             bookmarkBtn.setImageDrawable(
                 UiKit.iconDrawable(if (isBookmarked) "star_filled" else "star", if (isBookmarked) accent else UiKit.TEXT_PRIMARY)
@@ -2624,6 +2690,7 @@ class MainActivity : Activity() {
             onToggleShield = {
                 app.prefs.adBlockEnabled = !app.prefs.adBlockEnabled
                 app.shieldBridge.pushConfig()
+                homeManager.refresh(forceRebuild = true)
                 updateChrome()
                 SlideNotice.show(this, if (app.prefs.adBlockEnabled) "Shield enabled" else "Shield paused", "shield")
             },
@@ -2727,6 +2794,7 @@ class MainActivity : Activity() {
                 app.prefs.setHostPaused(host, !isPaused)
                 app.shieldBridge.pushConfig()
                 tab?.session?.reload()
+                homeManager.refresh(forceRebuild = true)
                 updateChrome()
                 SlideNotice.show(this, if (isPaused) "Shield resumed on $host" else "Shield paused on $host", "shield")
             }

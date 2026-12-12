@@ -153,7 +153,15 @@ class ControlCenterDialog(
         )
     )
 
+    private var activeRefresh: (() -> Unit)? = null
+
     fun isOpen(): Boolean = isShowing
+
+    fun refreshIfOpen() {
+        if (isShowing) {
+            activeRefresh?.invoke()
+        }
+    }
 
     fun dismiss(animated: Boolean = true) {
         if (!isShowing) return
@@ -162,6 +170,7 @@ class ControlCenterDialog(
         revealedPasswordIds.clear()
         val panel = panelContainer
         val scrim = scrimView
+        activeRefresh = null
         panelContainer = null
         scrimView = null
         onVisibilityChanged(false)
@@ -510,7 +519,10 @@ class ControlCenterDialog(
                     if (selectedTab == 1) extensionsAnchorView = null
                     val invalidateAndRefresh = { render(0, true) }
                     when (selectedTab) {
-                        0 -> renderPrivacy(container, accent, invalidateAndRefresh)
+                        0 -> {
+                            activeRefresh = invalidateAndRefresh
+                            renderPrivacy(container, accent, invalidateAndRefresh)
+                        }
                         1 -> renderDesign(container, bodyScroll, accent, invalidateAndRefresh)
                         2 -> renderProfiles(container, accent, invalidateAndRefresh)
                         3 -> renderLibrary(container, accent, invalidateAndRefresh)
@@ -709,10 +721,11 @@ class ControlCenterDialog(
             UiKit.toggleRow(context, "Block ads & trackers", "Blocks ad/tracker domains. Pause per-site from the Shield icon if a page breaks.", app.prefs.adBlockEnabled, accent, grouped = true) {
                 app.prefs.adBlockEnabled = it
                 app.shieldBridge.pushConfig()
+                onThemeOrLayoutChanged()
                 SlideNotice.show(context, if (it) "Ad blocker enabled" else "Ad blocker disabled", "shield")
             }, refresh
         )
-        addRemovableGroupRow(shieldGroup, "privacy.google_sso",
+        addRemovableGroupRow(shieldGroup, "privacy.google_auth_isolation",
             UiKit.toggleRow(context, "Keep Google sign-in per site", "Stay logged into websites signed into with Google, while clearing Google's own session cookies afterward so Google can't auto-sign you in everywhere.", app.prefs.isolateGoogleAuthToSite, accent, grouped = true) {
                 app.prefs.isolateGoogleAuthToSite = it
                 SlideNotice.show(context, if (it) "Per-site Google sign-in isolation on" else "Per-site Google sign-in isolation off", "shield")
@@ -736,6 +749,7 @@ class ControlCenterDialog(
             UiKit.toggleRow(context, "Always use HTTPS", "Upgrades HTTP to HTTPS. Local or legacy HTTP-only pages may fail to load.", app.prefs.httpsOnly, accent, grouped = true) {
                 app.prefs.httpsOnly = it
                 app.applyRuntimePrivacySettings()
+                onThemeOrLayoutChanged()
                 SlideNotice.show(context, if (it) "HTTPS-only enabled" else "HTTPS-only disabled", "lock")
             }, refresh
         )
@@ -1071,7 +1085,7 @@ class ControlCenterDialog(
                     if (app.prefs.shortcutStyle != st) {
                         AnimKit.animateTap(this) {
                             app.prefs.shortcutStyle = st
-                            app.prefs.tidyHomeLayout()
+                            app.prefs.tidyShortcutsOnly()
                             app.prefs.syncCurrentToActiveProfile()
                             onThemeOrLayoutChanged()
                             refresh()
@@ -1626,14 +1640,7 @@ class ControlCenterDialog(
                 setPadding(UiKit.dp(context, 12), UiKit.dp(context, 10), UiKit.dp(context, 12), UiKit.dp(context, 10))
             }
             capCard.addView(UiKit.label(context, "${activeProvider.displayName} — ${activeProvider.description}", 12f, UiKit.TEXT_PRIMARY, bold = true))
-            val safeStatus = when {
-                activeProvider.supportsSafeSearch && app.prefs.nsfwFilterEnabled ->
-                    "Provider SafeSearch: Active (plus local domain filter)"
-                activeProvider.supportsSafeSearch ->
-                    "Provider SafeSearch: Supported (turns on with Adult Content Filter)"
-                else ->
-                    "Provider SafeSearch: Not supported via URL (local domain filter only)"
-            }
+            val safeStatus = "Provider SafeSearch: Off"
             val suggestStatus = when {
                 !app.prefs.searchSuggestionsEnabled -> "Suggestions: Off (local-only mode)"
                 activeProvider.supportsSuggestions -> "Suggestions: Sends partial queries to ${activeProvider.displayName} (disabled in Private tabs)"
@@ -1827,7 +1834,7 @@ class ControlCenterDialog(
 
                 fun sigOf(list: List<WebExtension>): String {
                     return list.sortedBy { it.id.lowercase() }
-                        .joinToString("|") { "${it.id.lowercase()}:${it.metaData?.enabled == true}" } +
+                        .joinToString("|") { "${it.id.lowercase()}:${it.metaData.enabled}" } +
                         "#${installingExtIds.sorted().joinToString(",")}"
                 }
 
@@ -2418,6 +2425,7 @@ class ControlCenterDialog(
                             layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
                             setOnClickListener {
                                 app.prefs.toggleBookmark(bm.title, bm.url)
+                                onThemeOrLayoutChanged()
                                 refresh()
                                 SlideNotice.show(context, "Bookmark removed", "bookmark")
                             }
@@ -2866,13 +2874,16 @@ class ControlCenterDialog(
 
     private fun buildRemovedInlineControl(key: String, accent: Int, soft: Int, refresh: () -> Unit): View? {
         return when (key) {
-            "privacy.adblock" -> UiKit.toggleRow(context, "Ad & tracker shield", "", app.prefs.adBlockEnabled, accent, grouped = true) {
-                app.prefs.adBlockEnabled = it; app.shieldBridge.pushConfig(); refresh()
+            "privacy.adblock", "privacy.ad_block" -> UiKit.toggleRow(context, "Block ads & trackers", "", app.prefs.adBlockEnabled, accent, grouped = true) {
+                app.prefs.adBlockEnabled = it; app.shieldBridge.pushConfig(); onThemeOrLayoutChanged(); refresh()
             }
-            "privacy.https" -> UiKit.toggleRow(context, "HTTPS-Only mode", "", app.prefs.httpsOnly, accent, grouped = true) {
-                app.prefs.httpsOnly = it; app.applyRuntimePrivacySettings(); refresh()
+            "privacy.https", "privacy.https_only" -> UiKit.toggleRow(context, "Always use HTTPS", "", app.prefs.httpsOnly, accent, grouped = true) {
+                app.prefs.httpsOnly = it; app.applyRuntimePrivacySettings(); onThemeOrLayoutChanged(); refresh()
             }
-            "privacy.sso" -> UiKit.toggleRow(context, "Block Google sign-in prompts", "Optional; may break Google sign-in.", app.prefs.blockGoogleSso, accent, grouped = true) {
+            "privacy.google_auth_isolation" -> UiKit.toggleRow(context, "Keep Google sign-in per site", "", app.prefs.isolateGoogleAuthToSite, accent, grouped = true) {
+                app.prefs.isolateGoogleAuthToSite = it; refresh()
+            }
+            "privacy.sso", "privacy.google_sso" -> UiKit.toggleRow(context, "Hide Google One Tap prompts", "", app.prefs.blockGoogleSso, accent, grouped = true) {
                 app.prefs.blockGoogleSso = it; app.shieldBridge.pushConfig(); refresh()
             }
             "privacy.tracking" -> UiKit.toggleRow(context, "Strip tracking parameters", "", app.prefs.stripTrackingParams, accent, grouped = true) {

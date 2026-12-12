@@ -251,25 +251,264 @@
     return false;
   }
 
-  function evaluateFallbackDarkFilter() {
+  const DARK_SKIP_TAGS = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "LINK", "META", "HEAD", "TITLE",
+    "IMG", "VIDEO", "PICTURE", "CANVAS", "SVG", "IFRAME", "AUDIO",
+    "SOURCE", "TRACK", "OBJECT", "EMBED"
+  ]);
+  const darkModifiedElements = new Set();
+  const darkOriginalInline = new WeakMap();
+  let darkMutationObserver = null;
+  let darkPendingNodes = new Set();
+  let darkFlushTimer = null;
+
+  function parseRgba(str) {
+    if (!str || str === "transparent" || str === "none") return null;
+    const m = str.match(/rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)(?:,\s*([0-9.]+))?\)/i);
+    if (!m) return null;
+    const r = Math.min(255, Math.max(0, parseFloat(m[1])));
+    const g = Math.min(255, Math.max(0, parseFloat(m[2])));
+    const b = Math.min(255, Math.max(0, parseFloat(m[3])));
+    const a = m[4] !== undefined ? Math.min(1, Math.max(0, parseFloat(m[4]))) : 1;
+    return { r, g, b, a };
+  }
+
+  function rgbToHsl(r, g, b) {
+    const rn = r / 255, gn = g / 255, bn = b / 255;
+    const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+    let h = 0, s = 0;
+    const l = (max + min) / 2;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      switch (max) {
+        case rn: h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6; break;
+        case gn: h = ((bn - rn) / d + 2) / 6; break;
+        default: h = ((rn - gn) / d + 4) / 6; break;
+      }
+    }
+    return { h, s, l };
+  }
+
+  function hslToRgbaString(h, s, l, a) {
+    const hue2rgb = (p, q, t) => {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    let r, g, b;
+    if (s === 0) {
+      r = g = b = l;
+    } else {
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1 / 3);
+      g = hue2rgb(p, q, h);
+      b = hue2rgb(p, q, h - 1 / 3);
+    }
+    const ri = Math.round(r * 255);
+    const gi = Math.round(g * 255);
+    const bi = Math.round(b * 255);
+    if (a < 0.999) {
+      return `rgba(${ri}, ${gi}, ${bi}, ${Number(a.toFixed(3))})`;
+    }
+    return `rgb(${ri}, ${gi}, ${bi})`;
+  }
+
+  function rememberInlineProp(el, prop) {
+    let saved = darkOriginalInline.get(el);
+    if (!saved) {
+      saved = Object.create(null);
+      darkOriginalInline.set(el, saved);
+    }
+    if (!(prop in saved)) {
+      saved[prop] = {
+        value: el.style.getPropertyValue(prop),
+        priority: el.style.getPropertyPriority(prop)
+      };
+    }
+    darkModifiedElements.add(el);
+  }
+
+  function setDarkInlineProp(el, prop, value) {
+    rememberInlineProp(el, prop);
+    el.style.setProperty(prop, value, "important");
+  }
+
+  function restoreDynamicDarkElements() {
+    if (darkMutationObserver) {
+      try { darkMutationObserver.disconnect(); } catch (_) {}
+      darkMutationObserver = null;
+    }
+    if (darkFlushTimer) {
+      clearTimeout(darkFlushTimer);
+      darkFlushTimer = null;
+    }
+    darkPendingNodes.clear();
+    darkModifiedElements.forEach((el) => {
+      const saved = darkOriginalInline.get(el);
+      if (!saved || !el.style) return;
+      Object.keys(saved).forEach((prop) => {
+        const prev = saved[prop];
+        if (prev.value) {
+          el.style.setProperty(prop, prev.value, prev.priority || "");
+        } else {
+          el.style.removeProperty(prop);
+        }
+      });
+      darkOriginalInline.delete(el);
+    });
+    darkModifiedElements.clear();
+  }
+
+  function themeElementSemantically(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (DARK_SKIP_TAGS.has(el.tagName)) return;
+    if (el === readerOverlay || el === highlightBox) return;
+    if (el.dataset && el.dataset.botovaDarkThemed === "1") return;
+
+    let cs;
+    try {
+      cs = window.getComputedStyle(el);
+    } catch (_) {
+      return;
+    }
+    if (!cs) return;
+
+    const bgImg = cs.backgroundImage || "";
+    const hasPhotoBg = bgImg && bgImg !== "none" && bgImg.includes("url(");
+    const bg = parseRgba(cs.backgroundColor);
+    if (bg && bg.a >= 0.18 && !hasPhotoBg) {
+      const hsl = rgbToHsl(bg.r, bg.g, bg.b);
+      if (hsl.l > 0.48) {
+        const newL = Math.min(0.22, Math.max(0.07, 0.08 + (1.0 - hsl.l) * 0.16));
+        const newS = Math.min(hsl.s, 0.42);
+        setDarkInlineProp(el, "background-color", hslToRgbaString(hsl.h, newS, newL, bg.a));
+      }
+    }
+
+    const fg = parseRgba(cs.color);
+    if (fg && fg.a >= 0.25) {
+      const hsl = rgbToHsl(fg.r, fg.g, fg.b);
+      if (hsl.l < 0.55) {
+        const newL = Math.min(0.94, Math.max(0.76, 0.78 + (0.55 - hsl.l) * 0.30));
+        const newS = hsl.s > 0.15 ? Math.min(0.85, Math.max(hsl.s, 0.45)) : hsl.s;
+        setDarkInlineProp(el, "color", hslToRgbaString(hsl.h, newS, newL, fg.a));
+      }
+    }
+
+    const borderSides = [
+      ["border-top-width", "border-top-color"],
+      ["border-right-width", "border-right-color"],
+      ["border-bottom-width", "border-bottom-color"],
+      ["border-left-width", "border-left-color"]
+    ];
+    for (let i = 0; i < borderSides.length; i++) {
+      const wVal = parseFloat(cs.getPropertyValue(borderSides[i][0]) || "0");
+      if (wVal <= 0) continue;
+      const bc = parseRgba(cs.getPropertyValue(borderSides[i][1]));
+      if (bc && bc.a >= 0.2) {
+        const hsl = rgbToHsl(bc.r, bc.g, bc.b);
+        if (hsl.l > 0.52) {
+          const newL = Math.min(0.34, Math.max(0.18, 0.20 + (1.0 - hsl.l) * 0.15));
+          setDarkInlineProp(el, borderSides[i][1], hslToRgbaString(hsl.h, Math.min(hsl.s, 0.35), newL, bc.a));
+        }
+      }
+    }
+
+    if (el.dataset) el.dataset.botovaDarkThemed = "1";
+  }
+
+  function themeSubtreeSemantically(root, limit) {
+    if (!root || !forcedDark) return;
+    let processed = 0;
+    const maxNodes = limit || 1600;
+    if (root.nodeType === 1) {
+      themeElementSemantically(root);
+      processed++;
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    let node = walker.nextNode();
+    while (node && processed < maxNodes) {
+      themeElementSemantically(node);
+      processed++;
+      node = walker.nextNode();
+    }
+  }
+
+  function ensureDarkMutationObserver() {
+    if (darkMutationObserver || !document.body || !window.MutationObserver) return;
+    darkMutationObserver = new MutationObserver((mutations) => {
+      if (!forcedDark) return;
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          if (added[j] && added[j].nodeType === 1) {
+            darkPendingNodes.add(added[j]);
+          }
+        }
+      }
+      if (darkPendingNodes.size > 0 && !darkFlushTimer) {
+        darkFlushTimer = setTimeout(() => {
+          darkFlushTimer = null;
+          if (!forcedDark) {
+            darkPendingNodes.clear();
+            return;
+          }
+          const batch = Array.from(darkPendingNodes).slice(0, 120);
+          darkPendingNodes.clear();
+          for (let i = 0; i < batch.length; i++) {
+            themeSubtreeSemantically(batch[i], 240);
+          }
+        }, 120);
+      }
+    });
+    darkMutationObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function evaluateDynamicDarkTheme() {
     if (!forcedDark) {
       if (darkStyleEl && darkStyleEl.parentNode) darkStyleEl.remove();
+      restoreDynamicDarkElements();
       return;
     }
     if (pageAlreadyNativeDark()) {
       if (darkStyleEl && darkStyleEl.parentNode) darkStyleEl.remove();
+      restoreDynamicDarkElements();
       return;
     }
     if (!darkStyleEl) {
       darkStyleEl = document.createElement("style");
       darkStyleEl.id = "__botova_dark_css";
       darkStyleEl.textContent = `
-        html { filter: invert(0.92) hue-rotate(180deg) !important; background: #0e0f14 !important; }
-        img, video, picture, canvas, svg, iframe { filter: invert(1) hue-rotate(180deg) !important; }
+        html, body {
+          background-color: #101218 !important;
+          color: #E5E7EB !important;
+        }
+        a:link { color: #8AB4F8 !important; }
+        a:visited { color: #C58AF9 !important; }
+        input, textarea, select, button {
+          background-color: #181C26 !important;
+          color: #F1F5F9 !important;
+          border-color: #2E3445 !important;
+        }
+        pre, code, kbd, samp {
+          background-color: #161A24 !important;
+          color: #E2E8F0 !important;
+        }
+        hr { border-color: #2A2F3D !important; }
+        ::placeholder { color: #94A3B8 !important; opacity: 1 !important; }
       `;
     }
     if (!darkStyleEl.parentNode && (document.head || document.documentElement)) {
       (document.head || document.documentElement).appendChild(darkStyleEl);
+    }
+    if (document.body) {
+      themeSubtreeSemantically(document.body, 1800);
+      ensureDarkMutationObserver();
     }
   }
 
@@ -295,8 +534,8 @@
       }
 
       const scheduleCheck = () => {
-        setTimeout(evaluateFallbackDarkFilter, 180);
-        setTimeout(evaluateFallbackDarkFilter, 650);
+        setTimeout(evaluateDynamicDarkTheme, 120);
+        setTimeout(evaluateDynamicDarkTheme, 650);
       };
       if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", scheduleCheck, { once: true });
@@ -307,6 +546,10 @@
       if (darkMetaEl && darkMetaEl.parentNode) darkMetaEl.remove();
       if (darkSchemeStyleEl && darkSchemeStyleEl.parentNode) darkSchemeStyleEl.remove();
       if (darkStyleEl && darkStyleEl.parentNode) darkStyleEl.remove();
+      restoreDynamicDarkElements();
+      document.querySelectorAll("[data-botova-dark-themed]").forEach((el) => {
+        delete el.dataset.botovaDarkThemed;
+      });
     }
   }
 

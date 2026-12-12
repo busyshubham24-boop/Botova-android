@@ -170,16 +170,7 @@ class AdBlockSyncManager(
                 return joined.split('\n')
             }
         }
-        val set = LinkedHashSet<String>(4096)
-        rawText.lineSequence().forEach { line ->
-            if (set.size >= MAX_DOMAINS_CAP) return@forEach
-            val d = line.trim().lowercase()
-            if (d.length >= 4 && !d.startsWith("#") && d.contains('.')) {
-                val host = d.substringAfterLast(' ')
-                if (host.contains('.') && host != "0.0.0.0" && host != "localhost") set.add(host)
-            }
-        }
-        return set.toList()
+        return AdBlockHostParser.parseHosts(rawText, MAX_DOMAINS_CAP)
     }
 
     private fun getActiveSources(): List<AdRepoSource> {
@@ -211,8 +202,27 @@ class AdBlockSyncManager(
             if (code == HttpURLConnection.HTTP_NOT_MODIFIED) return false
             if (code in 200..299) {
                 val tmp = File(dest.parentFile, "${dest.name}.tmp")
+                val maxBytes = 12L * 1024L * 1024L
+                var totalRead = 0L
+                var exceeded = false
                 conn.inputStream.use { input ->
-                    tmp.outputStream().use { out -> input.copyTo(out, 16384) }
+                    tmp.outputStream().use { out ->
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            totalRead += n
+                            if (totalRead > maxBytes) {
+                                exceeded = true
+                                break
+                            }
+                            out.write(buf, 0, n)
+                        }
+                    }
+                }
+                if (exceeded) {
+                    tmp.delete()
+                    return false
                 }
                 if (dest.exists()) dest.delete()
                 tmp.renameTo(dest)
@@ -249,5 +259,39 @@ class AdBlockSyncManager(
         val status = getStatus()
         val copy = synchronized(listeners) { listeners.toList() }
         copy.forEach { it(status, domains) }
+    }
+}
+
+
+/**
+ * Pure, unit-testable fallback host-list parser handling hosts-file lines,
+ * inline `#` comments, tab/space delimiters, and loopback exclusions.
+ */
+object AdBlockHostParser {
+    private val IGNORED_HOSTS = setOf(
+        "0.0.0.0", "127.0.0.1", "localhost", "localhost.localdomain",
+        "local", "broadcasthost", "ip6-localhost", "ip6-loopback"
+    )
+    private val HOST_TOKEN_REGEX = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+
+    fun parseHosts(rawText: String, maxCap: Int): List<String> {
+        if (rawText.isBlank() || maxCap <= 0) return emptyList()
+        val set = LinkedHashSet<String>(minOf(maxCap, 4096))
+        rawText.lineSequence().forEach { rawLine ->
+            if (set.size >= maxCap) return@forEach
+            val withoutComment = rawLine.substringBefore('#').trim().lowercase()
+            if (withoutComment.length < 4) return@forEach
+            val parts = withoutComment.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return@forEach
+            val candidate = when {
+                parts.size == 1 -> parts[0]
+                parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::1" || parts[0] == "::" -> parts[1]
+                else -> parts.last()
+            }.trimEnd('.')
+            if (candidate.length >= 4 && candidate !in IGNORED_HOSTS && HOST_TOKEN_REGEX.matches(candidate)) {
+                set.add(candidate)
+            }
+        }
+        return set.toList()
     }
 }

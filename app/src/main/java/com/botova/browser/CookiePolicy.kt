@@ -70,16 +70,19 @@ object CookieStorageHelper {
     fun normalizeHost(rawHostOrUrl: String?): String {
         val raw = rawHostOrUrl?.trim().orEmpty()
         if (raw.isEmpty()) return ""
-        val withoutScheme = raw
-            .removePrefix("https://")
-            .removePrefix("http://")
+        val lower = raw.lowercase()
+        val afterScheme = if ("://" in lower) lower.substringAfter("://") else lower
+        val authority = afterScheme
             .substringBefore('/')
             .substringBefore('?')
             .substringBefore('#')
-            .substringBefore(':')
-            .lowercase()
-            .trimEnd('.')
-        return withoutScheme
+        val hostPort = if ('@' in authority) authority.substringAfterLast('@') else authority
+        val host = if (hostPort.startsWith("[")) {
+            hostPort.substringBefore("]") + "]"
+        } else {
+            hostPort.substringBefore(':')
+        }
+        return host.trim().trimEnd('.')
     }
 
     fun clearHostCookies(

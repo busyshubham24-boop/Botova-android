@@ -92,13 +92,14 @@ class TabManager(
         val (saved, savedActiveIdx) = SessionRestorePolicy.sanitizeRestoredTabs(rawSaved, rawActiveIdx)
         if (saved.isNotEmpty()) {
             saved.forEach { rec ->
+                val isHomeRec = SessionRestorePolicy.isHomeSentinel(rec.url)
                 tabs.add(
                     TabItem(
-                        url = rec.url,
-                        title = rec.title,
+                        url = if (isHomeRec) "" else rec.url,
+                        title = if (isHomeRec) "New tab" else rec.title,
                         isPrivate = false,
-                        isHomePage = false,
-                        isHibernated = true
+                        isHomePage = isHomeRec,
+                        isHibernated = !isHomeRec
                     )
                 )
             }

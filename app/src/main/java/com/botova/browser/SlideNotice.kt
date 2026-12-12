@@ -92,9 +92,7 @@ object SlideNotice {
             progressAnimator?.cancel()
 
             val existing = activeContainer
-            val sameHost = existing != null && existing.parent === decor
-
-            if (sameHost && existing != null) {
+            if (existing != null && existing.parent === decor) {
                 existing.animate().cancel()
                 existing.translationX = 0f
                 existing.alpha = targetAlpha

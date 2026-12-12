@@ -1121,6 +1121,7 @@ object UiKit {
                 fillPaint.colorFilter = cf
             }
 
+            @Suppress("OVERRIDE_DEPRECATION")
             override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
         }
     }

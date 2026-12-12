@@ -70,11 +70,20 @@ class AuthAndSessionTest {
             PersistableTabCandidate("t5", "https://mozilla.org", "Mozilla\u0007\nOrg", isPrivate = false, isHomePage = false)
         )
         val (records, activeIdx) = SessionRestorePolicy.filterPersistableTabs(liveTabs, activeTabId = "t5")
-        assertEquals(2, records.size)
+        assertEquals(3, records.size)
         assertEquals("https://github.com", records[0].url)
-        assertEquals("https://mozilla.org", records[1].url)
-        assertEquals("Mozilla Org", records[1].title)
-        assertEquals(1, activeIdx)
+        assertEquals(SessionRestorePolicy.HOME_TAB_SENTINEL, records[1].url)
+        assertEquals("https://mozilla.org", records[2].url)
+        assertEquals("Mozilla Org", records[2].title)
+        assertEquals(2, activeIdx)
+
+        // Active newly-opened Home tab must stay active across restart (Issue #24)
+        val (homeRecords, homeActiveIdx) = SessionRestorePolicy.filterPersistableTabs(liveTabs, activeTabId = "t3")
+        assertEquals(1, homeActiveIdx)
+        val (sanitized, restoredIdx) = SessionRestorePolicy.sanitizeRestoredTabs(homeRecords, homeActiveIdx)
+        assertEquals(3, sanitized.size)
+        assertEquals(1, restoredIdx)
+        assertTrue(SessionRestorePolicy.isHomeSentinel(sanitized[restoredIdx].url))
     }
 
     @Test
