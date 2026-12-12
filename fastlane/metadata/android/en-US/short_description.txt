@@ -1,1 +1,1 @@
-Fast privacy GeckoView Android browser with ad blocking, DevTools & Google Auth isolation
+Privacy-first GeckoView Android browser with ad blocking, DevTools & custom UI

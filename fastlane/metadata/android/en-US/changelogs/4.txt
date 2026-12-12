@@ -1,0 +1,7 @@
+- Top / Bottom toolbar switching in Browser Menu and Settings
+- Semantic HSL Force Dark Pages (no more color inversion on images/video)
+- Unclipped drag-to-reorder Browser Menu with full-slot reflow and edge scroll
+- Fixed closed pages resurfacing on Back and new tabs closing on restart
+- IME-safe scrollable Home shortcuts and live UI state sync across settings
+- SafeSearch and NSFW overrides off by default
+- Hardened host/blocklist parsers and 86 automated tests
