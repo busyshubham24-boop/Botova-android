@@ -18,7 +18,7 @@ A clear description of what went wrong.
 What you expected to happen.
 
 **Environment**
-- Botova version: (e.g. 2.6.0)
+- Botova version: (e.g. V2 / 2.8.0)
 - Android version: (e.g. Android 15 / 16)
 - Device model:
-- Private mode / Extensions enabled:
+- Private mode / Extensions / Per-site Google Auth enabled:
