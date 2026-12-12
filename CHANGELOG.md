@@ -2,13 +2,35 @@
 
 All notable changes to **Botova Browser for Android** are documented in this file.
 
+## [V2.1] — 2026-12-12
+
+**Release**: `v2.1` · **Version**: `2.1` (`versionCode = 4`) · **Target SDK**: `36` (Android 16) · **Asset**: `Botova-2.1-arm64.apk`
+
+### Added
+- **Top / Bottom Toolbar Position Switching**: Added one-tap **Toolbar position** (`Top` / `Bottom`) toggle in the Browser Menu (`tog_toolbar_pos`) and an explicit **Top | Bottom** pill selector in **Settings → Design**, with automatic compressed-bar recovery and top-anchored menu margins.
+- **Perceptual Semantic Force Dark Pages**: Replaced naive CSS `filter: invert()` with an HSL lightness-remapping dark theme engine + debounced `MutationObserver` in `botova_shield/content.js`, preserving images, video, SVG, and canvas naturally and cleanly restoring original inline styles when disabled.
+- **Regression & Mock-HTTP Test Suites**: Added `UiStateSyncAuditTest`, `HttpAndParserErrorContractTest`, and `HostileEdgeCaseErrorTest` — expanding automated coverage to **86 passing JVM tests**.
+
+### Changed
+- **Browser Menu Drag-to-Reorder**: Rebuilt drag interaction with an unclipped floating drag ghost, exact full-slot reflow across 2-column Quick Actions and list rows, empty-section and section-end drop zones (`MenuSectionDropZone`), and smooth edge auto-scrolling.
+- **SafeSearch & NSFW Defaults Off**: Disabled SafeSearch URL overrides (`safeSearchParam = null`) across all built-in search providers, turned off the NSFW filter in the `"family"` preset, and updated search engine/Settings badges to `"SafeSearch: Off"`.
+- **IME-Safe Home Canvas**: Wrapped the Home screen canvas inside a `fillViewport` `ScrollView` with stable-height measurement so shortcuts stay accessible when the keyboard opens, and preserved dragged widget positions when switching shortcut styles (`tidyShortcutsOnly()`).
+
+### Fixed
+- **Tab History Resurrection (#20)**: `MainActivity.goHome()` now releases, stops, and closes the active `GeckoSession` and resets navigation state/thumbnail/`BackNavigationTracker` instead of loading `about:blank`, preventing closed pages from resurfacing on Back.
+- **New Tab Persistence on Restart (#24)**: Added `HOME_TAB_SENTINEL` in `SessionRestorePolicy` and `TabManager.restoreSavedTabs()` so newly opened non-private Home tabs persist and remain active across cold restarts.
+- **Whole-App UI State Sync (#22)**: Synced toolbar per-site Shield pause icons and Home `backBtn` disabled state, wired live Home/Control Center refreshes across Shield, HTTPS-only, Library bookmark removal, quick search engine switching, Private Search pill, and 24h clock toggles, resolved the duplicate `"privacy.google_sso"` key, and cleaned Kotlin compiler warnings.
+- **Host & Blocklist Parser Edge Cases (#27)**: Fixed `CookieStorageHelper.normalizeHost()` for uppercase schemes and `userinfo@`, extracted `AdBlockHostParser` with inline `#` comment/tab handling, and added a 12 MB download cap in `AdBlockSyncManager`.
+
+---
+
 ## [V2] — 2026-12-12
 
-**Release**: `V2` · **Target SDK**: `36` (Android 16) · **Asset**: `Botova V2.apk`
+**Release**: `V2` · **Version**: `2.0` (`versionCode = 3`) · **Target SDK**: `36` (Android 16) · **Asset**: `Botova.V2.apk`
 
 ### Added
 - **Per-Site Google Auth Isolation (`GoogleSsoIsolationPolicy`)**: Keeps you signed into third-party websites authenticated via Google while automatically clearing `accounts.google.com` and `google.com` session cookies `1500ms` after the OAuth redirect settles on the destination host (configurable via **Keep Google sign-in per site** in Settings).
-- **Hold-to-Drag Menu Customization (`BrowserMenuDialog`)**: Long-press (`260ms`) any menu tile or section row to drag and reorder across Quick Actions and sections with haptic feedback, smooth `165ms` animated reflow, automatic slot resolution (`MenuDragLayoutPolicy`), and one-tap Reset.
+- **Hold-to-Drag Menu Customization (`BrowserMenuDialog`)**: Long-press any menu tile or section row to drag and reorder across Quick Actions and sections with haptic feedback, smooth animated reflow, automatic slot resolution (`MenuDragLayoutPolicy`), and one-tap Reset.
 - **Smart Back Navigation (`BackNavigationPolicy`)**: Debounces accidental rapid taps (`< 200ms`), escalates slow/history-trapping pages (`stop() + goBack()`), and escapes cleanly to Home on repeated stuck presses.
 - **Authenticated Downloads & System Notifications (`BrowserDownloadManager`)**: Streams authenticated GeckoView `WebResponse.body` payloads directly into Android `MediaStore.Downloads` with path-traversal filename sanitization (`DownloadFilenameSanitizer`), Android 13+ `POST_NOTIFICATIONS` permission support, live progress/completion notifications, and tap-to-open intents.
 - **Strict Network Security Config (`res/xml/network_security_config.xml`)**: Disables cleartext HTTP globally, allowing cleartext strictly for `localhost` and `127.0.0.1`.
@@ -27,7 +49,7 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 
 ## [V1] — 2026-12-09
 
-**Release**: `V1`
+**Release**: `V1` · **Version**: `1.0` (`versionCode = 1`)
 
 ### Added
 - Initial public open-source release powered by **Mozilla GeckoView (`arm64-v8a`)** and Rust JNI core (`libbotova_core.so`).
