@@ -2,14 +2,14 @@
 
 All notable changes to **Botova Browser for Android** are documented in this file.
 
-## [V2.1] — 2026-12-12
+## [V2.1] - 2026-12-12
 
 **Release**: `v2.1` · **Version**: `2.1` (`versionCode = 4`) · **Target SDK**: `36` (Android 16) · **Asset**: `Botova-2.1-arm64.apk`
 
 ### Added
 - **Top / Bottom Toolbar Position Switching**: Added one-tap **Toolbar position** (`Top` / `Bottom`) toggle in the Browser Menu (`tog_toolbar_pos`) and an explicit **Top | Bottom** pill selector in **Settings → Design**, with automatic compressed-bar recovery and top-anchored menu margins.
 - **Perceptual Semantic Force Dark Pages**: Replaced naive CSS `filter: invert()` with an HSL lightness-remapping dark theme engine + debounced `MutationObserver` in `botova_shield/content.js`, preserving images, video, SVG, and canvas naturally and cleanly restoring original inline styles when disabled.
-- **Regression & Mock-HTTP Test Suites**: Added `UiStateSyncAuditTest`, `HttpAndParserErrorContractTest`, and `HostileEdgeCaseErrorTest` — expanding automated coverage to **86 passing JVM tests**.
+- **Regression & Mock-HTTP Test Suites**: Added `UiStateSyncAuditTest`, `HttpAndParserErrorContractTest`, and `HostileEdgeCaseErrorTest` - expanding automated coverage to **86 passing JVM tests**.
 
 ### Changed
 - **Browser Menu Drag-to-Reorder**: Rebuilt drag interaction with an unclipped floating drag ghost, exact full-slot reflow across 2-column Quick Actions and list rows, empty-section and section-end drop zones (`MenuSectionDropZone`), and smooth edge auto-scrolling.
@@ -24,7 +24,7 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 
 ---
 
-## [V2] — 2026-12-12
+## [V2] - 2026-12-12
 
 **Release**: `V2` · **Version**: `2.0` (`versionCode = 3`) · **Target SDK**: `36` (Android 16) · **Asset**: `Botova.V2.apk`
 
@@ -47,7 +47,7 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 
 ---
 
-## [V1] — 2026-12-09
+## [V1] - 2026-12-09
 
 **Release**: `V1` · **Version**: `1.0` (`versionCode = 1`)
 

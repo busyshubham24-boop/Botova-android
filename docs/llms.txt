@@ -1,19 +1,22 @@
-# Botova Browser V2 for Android
+# Botova Browser 2.1 for Android
 
-> Fast, open-source, privacy-first Android web browser powered by Mozilla GeckoView (arm64-v8a) with zero telemetry, built-in ad & tracker blocking, per-site Google Auth isolation, on-device DevTools, and a customizable UI.
+> Open-source, de-Googled Android web browser powered by Mozilla GeckoView (arm64-v8a) with zero telemetry, built-in ad and tracker blocking, per-site Google Auth isolation, semantic Force Dark pages, Firefox WebExtensions, and on-device mobile DevTools.
 
 ## Download & Links
-- Homepage: https://busyshubham24-boop.github.io/Botova-android/
+- Website: https://busyshubham24-boop.github.io/Botova-android/
 - GitHub Repository: https://github.com/busyshubham24-boop/Botova-android
-- Latest Release (V2): https://github.com/busyshubham24-boop/Botova-android/releases/tag/V2
-- Direct APK (`Botova V2.apk`): https://github.com/busyshubham24-boop/Botova-android/releases/download/V2/Botova.V2.apk
+- Latest Release (v2.1): https://github.com/busyshubham24-boop/Botova-android/releases/tag/v2.1
+- Direct APK (`Botova-2.1-arm64.apk`): https://github.com/busyshubham24-boop/Botova-android/releases/download/v2.1/Botova-2.1-arm64.apk
+- SHA-256 Checksum: `482f9fd63f8cbedc8bb95c89f946bfe3b8a25fe77fe15ae8be698423a20d7cdf`
+- Roadmap (v3.0): https://github.com/busyshubham24-boop/Botova-android/issues/31
 - License: MIT (https://github.com/busyshubham24-boop/Botova-android/blob/main/LICENSE)
 
-## Key Capabilities (V2)
-- Engine: Mozilla GeckoView 162 (`arm64-v8a`), zero Google WebView / Chromium, zero telemetry
-- Privacy: Total Cookie Protection, Resist Fingerprinting, DNS-over-HTTPS, HTTPS-Only, strict `network_security_config.xml`
-- Per-Site Google Auth Isolation: Stay logged into third-party sites signed in with Google while automatically clearing `accounts.google.com` / `google.com` session cookies afterward to stop silent cross-site Google SSO
-- Ad & Tracker Blocking: Built-in `botova_shield` WebExtension, custom/curated filter list sync (AdAway, AnudeepND, StevenBlack), offline NSFW Guard
-- Developer Tools: On-device JavaScript Console/REPL, Network Inspector, DOM element picker, Storage/Cookies viewer, Firefox WebExtension support (uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, Violentmonkey)
-- UX & Speed: Instant cold-start launch, smart back navigation, authenticated downloads with Android notifications, hold-to-drag menu customization, freeform Home widgets, and floating resizable Settings
-- Compatibility: Android 8.0+ (minSdk 26), targetSdk 36 (Android 16), Package ID `com.botova.browser`
+## Core Capabilities (v2.1)
+- Engine: Mozilla GeckoView 162 (`arm64-v8a`), Kotlin shell, Rust JNI core (`libbotova_core.so`), zero Chromium or Android WebView, zero telemetry
+- Privacy: Total Cookie Protection, Resist Fingerprinting, DNS-over-HTTPS, HTTPS-Only mode, global cleartext HTTP disabled via `network_security_config.xml`
+- Per-Site Google Auth Isolation: Stay logged into third-party sites signed in with Google while automatically clearing `accounts.google.com` and `google.com` session cookies afterward to block cross-site Google SSO
+- Ad & Tracker Blocking: Built-in `botova_shield` WebExtension, per-site Shield pause, custom/curated filter list sync (AdAway, AnudeepND, StevenBlack) with 12 MB safety cap
+- Semantic Force Dark Pages: Perceptual HSL color remapping with debounced MutationObserver that leaves photos, video, canvas, and SVG untouched
+- Developer Tools & Extensions: On-device JavaScript Console/REPL, Network Inspector, DOM element picker, Storage/Cookies viewer, Firefox WebExtensions (uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, Violentmonkey)
+- Customization & Stability: Top or Bottom address bar toggle, unclipped floating-ghost drag-to-reorder Browser Menu, freeform Home widgets with IME-safe scrollable shortcuts, floating resizable Settings, tab history isolation on Home, persistent new tabs across restarts
+- Compatibility: Android 8.0+ (minSdk 26), targetSdk 36 (Android 16), Package ID `com.botova.browser`, versionName `2.1`, versionCode `4`
