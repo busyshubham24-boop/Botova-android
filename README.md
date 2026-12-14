@@ -15,7 +15,7 @@
 
 </div>
 
-## Peak Features
+## Features
 
 - **Built-In Ad & Tracker Shield (`botova_shield`)**: Network-level `webRequest` blocking, URL tracking-parameter stripping, WebRTC IP-leak protection, per-site Shield pause, and custom HTTPS filter lists (AdAway, AnudeepND, StevenBlack Unified).
 - **Firefox WebExtensions**: Install uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, Violentmonkey, and other Gecko add-ons with explicit permission review.
