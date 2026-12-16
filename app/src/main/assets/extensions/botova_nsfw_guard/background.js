@@ -34,7 +34,7 @@ const BLOCKED_DOMAINS = new Set([
   "myfreecams.com", "camsoda.com", "flirt4free.com", "imlive.com", "streamate.com",
   "jerkmate.com", "dirtyroulette.com", "flingster.com", "onlyfans.com", "fansly.com",
   "manyvids.com", "clips4sale.com", "iwantclips.com", "loyalfans.com", "justfor.fans",
-  "avnstars.com", "admireme.vip", "fancentro.com", "isMyGirl.com", "slushy.com",
+  "avnstars.com", "admireme.vip", "fancentro.com", "ismygirl.com", "slushy.com",
   // Studios & pay sites
   "brazzers.com", "bangbros.com", "naughtyamerica.com", "realitykings.com", "mofos.com",
   "twistys.com", "digitalplayground.com", "babes.com", "vixen.com", "blacked.com",

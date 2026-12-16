@@ -1708,36 +1708,32 @@ class MainActivity : Activity() {
         else -> "Page could not be loaded ($code)"
     }
 
-    private fun buildErrorPageDataUri(failedUrl: String, errorCode: Int): String {
-        val safeUrl = TextUtils.htmlEncode(failedUrl)
-        val reason = TextUtils.htmlEncode(errorReasonLabel(errorCode))
-        val guidance = TextUtils.htmlEncode(BrowserUiLabels.errorGuidance(errorCode))
+    private fun isInternetAvailable(): Boolean {
+        return try {
+            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun buildErrorPageDataUri(failedUrl: String, errorCode: Int, forceOffline: Boolean = false): String {
         val accentHex = String.format("#%06X", 0xFFFFFF and app.prefs.accent.hex)
-        val bg = if (UiKit.isLightMode) "#F3F4F8" else "#0D0F14"
-        val cardBg = if (UiKit.isLightMode) "#FFFFFF" else "#161923"
-        val txt = if (UiKit.isLightMode) "#111622" else "#E6E9F0"
-        val sub = if (UiKit.isLightMode) "#4B5568" else "#949EB2"
-        val html = """
-            <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>
-            body{margin:0;background:$bg;color:$txt;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}
-            .card{max-width:420px;width:100%;background:$cardBg;border:1px solid rgba(128,128,128,0.2);border-radius:16px;padding:24px}
-            h2{margin:0 0 8px;font-size:19px;color:#E11D48}
-            p{margin:0 0 12px;color:$sub;font-size:14px;line-height:1.55;word-break:break-word}
-            .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
-            a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;background:$accentHex;color:#FFFFFF;font-weight:600;text-decoration:none;padding:0 18px;border-radius:10px;font-size:14px}
-            a.btn-sec{background:transparent;color:$txt;border:1px solid rgba(128,128,128,0.35)}
-            </style></head><body><div class="card" role="alert">
-            <h2>$reason</h2>
-            <p>$guidance</p>
-            <p>Address: <b>$safeUrl</b></p>
-            <div class="actions">
-              <a class="btn" href="$safeUrl">Try again</a>
-              <a class="btn btn-sec" href="javascript:history.back()">Go back</a>
-            </div>
-            </div></body></html>
-        """.trimIndent()
-        return "data:text/html;charset=utf-8," + Uri.encode(html)
+        val offline = forceOffline || !isInternetAvailable()
+        return BrowserErrorPageBuilder.buildErrorPageDataUri(
+            failedUrl = failedUrl,
+            errorCode = errorCode,
+            isOffline = offline,
+            isLightMode = UiKit.isLightMode,
+            accentHex = accentHex
+        )
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -2510,6 +2506,9 @@ class MainActivity : Activity() {
         if (app.prefs.nsfwFilterEnabled && NsfwFilter.isBlockedUrl(targetUrl)) {
             session.loadUri(NsfwFilter.buildBlockedPageDataUri(targetUrl))
             SlideNotice.show(this, "Blocked by NSFW filter", "filter", UiKit.COLOR_DANGER)
+        } else if (BrowserErrorPageBuilder.shouldShowOfflinePage(targetUrl, isOnline = isInternetAvailable())) {
+            // Show non-blocking offline page inside the tab only; browser chrome, tabs, settings, and vault remain usable.
+            session.loadUri(buildErrorPageDataUri(targetUrl, WebRequestError.ERROR_OFFLINE, forceOffline = true))
         } else {
             session.loadUri(targetUrl)
         }

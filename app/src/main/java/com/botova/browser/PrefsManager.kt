@@ -1688,13 +1688,15 @@ class PrefsManager(private val appContext: Context) {
 
     // Session tab persistence (non-private tabs)
     fun saveSessionTabs(records: List<SavedTabRecord>, activeIndex: Int) {
+        val capped = records.take(SessionRestorePolicy.MAX_SAVED_TABS)
+        val safeActive = if (capped.isEmpty()) 0 else activeIndex.coerceIn(0, capped.lastIndex)
         val arr = JSONArray()
-        records.take(30).forEach {
+        capped.forEach {
             arr.put(JSONObject().put("u", it.url).put("t", it.title))
         }
         prefs.edit()
             .putString("saved_session_tabs", arr.toString())
-            .putInt("saved_session_active_idx", activeIndex)
+            .putInt("saved_session_active_idx", safeActive)
             .apply()
     }
 
