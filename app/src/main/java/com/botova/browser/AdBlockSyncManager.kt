@@ -279,8 +279,25 @@ object AdBlockHostParser {
         val set = LinkedHashSet<String>(minOf(maxCap, 4096))
         rawText.lineSequence().forEach { rawLine ->
             if (set.size >= maxCap) return@forEach
-            val withoutComment = rawLine.substringBefore('#').trim().lowercase()
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!") || trimmed.startsWith("[") || trimmed.startsWith("@@")) {
+                return@forEach
+            }
+            // Skip cosmetic & procedural rules before stripping '#' comments (fixes BOT-010).
+            if (trimmed.contains("##") || trimmed.contains("#@#") || trimmed.contains("#?#")) {
+                return@forEach
+            }
+            val withoutComment = trimmed.substringBefore('#').trim().lowercase()
             if (withoutComment.length < 4) return@forEach
+            if (withoutComment.startsWith("||")) {
+                val rest = withoutComment.substring(2)
+                val end = rest.indexOfAny(charArrayOf('^', '/', '$')).let { if (it < 0) rest.length else it }
+                val candidate = rest.substring(0, end).trimEnd('.')
+                if (candidate.length in 4..253 && candidate !in IGNORED_HOSTS && HOST_TOKEN_REGEX.matches(candidate)) {
+                    set.add(candidate)
+                }
+                return@forEach
+            }
             val parts = withoutComment.split(Regex("\\s+")).filter { it.isNotEmpty() }
             if (parts.isEmpty()) return@forEach
             val candidate = when {
@@ -288,7 +305,7 @@ object AdBlockHostParser {
                 parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::1" || parts[0] == "::" -> parts[1]
                 else -> parts.last()
             }.trimEnd('.')
-            if (candidate.length >= 4 && candidate !in IGNORED_HOSTS && HOST_TOKEN_REGEX.matches(candidate)) {
+            if (candidate.length in 4..253 && candidate !in IGNORED_HOSTS && HOST_TOKEN_REGEX.matches(candidate)) {
                 set.add(candidate)
             }
         }

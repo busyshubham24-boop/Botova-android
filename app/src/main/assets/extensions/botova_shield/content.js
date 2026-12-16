@@ -191,9 +191,13 @@
     const m = rgbStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/i);
     if (!m) return -1;
     if (m[4] !== undefined && parseFloat(m[4]) < 0.25) return -1;
-    const r = parseInt(m[1], 10) / 255;
-    const g = parseInt(m[2], 10) / 255;
-    const b = parseInt(m[3], 10) / 255;
+    const toLinear = (v) => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    const r = toLinear(parseInt(m[1], 10));
+    const g = toLinear(parseInt(m[2], 10));
+    const b = toLinear(parseInt(m[3], 10));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
 
@@ -475,8 +479,11 @@
       restoreDynamicDarkElements();
       return;
     }
-    if (pageAlreadyNativeDark()) {
-      if (darkStyleEl && darkStyleEl.parentNode) darkStyleEl.remove();
+    // Temporarily detach Botova's own dark stylesheet before sampling native page colors (fixes BOT-001).
+    const wasDarkAttached = !!(darkStyleEl && darkStyleEl.parentNode);
+    if (wasDarkAttached) darkStyleEl.remove();
+    const nativeDark = pageAlreadyNativeDark();
+    if (nativeDark) {
       restoreDynamicDarkElements();
       return;
     }

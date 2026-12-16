@@ -48,19 +48,32 @@ object NsfwFilter {
         return false
     }
 
+    internal fun hostMatchesDomain(host: String, domain: String): Boolean {
+        val h = host.trim().lowercase().trimEnd('.')
+        return h == domain || h.endsWith(".$domain")
+    }
+
+    internal fun isGoogleHost(host: String): Boolean {
+        val h = host.trim().lowercase().trimEnd('.')
+        val labels = h.split('.')
+        if (labels.size < 2) return false
+        return labels[0] == "google" || (labels.size >= 3 && labels[labels.size - 2] == "google") ||
+            (labels.size >= 4 && labels[labels.size - 3] == "google" && labels[labels.size - 2].length <= 3)
+    }
+
     fun enforceSafeSearch(url: String): String {
         return try {
             val uri = Uri.parse(url)
             val host = (uri.host ?: return url).lowercase()
             val builder = uri.buildUpon()
             when {
-                host.contains("google.") && uri.getQueryParameter("safe") == null ->
+                isGoogleHost(host) && uri.getQueryParameter("safe") == null ->
                     builder.appendQueryParameter("safe", "active").build().toString()
-                host.contains("bing.com") && uri.getQueryParameter("adlt") == null ->
+                hostMatchesDomain(host, "bing.com") && uri.getQueryParameter("adlt") == null ->
                     builder.appendQueryParameter("adlt", "strict").build().toString()
-                host.contains("duckduckgo.com") && uri.getQueryParameter("kp") == null ->
+                hostMatchesDomain(host, "duckduckgo.com") && uri.getQueryParameter("kp") == null ->
                     builder.appendQueryParameter("kp", "1").build().toString()
-                host.contains("mojeek.com") && uri.getQueryParameter("safe") == null ->
+                hostMatchesDomain(host, "mojeek.com") && uri.getQueryParameter("safe") == null ->
                     builder.appendQueryParameter("safe", "1").build().toString()
                 else -> url
             }

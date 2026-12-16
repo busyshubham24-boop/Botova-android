@@ -11,16 +11,25 @@ fn store() -> &'static RwLock<HashSet<String>> {
 
 fn is_valid_host(host: &str) -> bool {
     let bytes = host.as_bytes();
-    if bytes.len() < 4 || bytes.len() > 120 {
+    // RFC 1035 allows hostnames up to 253 bytes (fixes BOT-005).
+    if bytes.len() < 4 || bytes.len() > 253 {
         return false;
     }
     if !host.contains('.') {
         return false;
     }
-    if host == "localhost" || host == "localhost.localdomain" || host == "0.0.0.0" {
+    if host == "localhost"
+        || host == "localhost.localdomain"
+        || host == "0.0.0.0"
+        || host == "127.0.0.1"
+    {
         return false;
     }
     if host.starts_with('.') || host.ends_with('.') {
+        return false;
+    }
+    // Reject bare numeric IPv4 addresses while allowing standard DNS labels.
+    if !bytes.iter().any(|b| b.is_ascii_alphabetic()) {
         return false;
     }
     bytes.iter().all(|&b| {
@@ -34,22 +43,30 @@ fn extract_domain(raw: &str) -> Option<String> {
         || line.starts_with('#')
         || line.starts_with('!')
         || line.starts_with('[')
+        || line.starts_with("@@")
     {
+        return None;
+    }
+    // Skip Adblock Plus / uBO cosmetic & procedural rules BEFORE stripping '#' comments (fixes BOT-003).
+    if line.contains("##") || line.contains("#@#") || line.contains("#?#") {
         return None;
     }
     if let Some(idx) = line.find('#') {
         line = line[..idx].trim();
     }
+    if line.is_empty() {
+        return None;
+    }
     if line.starts_with("||") {
         let rest = &line[2..];
         let end = rest.find(['^', '/', '$']).unwrap_or(rest.len());
-        let host = rest[..end].to_ascii_lowercase();
+        let host = rest[..end].trim_end_matches('.').to_ascii_lowercase();
         return if is_valid_host(&host) { Some(host) } else { None };
     }
 
     let mut parts = line.split_whitespace();
     let first = parts.next()?;
-    let candidate = if first == "0.0.0.0" || first == "127.0.0.1" || first == "::1" {
+    let candidate = if first == "0.0.0.0" || first == "127.0.0.1" || first == "::1" || first == "::" {
         parts.next()?
     } else if parts.next().is_none() {
         first
@@ -57,7 +74,7 @@ fn extract_domain(raw: &str) -> Option<String> {
         return None;
     };
 
-    let host = candidate.to_ascii_lowercase();
+    let host = candidate.trim_end_matches('.').to_ascii_lowercase();
     if is_valid_host(&host) {
         Some(host)
     } else {
@@ -84,8 +101,18 @@ pub extern "C" fn botova_load_hosts_text(
     if raw_ptr.is_null() {
         return std::ptr::null_mut();
     }
+    // Honor caller cap strictly and reject non-positive caps (fixes BOT-011).
+    if max_cap <= 0 {
+        if !out_count.is_null() {
+            unsafe { *out_count = 0 };
+        }
+        if let Ok(mut guard) = store().write() {
+            guard.clear();
+        }
+        return CString::new("").map_or(std::ptr::null_mut(), |c| c.into_raw());
+    }
     let raw_str = unsafe { CStr::from_ptr(raw_ptr) }.to_string_lossy();
-    let cap = (max_cap.max(100)) as usize;
+    let cap = max_cap as usize;
 
     let mut set = HashSet::with_capacity(cap.min(40_000));
     for line in raw_str.lines() {
@@ -122,16 +149,21 @@ pub extern "C" fn botova_is_blocked_host(host_ptr: *const c_char) -> c_int {
     if host_ptr.is_null() {
         return 0;
     }
-    let host = unsafe { CStr::from_ptr(host_ptr) }
+    // Normalize trailing-dot FQDNs before lookup (fixes BOT-005).
+    let host_owned = unsafe { CStr::from_ptr(host_ptr) }
         .to_string_lossy()
+        .trim_end_matches('.')
         .to_ascii_lowercase();
+    if host_owned.is_empty() {
+        return 0;
+    }
     let Ok(guard) = store().read() else {
         return 0;
     };
     if guard.is_empty() {
         return 0;
     }
-    let mut cur: &str = &host;
+    let mut cur: &str = &host_owned;
     loop {
         if guard.contains(cur) {
             return 1;
@@ -156,15 +188,16 @@ pub extern "C" fn botova_strip_url_params(url_ptr: *const c_char) -> *mut c_char
         return std::ptr::null_mut();
     }
     let url = unsafe { CStr::from_ptr(url_ptr) }.to_string_lossy();
-    let Some(q_idx) = url.find('?') else {
+    // Split RFC 3986 fragment '#' BEFORE searching for '?' so SPA hash routes are never mutated (fixes BOT-004).
+    let (pre_frag, frag) = match url.find('#') {
+        Some(f_idx) => (&url[..f_idx], Some(&url[f_idx..])),
+        None => (url.as_ref(), None),
+    };
+    let Some(q_idx) = pre_frag.find('?') else {
         return CString::new(url.as_ref()).map_or(std::ptr::null_mut(), |c| c.into_raw());
     };
-    let base = &url[..q_idx];
-    let rest = &url[q_idx + 1..];
-    let (query, frag) = match rest.find('#') {
-        Some(f_idx) => (&rest[..f_idx], Some(&rest[f_idx..])),
-        None => (rest, None),
-    };
+    let base = &pre_frag[..q_idx];
+    let query = &pre_frag[q_idx + 1..];
 
     const TRACKERS: &[&str] = &[
         "fbclid", "gclid", "gclsrc", "dclid", "msclkid", "yclid", "igshid",
@@ -207,5 +240,97 @@ pub extern "C" fn botova_free_string(ptr: *mut c_char) {
         unsafe {
             drop(CString::from_raw(ptr));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr;
+    use std::sync::Mutex;
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn cstr(s: &str) -> CString {
+        CString::new(s).unwrap()
+    }
+
+    #[test]
+    fn bot003_cosmetic_and_exception_rules_do_not_block_domains() {
+        let _g = TEST_LOCK.lock().unwrap();
+        botova_clear_domains();
+        let raw = cstr("example.com##.ad-banner\nnews.site#@#.sponsored\nshop.test#?#.promo\n@@||safe.org^\n||ads.tracker.net^\n");
+        let mut count = 0;
+        let res = botova_load_hosts_text(raw.as_ptr(), 1000, &mut count);
+        assert!(!res.is_null());
+        botova_free_string(res);
+        assert_eq!(count, 1);
+        assert_eq!(botova_is_blocked_host(cstr("example.com").as_ptr()), 0);
+        assert_eq!(botova_is_blocked_host(cstr("news.site").as_ptr()), 0);
+        assert_eq!(botova_is_blocked_host(cstr("shop.test").as_ptr()), 0);
+        assert_eq!(botova_is_blocked_host(cstr("safe.org").as_ptr()), 0);
+        assert_eq!(botova_is_blocked_host(cstr("ads.tracker.net").as_ptr()), 1);
+    }
+
+    #[test]
+    fn bot004_spa_hash_fragment_is_preserved_untouched() {
+        let _g = TEST_LOCK.lock().unwrap();
+        let url = cstr("https://app.example.com/#/dashboard?utm_source=email&tab=1");
+        let res = botova_strip_url_params(url.as_ptr());
+        let out = unsafe { CStr::from_ptr(res) }.to_string_lossy().into_owned();
+        botova_free_string(res);
+        assert_eq!(out, "https://app.example.com/#/dashboard?utm_source=email&tab=1");
+
+        let url2 = cstr("https://app.example.com/p?utm_medium=cpc&id=42#/view?utm_source=keep");
+        let res2 = botova_strip_url_params(url2.as_ptr());
+        let out2 = unsafe { CStr::from_ptr(res2) }.to_string_lossy().into_owned();
+        botova_free_string(res2);
+        assert_eq!(out2, "https://app.example.com/p?id=42#/view?utm_source=keep");
+    }
+
+    #[test]
+    fn bot005_trailing_dot_fqdn_and_rfc1035_long_hosts_work() {
+        let _g = TEST_LOCK.lock().unwrap();
+        botova_clear_domains();
+        let long_host = format!("{}.{}.{}.example.com", "a".repeat(40), "b".repeat(40), "c".repeat(35));
+        assert!(long_host.len() > 120 && long_host.len() <= 253);
+        let input = format!("0.0.0.0 doubleclick.net.\n0.0.0.0 {}\n", long_host);
+        let mut count = 0;
+        let res = botova_load_hosts_text(cstr(&input).as_ptr(), 1000, &mut count);
+        botova_free_string(res);
+        assert_eq!(count, 2);
+        assert_eq!(botova_is_blocked_host(cstr("doubleclick.net").as_ptr()), 1);
+        assert_eq!(botova_is_blocked_host(cstr("doubleclick.net.").as_ptr()), 1);
+        assert_eq!(botova_is_blocked_host(cstr("sub.doubleclick.net.").as_ptr()), 1);
+        assert_eq!(botova_is_blocked_host(cstr(&long_host).as_ptr()), 1);
+    }
+
+    #[test]
+    fn bot011_max_cap_honors_small_and_rejects_non_positive() {
+        let _g = TEST_LOCK.lock().unwrap();
+        botova_clear_domains();
+        let mut lines = String::new();
+        for i in 0..50 {
+            lines.push_str(&format!("0.0.0.0 ad{}.example.net\n", i));
+        }
+        let mut count = -1;
+        let res = botova_load_hosts_text(cstr(&lines).as_ptr(), -5, &mut count);
+        botova_free_string(res);
+        assert_eq!(count, 0);
+        assert_eq!(botova_domain_count(), 0);
+
+        let res2 = botova_load_hosts_text(cstr(&lines).as_ptr(), 5, &mut count);
+        botova_free_string(res2);
+        assert_eq!(count, 5);
+        assert_eq!(botova_domain_count(), 5);
+    }
+
+    #[test]
+    fn null_pointers_are_safe() {
+        let _g = TEST_LOCK.lock().unwrap();
+        assert_eq!(botova_is_blocked_host(ptr::null()), 0);
+        assert!(botova_load_hosts_text(ptr::null(), 100, ptr::null_mut()).is_null());
+        assert!(botova_strip_url_params(ptr::null()).is_null());
+        botova_free_string(ptr::null_mut());
     }
 }
