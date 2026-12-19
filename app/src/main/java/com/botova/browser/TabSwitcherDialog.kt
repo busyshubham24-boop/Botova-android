@@ -90,13 +90,15 @@ class TabSwitcherDialog(
 
         val freeBtn = UiKit.pillButton(context, "Free memory", soft, accent) {}
         freeBtn.setOnClickListener {
-            freeBtn.isEnabled = false
-            freeBtn.text = "Clearing..."
-            app.tabManager.trimMemory { count, finalMb ->
-                updateHeaderStats()
-                freeBtn.isEnabled = true
-                freeBtn.text = "Free memory"
-                SlideNotice.show(context, "Cleared cache ($finalMb MB, $count sleeping)", "check")
+            AnimKit.animateTap(freeBtn) {
+                freeBtn.isEnabled = false
+                freeBtn.text = "Clearing..."
+                app.tabManager.trimMemory { count, finalMb ->
+                    updateHeaderStats()
+                    freeBtn.isEnabled = true
+                    freeBtn.text = "Free memory"
+                    SlideNotice.show(context, "Cleared cache ($finalMb MB, $count sleeping)", "check")
+                }
             }
         }
         val moveBtn = ImageView(context).apply {
@@ -212,6 +214,7 @@ class TabSwitcherDialog(
             UiKit.setA11yLabel(this, "More tab options")
             layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 42), UiKit.dp(context, 42))
             setOnClickListener { anchor ->
+                AnimKit.animateSelectionPop(this)
                 val menuBox = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 14, UiKit.BORDER_SUBTLE, 1)
@@ -235,8 +238,10 @@ class TabSwitcherDialog(
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10))
                         setOnClickListener {
-                            popup.dismiss()
-                            onClick()
+                            AnimKit.animateTap(this) {
+                                popup.dismiss()
+                                onClick()
+                            }
                         }
                     }
                     row.addView(ImageView(context).apply {

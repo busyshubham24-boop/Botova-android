@@ -34,6 +34,10 @@ class DevToolsSheet(
     private var inspectorOn = false
     private var heightMode = 1 // 0=Small, 1=Half, 2=Full
     private var expandedNetUrl: String? = null
+    private val terminalLocal = mutableListOf<Pair<String, String>>()
+    private val terminalHistory = mutableListOf<String>()
+    private var terminalContainer: LinearLayout? = null
+    private var terminalScroll: ScrollView? = null
 
     val root: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -102,7 +106,7 @@ class DevToolsSheet(
             }
             addView(tabStrip)
         }
-        val names = listOf("Elements", "Console", "Network", "Sources", "Auth & Cookies", "Storage", "Audit")
+        val names = listOf("Elements", "Console", "Network", "Sources", "Auth & Cookies", "Storage", "Audit", "Terminal")
         names.forEachIndexed { index, title ->
             val btn = UiKit.label(context, title, 11.5f, UiKit.TEXT_SECONDARY, bold = true).apply {
                 maxLines = 1
@@ -180,6 +184,7 @@ class DevToolsSheet(
     private fun bindBridgeCallbacks() {
         app.shieldBridge.onConsoleUpdate = {
             if (root.visibility == View.VISIBLE && activeTab == 1) renderConsoleItems()
+            if (root.visibility == View.VISIBLE && activeTab == 7) renderTerminalItems()
         }
         app.shieldBridge.onNetworkUpdate = {
             if (root.visibility == View.VISIBLE && activeTab == 2) renderNetworkItems()
@@ -282,6 +287,7 @@ class DevToolsSheet(
             4 -> buildAuthAndCookiesTab()
             5 -> buildStorageTab()
             6 -> buildAuditTab()
+            7 -> buildTerminalTab()
         }
         if (animateSlide) {
             AnimKit.animateSectionSlide(contentHost, direction = if (forward) 1 else -1)
@@ -410,7 +416,7 @@ class DevToolsSheet(
                 typeface = Typeface.MONOSPACE
                 background = UiKit.roundedBg(context, UiKit.BG_BASE, 10, UiKit.BORDER_LIGHT)
                 setPadding(UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 8))
-                setOnClickListener { copyText("element HTML", el.html) }
+                setOnClickListener { AnimKit.animateTap(this) { copyText("element HTML", el.html) } }
             })
         } else {
             box.addView(UiKit.label(context, "Tap 'Pick element' and select any node on the page to inspect or edit styles.", 12f, UiKit.TEXT_MUTED))
@@ -536,7 +542,7 @@ class DevToolsSheet(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 typeface = Typeface.MONOSPACE
                 setPadding(0, UiKit.dp(context, 3), 0, UiKit.dp(context, 3))
-                setOnClickListener { copyText("console entry", entry.text) }
+                setOnClickListener { AnimKit.animateTap(this) { copyText("console entry", entry.text) } }
             }
             logListContainer.addView(tv)
         }
@@ -587,8 +593,10 @@ class DevToolsSheet(
                 background = UiKit.roundedBg(context, UiKit.BG_CARD, 10, if (net.hasAuth) app.prefs.accent.hex else UiKit.BORDER_LIGHT)
                 setPadding(UiKit.dp(context, 8), UiKit.dp(context, 6), UiKit.dp(context, 8), UiKit.dp(context, 6))
                 setOnClickListener {
-                    expandedNetUrl = if (expandedNetUrl == net.url + net.timestamp) null else net.url + net.timestamp
-                    renderNetworkItems()
+                    AnimKit.animateTap(this) {
+                        expandedNetUrl = if (expandedNetUrl == net.url + net.timestamp) null else net.url + net.timestamp
+                        renderNetworkItems()
+                    }
                 }
             }
             val top = LinearLayout(context).apply {
@@ -688,7 +696,7 @@ class DevToolsSheet(
                         orientation = LinearLayout.VERTICAL
                         background = UiKit.roundedBg(context, UiKit.BG_CARD, 10, accent)
                         setPadding(UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 8))
-                        setOnClickListener { copyText(tok.key, tok.value) }
+                        setOnClickListener { AnimKit.animateTap(this) { copyText(tok.key, tok.value) } }
                     }
                     card.addView(UiKit.label(context, "[${tok.source}] ${tok.key}", 12f, accent, bold = true))
                     card.addView(TextView(context).apply {
@@ -734,7 +742,7 @@ class DevToolsSheet(
                         gravity = Gravity.CENTER_VERTICAL
                         background = UiKit.roundedBg(context, UiKit.BG_CARD, 10, UiKit.BORDER_LIGHT)
                         setPadding(UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 8), UiKit.dp(context, 8))
-                        setOnClickListener { copyText(k, v) }
+                        setOnClickListener { AnimKit.animateTap(this) { copyText(k, v) } }
                     }
                     val col = LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
@@ -824,7 +832,7 @@ class DevToolsSheet(
                             gravity = Gravity.CENTER_VERTICAL
                             background = UiKit.roundedBg(context, UiKit.BG_CARD, 10, UiKit.BORDER_LIGHT)
                             setPadding(UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 8), UiKit.dp(context, 8))
-                            setOnClickListener { copyText(k, v) }
+                            setOnClickListener { AnimKit.animateTap(this) { copyText(k, v) } }
                         }
                         val col = LinearLayout(context).apply {
                             orientation = LinearLayout.VERTICAL
@@ -878,6 +886,155 @@ class DevToolsSheet(
                 }
             }
         )
+    }
+
+    // ==================== 6. TERMINAL ====================
+    private fun buildTerminalTab() {
+        val accent = app.prefs.accent.hex
+        val soft = app.prefs.accent.softHex
+        contentHost.addView(scrollableActionBar { bar ->
+            bar.addView(UiKit.pillButton(context, "Clear", soft, accent, accent) {
+                terminalLocal.clear()
+                app.shieldBridge.clearLogs()
+                renderTerminalItems()
+            })
+            bar.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+            bar.addView(UiKit.pillButton(context, "Help", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) {
+                runTerminalCommand("help")
+            })
+        })
+
+        val scroll = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(Color.parseColor("#05070B"))
+        }
+        val out = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 10))
+        }
+        scroll.addView(out)
+        terminalScroll = scroll
+        terminalContainer = out
+        contentHost.addView(scroll)
+        renderTerminalItems()
+
+        val inputRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 6), UiKit.dp(context, 10), UiKit.dp(context, 8))
+            setBackgroundColor(UiKit.BG_BASE)
+        }
+        inputRow.addView(UiKit.label(context, "$", 13f, accent, bold = true).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 0, UiKit.dp(context, 7), 0)
+        })
+        val input = EditText(context).apply {
+            hint = "JavaScript or command (try help)"
+            setHintTextColor(UiKit.TEXT_MUTED)
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.MONOSPACE
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            background = UiKit.roundedBg(context, UiKit.BG_CARD, 8, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 7), UiKit.dp(context, 10), UiKit.dp(context, 7))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiKit.dp(context, 6)
+            }
+        }
+        val runAction = {
+            val cmd = input.text.toString().trim()
+            if (cmd.isNotEmpty()) {
+                terminalHistory.add(cmd)
+                input.setText("")
+                runTerminalCommand(cmd)
+            }
+        }
+        input.setOnEditorActionListener { _, _, _ -> runAction(); true }
+        inputRow.addView(input)
+        inputRow.addView(UiKit.pillButton(context, "Run", accent, UiKit.ON_ACCENT) { runAction() })
+        contentHost.addView(inputRow)
+    }
+
+    private fun runTerminalCommand(raw: String) {
+        val cmd = raw.trim()
+        if (cmd.isEmpty()) return
+        when (cmd.lowercase()) {
+            "help", "?" -> {
+                terminalLocal.add("output" to "Botova Terminal — JavaScript runs in the current page.\nCommands:\n  help            show this help\n  clear / cls     clear terminal and page console\n  about           terminal info\n  history         recent commands\n  Any other line runs as JavaScript, e.g. document.title, 1+1")
+                renderTerminalItems()
+                return
+            }
+            "clear", "cls" -> {
+                terminalLocal.clear()
+                app.shieldBridge.clearLogs()
+                renderTerminalItems()
+                return
+            }
+            "about" -> {
+                terminalLocal.add("output" to "Botova Chrome-free Terminal · GeckoView JS bridge · output appears in Console too")
+                renderTerminalItems()
+                return
+            }
+            "history" -> {
+                val hist = if (terminalHistory.isEmpty()) "(empty)" else terminalHistory.takeLast(20).joinToString("\n")
+                terminalLocal.add("output" to hist)
+                renderTerminalItems()
+                return
+            }
+            else -> {
+                app.shieldBridge.evalJs(cmd)
+                renderTerminalItems()
+            }
+        }
+    }
+
+    private fun renderTerminalItems() {
+        val out = terminalContainer ?: return
+        out.removeAllViews()
+        out.addView(TextView(context).apply {
+            text = "Botova Terminal · JS in page context · type help"
+            setTextColor(Color.parseColor("#64748B"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 0, 0, UiKit.dp(context, 6))
+        })
+        val items = synchronized(app.shieldBridge.consoleLogs) { app.shieldBridge.consoleLogs.toList() }
+        val accent = app.prefs.accent.hex
+        var lineIdx = 0
+        items.takeLast(120).forEach { entry ->
+            val col = when (entry.level) {
+                "error" -> Color.parseColor("#FB7185")
+                "warn" -> Color.parseColor("#FBBF24")
+                "result" -> Color.parseColor("#4ADE80")
+                "input" -> accent
+                else -> Color.parseColor("#CBD5E1")
+            }
+            val text = if (entry.level == "input") entry.text else "[${entry.level}] ${entry.text}"
+            val line = TextView(context).apply {
+                this.text = text
+                setTextColor(col)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = Typeface.MONOSPACE
+                setPadding(0, UiKit.dp(context, 2), 0, UiKit.dp(context, 2))
+                setOnClickListener { AnimKit.animateTap(this) { copyText("terminal output", entry.text) } }
+            }
+            out.addView(line)
+            AnimKit.animateTerminalLine(line, lineIdx++)
+        }
+        terminalLocal.forEach { (level, text) ->
+            val line = TextView(context).apply {
+                this.text = text
+                setTextColor(if (level == "error") Color.parseColor("#FB7185") else Color.parseColor("#CBD5E1"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = Typeface.MONOSPACE
+                setPadding(0, UiKit.dp(context, 2), 0, UiKit.dp(context, 2))
+            }
+            out.addView(line)
+            AnimKit.animateTerminalLine(line, lineIdx++)
+        }
+        terminalScroll?.post { terminalScroll?.fullScroll(View.FOCUS_DOWN) }
     }
 
     // ==================== 5. AUDIT & TOOLS ====================

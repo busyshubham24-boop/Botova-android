@@ -8,12 +8,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.text.InputType
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -197,6 +200,9 @@ class ControlCenterDialog(
             dismiss(animated = false)
         }
         UiKit.syncTheme(context, app.prefs)
+        val compact = app.prefs.compactSettings
+        var compactHome = compact && initialTab == 0 && !scrollToExtensions && initialLibrarySection == "downloads"
+        var compactMore = false
         selectedTab = initialTab.coerceIn(0, 5)
         librarySubTab = initialLibrarySection
         pendingScrollToExtensions = scrollToExtensions
@@ -213,7 +219,10 @@ class ControlCenterDialog(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setOnClickListener { dismiss(animated = true) }
+            setOnClickListener {
+                val panel = panelContainer
+                if (panel != null) AnimKit.animateTap(panel) { dismiss(animated = true) } else dismiss(animated = true)
+            }
         }
         scrimView = scrim
 
@@ -497,9 +506,10 @@ class ControlCenterDialog(
 
             val removedCount = app.prefs.getRemovedSettings().size
             tabBtns.forEachIndexed { idx, tv ->
+                if (idx >= tabTitles.size) return@forEachIndexed
                 val baseTitle = tabTitles[idx]
                 tv.text = if (idx == 5 && removedCount > 0) "$baseTitle ($removedCount)" else baseTitle
-                if (idx == selectedTab) {
+                if (idx == selectedTab && !compact) {
                     tv.setTextColor(accent)
                     tv.background = UiKit.roundedBg(context, soft, 8)
                 } else {
@@ -508,7 +518,8 @@ class ControlCenterDialog(
                 }
             }
 
-            val tabContainer = tabViewCache.getOrPut(selectedTab) {
+            val cacheKey = if (compact && compactHome) 100 else if (compact && compactMore) 101 else selectedTab
+            val tabContainer = tabViewCache.getOrPut(cacheKey) {
                 LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
@@ -518,16 +529,53 @@ class ControlCenterDialog(
                 }.also { container ->
                     if (selectedTab == 1) extensionsAnchorView = null
                     val invalidateAndRefresh = { render(0, true) }
-                    when (selectedTab) {
-                        0 -> {
-                            activeRefresh = invalidateAndRefresh
-                            renderPrivacy(container, accent, invalidateAndRefresh)
+                    if (compact && compactHome) {
+                        container.addView(compactHomeView { tabIdx, moreFlag ->
+                            selectedTab = tabIdx
+                            compactMore = moreFlag
+                            compactHome = false
+                            bodyScroll.scrollTo(0, 0)
+                            render(1, false)
+                        })
+                    } else if (compact) {
+                        container.addView(compactBackRow {
+                            compactHome = true
+                            compactMore = false
+                            bodyScroll.scrollTo(0, 0)
+                            render(-1, false)
+                        })
+                        if (compactMore) {
+                            container.addView(compactMoreView { tabIdx ->
+                                selectedTab = tabIdx
+                                compactMore = false
+                                bodyScroll.scrollTo(0, 0)
+                                render(1, false)
+                            })
+                        } else {
+                            when (selectedTab) {
+                                0 -> {
+                                    activeRefresh = invalidateAndRefresh
+                                    renderPrivacy(container, accent, invalidateAndRefresh)
+                                }
+                                1 -> renderDesign(container, bodyScroll, accent, invalidateAndRefresh)
+                                2 -> renderProfiles(container, accent, invalidateAndRefresh)
+                                3 -> renderLibrary(container, accent, invalidateAndRefresh)
+                                4 -> renderBlocklists(container, accent, invalidateAndRefresh)
+                                5 -> renderRemoved(container, accent, invalidateAndRefresh)
+                            }
                         }
-                        1 -> renderDesign(container, bodyScroll, accent, invalidateAndRefresh)
-                        2 -> renderProfiles(container, accent, invalidateAndRefresh)
-                        3 -> renderLibrary(container, accent, invalidateAndRefresh)
-                        4 -> renderBlocklists(container, accent, invalidateAndRefresh)
-                        5 -> renderRemoved(container, accent, invalidateAndRefresh)
+                    } else {
+                        when (selectedTab) {
+                            0 -> {
+                                activeRefresh = invalidateAndRefresh
+                                renderPrivacy(container, accent, invalidateAndRefresh)
+                            }
+                            1 -> renderDesign(container, bodyScroll, accent, invalidateAndRefresh)
+                            2 -> renderProfiles(container, accent, invalidateAndRefresh)
+                            3 -> renderLibrary(container, accent, invalidateAndRefresh)
+                            4 -> renderBlocklists(container, accent, invalidateAndRefresh)
+                            5 -> renderRemoved(container, accent, invalidateAndRefresh)
+                        }
                     }
                 }
             }
@@ -565,28 +613,32 @@ class ControlCenterDialog(
             }
         }
 
-        tabTitles.forEachIndexed { idx, name ->
-            val btn = UiKit.label(context, name, 11.8f, UiKit.TEXT_SECONDARY, bold = true).apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                setPadding(UiKit.dp(context, 11), UiKit.sdp(context, 7), UiKit.dp(context, 11), UiKit.sdp(context, 7))
-                setOnClickListener {
-                    if (selectedTab != idx) {
-                        val dir = if (idx > selectedTab) 1 else -1
-                        selectedTab = idx
-                        bodyScroll.scrollTo(0, 0)
-                        render(dir, false)
+        if (!compact) {
+            tabTitles.forEachIndexed { idx, name ->
+                val btn = UiKit.label(context, name, 11.8f, UiKit.TEXT_SECONDARY, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    setPadding(UiKit.dp(context, 11), UiKit.sdp(context, 7), UiKit.dp(context, 11), UiKit.sdp(context, 7))
+                    setOnClickListener {
+                        AnimKit.animateTap(this) {
+                            AnimKit.animateSelectionPop(this)
+                            if (selectedTab != idx) {
+                                val dir = if (idx > selectedTab) 1 else -1
+                                selectedTab = idx
+                                bodyScroll.scrollTo(0, 0)
+                                render(dir, false)
+                            }
+                        }
                     }
                 }
+                tabBtns.add(btn)
+                tabRow.addView(btn)
             }
-            tabBtns.add(btn)
-            tabRow.addView(btn)
+            root.addView(tabScroll)
         }
-
-        root.addView(tabScroll)
         root.addView(bodyScroll)
         panelWrap.addView(root)
         panelWrap.addView(resizeHandle)
@@ -656,7 +708,7 @@ class ControlCenterDialog(
                 ).apply {
                     setMargins(0, UiKit.dp(context, 4), UiKit.dp(context, 4), 0)
                 }
-                setOnClickListener { triggerRemove() }
+                setOnClickListener { AnimKit.animateTap(this) { triggerRemove() } }
             }
             wrapper.addView(removePill)
         }
@@ -707,7 +759,7 @@ class ControlCenterDialog(
                 ).apply {
                     setMargins(0, UiKit.dp(context, 4), UiKit.dp(context, 6), 0)
                 }
-                setOnClickListener { triggerRemove() }
+                setOnClickListener { AnimKit.animateTap(this) { triggerRemove() } }
             }
             wrapper.addView(removePill)
         }
@@ -796,8 +848,10 @@ class ControlCenterDialog(
                 background = UiKit.roundedBg(context, UiKit.BG_CARD, 13, UiKit.BORDER_LIGHT)
                 setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
                 setOnClickListener {
-                    if (!app.prefs.settingsFloatingMode) dismiss()
-                    onOpenPresets()
+                    AnimKit.animateTap(this) {
+                        if (!app.prefs.settingsFloatingMode) dismiss()
+                        onOpenPresets()
+                    }
                 }
             }
             val pCol = LinearLayout(context).apply {
@@ -830,11 +884,13 @@ class ControlCenterDialog(
                 setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
                 contentDescription = "${policy.title}, ${if (selected) "selected" else "not selected"}"
                 setOnClickListener {
-                    if (app.prefs.cookiePolicy != policy) {
-                        app.prefs.cookiePolicy = policy
-                        app.applyRuntimePrivacySettings()
-                        SlideNotice.show(context, "Cookie policy: ${policy.shortLabel}", "lock")
-                        refresh()
+                    AnimKit.animateTap(this) {
+                        if (app.prefs.cookiePolicy != policy) {
+                            app.prefs.cookiePolicy = policy
+                            app.applyRuntimePrivacySettings()
+                            SlideNotice.show(context, "Cookie policy: ${policy.shortLabel}", "lock")
+                            refresh()
+                        }
                     }
                 }
             }
@@ -993,6 +1049,261 @@ class ControlCenterDialog(
 
     }
 
+    // ==================== COMPACT SETTINGS (4-BUTTON LAUNCHER) ====================
+    private fun compactHomeView(onPick: (tab: Int, moreFlag: Boolean) -> Unit): LinearLayout {
+        val accent = app.prefs.accent.hex
+        val wrap = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, UiKit.dp(context, 4), 0, UiKit.dp(context, 8))
+        }
+        wrap.addView(UiKit.label(context, "Settings", 16f, UiKit.TEXT_PRIMARY, bold = true).apply {
+            setPadding(UiKit.dp(context, 2), 0, UiKit.dp(context, 2), UiKit.dp(context, 2))
+        })
+        wrap.addView(UiKit.label(context, "Tap a category. Its options pop out here.", 11.5f, UiKit.TEXT_MUTED).apply {
+            setPadding(UiKit.dp(context, 2), 0, UiKit.dp(context, 2), UiKit.dp(context, 10))
+        })
+        val items = listOf(
+            Triple("Privacy", "shield", 0),
+            Triple("Design", "sliders", 1),
+            Triple("Library", "bookmark", 3),
+            Triple("More", "dots", -1)
+        )
+        var i = 0
+        while (i < items.size) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            for (c in 0 until 2) {
+                val idx = i + c
+                val item = items.getOrNull(idx)
+                if (item != null) {
+                    val title = item.first
+                    val icon = item.second
+                    val tab = item.third
+                    val isMore = tab < 0
+                    val card = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = UiKit.roundedBg(context, UiKit.BG_CARD, 14, UiKit.BORDER_LIGHT)
+                        setPadding(UiKit.dp(context, 14), UiKit.dp(context, 14), UiKit.dp(context, 14), UiKit.dp(context, 14))
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (c == 0) marginEnd = UiKit.dp(context, 8)
+                        }
+                        setOnClickListener {
+                            AnimKit.animateTap(this) {
+                                AnimKit.animateSelectionPop(this)
+                                if (isMore) onPick(0, true) else onPick(tab, false)
+                            }
+                        }
+                    }
+                    AnimKit.animateChipEnter(card, idx)
+                    card.addView(ImageView(context).apply {
+                        setImageDrawable(UiKit.iconDrawable(icon, accent))
+                        layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 24), UiKit.dp(context, 24)).apply {
+                            bottomMargin = UiKit.dp(context, 8)
+                        }
+                    })
+                    card.addView(UiKit.label(context, title, 14f, UiKit.TEXT_PRIMARY, bold = true))
+                    val sub = when (title) {
+                        "Privacy" -> "Shield, HTTPS, sign-in"
+                        "Design" -> "Theme, UI pack, toolbar"
+                        "Library" -> "History, downloads, logins"
+                        else -> "Profiles, blocklists, removed"
+                    }
+                    card.addView(UiKit.label(context, sub, 11f, UiKit.TEXT_MUTED).apply {
+                        setPadding(0, UiKit.dp(context, 2), 0, 0)
+                    })
+                    row.addView(card)
+                } else {
+                    row.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                }
+            }
+            wrap.addView(row)
+            if (i + 2 < items.size) wrap.addView(UiKit.spacer(context, 8))
+            i += 2
+        }
+        return wrap
+    }
+
+    private fun compactBackRow(onBack: () -> Unit): LinearLayout {
+        val accent = app.prefs.accent.hex
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(context, 2), UiKit.dp(context, 4), UiKit.dp(context, 2), UiKit.dp(context, 8))
+            setOnClickListener { AnimKit.animateTap(this) { onBack() } }
+            addView(ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("back", accent))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 16), UiKit.dp(context, 16)).apply {
+                    marginEnd = UiKit.dp(context, 6)
+                }
+            })
+            addView(UiKit.label(context, "All categories", 12.5f, accent, bold = true))
+        }
+    }
+
+    private fun compactMoreView(onPick: (tab: Int) -> Unit): LinearLayout {
+        val wrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val entries = listOf(
+            Triple("Profiles", "Save and switch UI profiles", 2),
+            Triple("Blocklists", "AdAway, AnudeepND, StevenBlack", 4),
+            Triple("Removed", "Restore hidden settings", 5)
+        )
+        val group = UiKit.groupCard(context)
+        entries.forEachIndexed { idx, entry ->
+            if (idx > 0) group.addView(UiKit.divider(context, 12))
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.dp(context, 14), UiKit.dp(context, 12), UiKit.dp(context, 12), UiKit.dp(context, 12))
+                setOnClickListener { AnimKit.animateTap(this) { onPick(entry.third) } }
+            }
+            val col = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(UiKit.label(context, entry.first, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+            col.addView(UiKit.label(context, entry.second, 11f, UiKit.TEXT_MUTED))
+            row.addView(col)
+            row.addView(ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable("chevron_right", UiKit.TEXT_MUTED))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 16), UiKit.dp(context, 16))
+            })
+            group.addView(row)
+        }
+        wrap.addView(UiKit.sectionHeader(context, "More"))
+        wrap.addView(group)
+        return wrap
+    }
+
+    // ==================== RUNTIME UI PACKS ====================
+    private fun buildUiPackSection(body: LinearLayout, accent: Int, soft: Int, refresh: () -> Unit) {
+        body.addView(UiKit.sectionHeader(context, "UI Packs & Modes"))
+        val card = UiKit.groupCard(context)
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 13), UiKit.sdp(context, 10))
+        }
+        box.addView(UiKit.label(context, "UI mode: Classic, Developer or Minimal", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+        if (UiKit.showDescriptions) {
+            box.addView(UiKit.label(context, "Runtime UI pack. It sets every color, corners, spacing, text size, toolbar side, and menu and settings layout. No rebuild needed.", 11.5f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(0, UiKit.dp(context, 2), 0, 0)
+            })
+        }
+        box.addView(UiKit.spacer(context, 8))
+        val current = app.prefs.activeUiThemeSpec()
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        UiThemeSpec.BUILTINS.forEachIndexed { idx, spec ->
+            val selected = app.prefs.uiThemeSpecId == spec.id
+            val btn = UiKit.label(context, spec.name, 12f, if (selected) accent else UiKit.TEXT_SECONDARY, bold = selected).apply {
+                gravity = Gravity.CENTER
+                background = if (selected) UiKit.roundedBg(context, soft, 9, accent, 1)
+                else UiKit.roundedBg(context, UiKit.BG_SURFACE, 9, UiKit.BORDER_LIGHT)
+                setPadding(UiKit.dp(context, 6), UiKit.dp(context, 8), UiKit.dp(context, 6), UiKit.dp(context, 8))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = UiKit.dp(context, 6)
+                }
+                setOnClickListener {
+                    AnimKit.animateTap(this) {
+                        AnimKit.animateSelectionPop(this)
+                        app.prefs.applyUiThemePreset(spec.id)
+                        app.prefs.syncCurrentToActiveProfile()
+                        UiKit.syncTheme(context, app.prefs)
+                        onThemeOrLayoutChanged()
+                        refresh()
+                        SlideNotice.show(context, "UI mode: ${spec.name}", "grid")
+                    }
+                }
+            }
+            row.addView(btn)
+        }
+        box.addView(row)
+        box.addView(UiKit.spacer(context, 8))
+        val summary = UiKit.label(
+            context,
+            "Active: ${current.name}  ·  radius ${"%.2f".format(current.radiusScale)}x  ·  density ${"%.2f".format(current.densityScale)}x  ·  text ${"%.2f".format(current.textScale)}x",
+            11f, UiKit.TEXT_MUTED
+        )
+        box.addView(summary)
+        box.addView(UiKit.spacer(context, 8))
+        val actionRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        actionRow.addView(UiKit.pillButton(context, "Edit JSON", soft, accent, accent) { showUiPackEditor(refresh) })
+        actionRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+        actionRow.addView(UiKit.pillButton(context, "Copy / Export", UiKit.BG_SURFACE, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) { exportUiPack() })
+        actionRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+        actionRow.addView(UiKit.pillButton(context, "Reset", UiKit.BG_SURFACE, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+            app.prefs.resetUiThemeSpec()
+            app.prefs.compactMenu = true
+            app.prefs.compactSettings = true
+            app.prefs.syncCurrentToActiveProfile()
+            UiKit.syncTheme(context, app.prefs)
+            onThemeOrLayoutChanged()
+            refresh()
+            SlideNotice.show(context, "UI pack reset", "restore")
+        })
+        box.addView(actionRow)
+        card.addView(box)
+        body.addView(card)
+    }
+
+    private fun showUiPackEditor(refresh: () -> Unit) {
+        val editor = EditText(context).apply {
+            setText(app.prefs.activeUiThemeSpec().toJsonString(pretty = true))
+            setTextColor(UiKit.TEXT_PRIMARY)
+            setHintTextColor(UiKit.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = android.graphics.Typeface.MONOSPACE
+            background = UiKit.roundedBg(context, UiKit.BG_BASE, 10, UiKit.BORDER_LIGHT)
+            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 8))
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 10
+            maxLines = 14
+            isVerticalScrollBarEnabled = true
+            setHorizontallyScrolling(false)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val scroll = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(context, 300))
+            addView(editor)
+        }
+        UiKit.showModalDialog(
+            context = context,
+            title = "UI pack JSON",
+            content = scroll,
+            positiveText = "Apply",
+            negativeText = "Cancel",
+            neutralText = "Copy",
+            accentColor = app.prefs.accent.hex,
+            onPositive = {
+                val applied = app.prefs.applyCustomUiThemeSpec(editor.text.toString())
+                if (applied != null) {
+                    app.prefs.syncCurrentToActiveProfile()
+                    UiKit.syncTheme(context, app.prefs)
+                    onThemeOrLayoutChanged()
+                    refresh()
+                    SlideNotice.show(context, "UI pack applied: ${applied.name}", "check")
+                } else {
+                    SlideNotice.show(context, "Invalid UI pack JSON", "close", UiKit.COLOR_DANGER)
+                }
+            },
+            onNeutral = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Botova UI pack", editor.text.toString()))
+                SlideNotice.show(context, "UI pack JSON copied", "check")
+            }
+        )
+    }
+
+    private fun exportUiPack() {
+        val json = app.prefs.activeUiThemeSpec().toJsonString(pretty = true)
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Botova UI pack", json))
+        SlideNotice.show(context, "UI pack JSON copied — paste it to save or share", "check")
+    }
+
     // ==================== 1. DESIGN ====================
     private fun renderDesign(body: LinearLayout, bodyScroll: ScrollView, accent: Int, refresh: () -> Unit) {
         val soft = app.prefs.accent.softHex
@@ -1143,16 +1454,21 @@ class ControlCenterDialog(
                 setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
                 layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
                 setOnClickListener {
-                    app.prefs.removeHomeShortcutById(sc.id)
-                    app.prefs.syncCurrentToActiveProfile()
-                    onThemeOrLayoutChanged()
-                    refresh()
-                    SlideNotice.show(context, "Removed ${sc.title}", "trash")
+                    AnimKit.animateTap(this) {
+                        app.prefs.removeHomeShortcutById(sc.id)
+                        app.prefs.syncCurrentToActiveProfile()
+                        onThemeOrLayoutChanged()
+                        refresh()
+                        SlideNotice.show(context, "Removed ${sc.title}", "trash")
+                    }
                 }
             })
             shortcutCard.addView(scRow)
         }
         body.addView(shortcutCard)
+
+        // Runtime UI Packs & Modes
+        buildUiPackSection(body, accent, soft, refresh)
 
         // In-App Notifications
         if (true) {
@@ -1418,11 +1734,13 @@ class ControlCenterDialog(
                 background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, if (customSelected) accent else UiKit.BORDER_LIGHT, if (customSelected) 2 else 1)
                 setPadding(UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 6))
                 setOnClickListener {
-                    onPickCustomWallpaper {
-                        app.prefs.wallpaper = WallpaperOption.CUSTOM
-                        app.prefs.syncCurrentToActiveProfile()
-                        onThemeOrLayoutChanged()
-                        refresh()
+                    AnimKit.animateTap(this) {
+                        onPickCustomWallpaper {
+                            app.prefs.wallpaper = WallpaperOption.CUSTOM
+                            app.prefs.syncCurrentToActiveProfile()
+                            onThemeOrLayoutChanged()
+                            refresh()
+                        }
                     }
                 }
             }
@@ -1480,11 +1798,13 @@ class ControlCenterDialog(
                     background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, if (selected) accent else UiKit.BORDER_LIGHT, if (selected) 2 else 1)
                     setPadding(UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 6))
                     setOnClickListener {
-                        app.prefs.wallpaper = wp
-                        app.prefs.syncCurrentToActiveProfile()
-                        onThemeOrLayoutChanged()
-                        refresh()
-                        SlideNotice.show(context, "Wallpaper: ${wp.label}", "wallpaper")
+                        AnimKit.animateTap(this) {
+                            app.prefs.wallpaper = wp
+                            app.prefs.syncCurrentToActiveProfile()
+                            onThemeOrLayoutChanged()
+                            refresh()
+                            SlideNotice.show(context, "Wallpaper: ${wp.label}", "wallpaper")
+                        }
                     }
                 }
                 val cachedWp = UiKit.getCachedWallpaperThumb(wp.drawableRes)
@@ -1538,11 +1858,14 @@ class ControlCenterDialog(
                         2
                     )
                     setOnClickListener {
-                        app.prefs.accent = opt
-                        app.prefs.syncCurrentToActiveProfile()
-                        onThemeOrLayoutChanged()
-                        refresh()
-                        SlideNotice.show(context, "Accent: ${opt.label}", "check", opt.hex)
+                        AnimKit.animateTap(this) {
+                            AnimKit.animateSelectionPop(this)
+                            app.prefs.accent = opt
+                            app.prefs.syncCurrentToActiveProfile()
+                            onThemeOrLayoutChanged()
+                            refresh()
+                            SlideNotice.show(context, "Accent: ${opt.label}", "check", opt.hex)
+                        }
                     }
                 }
                 accRow.addView(dot)
@@ -1564,8 +1887,10 @@ class ControlCenterDialog(
                     background = UiKit.roundedBg(context, UiKit.BG_CARD, 12, if (selected) accent else UiKit.BORDER_LIGHT, if (selected) 2 else 1)
                     setPadding(UiKit.dp(context, 8), UiKit.dp(context, 7), UiKit.dp(context, 8), UiKit.dp(context, 6))
                     setOnClickListener {
-                        switchAppIcon(ico)
-                        refresh()
+                        AnimKit.animateTap(this) {
+                            switchAppIcon(ico)
+                            refresh()
+                        }
                     }
                 }
                 card.addView(ImageView(context).apply {
@@ -2245,6 +2570,7 @@ class ControlCenterDialog(
                 val btn = UiKit.pillButton(context, if (isInstalling) "Installing..." else "Install", soft, accent) {}
                 btn.isEnabled = !isInstalling
                 btn.setOnClickListener {
+                    AnimKit.animateSelectionPop(btn)
                     val keyId = item.id.lowercase()
                     if (installingExtIds.contains(keyId)) return@setOnClickListener
                     installingExtIds.add(keyId)
@@ -2430,7 +2756,9 @@ class ControlCenterDialog(
                             orientation = LinearLayout.VERTICAL
                             setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 9), UiKit.sdp(context, 12), UiKit.sdp(context, 9))
                             setOnClickListener {
-                                try { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) {}
+                                AnimKit.animateTap(this) {
+                                    try { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) {}
+                                }
                             }
                         }
                         row.addView(UiKit.label(context, dl.fileName, 13f, UiKit.TEXT_PRIMARY, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
@@ -2455,8 +2783,10 @@ class ControlCenterDialog(
                             gravity = Gravity.CENTER_VERTICAL
                             setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 9), UiKit.sdp(context, 8), UiKit.sdp(context, 9))
                             setOnClickListener {
-                                if (!app.prefs.settingsFloatingMode) dismiss()
-                                onOpenUrl(bm.url)
+                                AnimKit.animateTap(this) {
+                                    if (!app.prefs.settingsFloatingMode) dismiss()
+                                    onOpenUrl(bm.url)
+                                }
                             }
                         }
                         val col = LinearLayout(context).apply {
@@ -2470,10 +2800,12 @@ class ControlCenterDialog(
                             setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
                             layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
                             setOnClickListener {
-                                app.prefs.toggleBookmark(bm.title, bm.url)
-                                onThemeOrLayoutChanged()
-                                refresh()
-                                SlideNotice.show(context, "Bookmark removed", "bookmark")
+                                AnimKit.animateTap(this) {
+                                    app.prefs.toggleBookmark(bm.title, bm.url)
+                                    onThemeOrLayoutChanged()
+                                    refresh()
+                                    SlideNotice.show(context, "Bookmark removed", "bookmark")
+                                }
                             }
                         }
                         row.addView(col)
@@ -2522,8 +2854,10 @@ class ControlCenterDialog(
                             orientation = LinearLayout.VERTICAL
                             setPadding(UiKit.sdp(context, 12), UiKit.sdp(context, 8), UiKit.sdp(context, 12), UiKit.sdp(context, 8))
                             setOnClickListener {
-                                if (!app.prefs.settingsFloatingMode) dismiss()
-                                onOpenUrl(h.url)
+                                AnimKit.animateTap(this) {
+                                    if (!app.prefs.settingsFloatingMode) dismiss()
+                                    onOpenUrl(h.url)
+                                }
                             }
                         }
                         row.addView(UiKit.label(context, h.title, 12.5f, UiKit.TEXT_PRIMARY, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
@@ -2603,12 +2937,14 @@ class ControlCenterDialog(
         val freeMemBtn = UiKit.pillButton(context, "Free memory (${ram.jvmUsedMb + ram.nativeUsedMb} MB)", UiKit.BG_CARD, UiKit.TEXT_PRIMARY, UiKit.BORDER_SUBTLE) {}
         freeMemBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         freeMemBtn.setOnClickListener {
-            freeMemBtn.isEnabled = false
-            freeMemBtn.text = "Clearing..."
-            app.tabManager.trimMemory { _, finalMb ->
-                freeMemBtn.isEnabled = true
-                freeMemBtn.text = "Free memory ($finalMb MB)"
-                SlideNotice.show(context, "Memory cleared ($finalMb MB)", "check")
+            AnimKit.animateTap(freeMemBtn) {
+                freeMemBtn.isEnabled = false
+                freeMemBtn.text = "Clearing..."
+                app.tabManager.trimMemory { _, finalMb ->
+                    freeMemBtn.isEnabled = true
+                    freeMemBtn.text = "Free memory ($finalMb MB)"
+                    SlideNotice.show(context, "Memory cleared ($finalMb MB)", "check")
+                }
             }
         }
         btnRow.addView(freeMemBtn)
@@ -2840,10 +3176,12 @@ class ControlCenterDialog(
                 setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
                 layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 28), UiKit.dp(context, 28))
                 setOnClickListener {
-                    app.passwordManager.delete(cred.id)
-                    revealedPasswordIds.remove(cred.id)
-                    refresh()
-                    SlideNotice.show(context, "Removed ${cred.siteName}", "trash")
+                    AnimKit.animateTap(this) {
+                        app.passwordManager.delete(cred.id)
+                        revealedPasswordIds.remove(cred.id)
+                        refresh()
+                        SlideNotice.show(context, "Removed ${cred.siteName}", "trash")
+                    }
                 }
             }
             top.addView(delBtn)

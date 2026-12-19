@@ -803,6 +803,77 @@ class PrefsManager(private val appContext: Context) {
         get() = AccentOption.fromId(prefs.getString("accent", AccentOption.INDIGO.id))
         set(v) = prefs.edit().putString("accent", v.id).apply()
 
+    // ==================== RUNTIME UI PACKS ====================
+    var uiThemeSpecId: String
+        get() = prefs.getString("ui_theme_spec_id", UiThemeSpec.ID_CLASSIC) ?: UiThemeSpec.ID_CLASSIC
+        set(v) = prefs.edit().putString("ui_theme_spec_id", v).apply()
+
+    var uiThemeSpecJson: String
+        get() = prefs.getString("ui_theme_spec_json", "") ?: ""
+        set(v) = prefs.edit().putString("ui_theme_spec_json", v).apply()
+
+    /** Compact 4-button Browser Menu (v3). */
+    var compactMenu: Boolean
+        get() = prefs.getBoolean("compact_menu_v3", true)
+        set(v) = prefs.edit().putBoolean("compact_menu_v3", v).apply()
+
+    /** Compact 4-button Settings launcher (v3). */
+    var compactSettings: Boolean
+        get() = prefs.getBoolean("compact_settings_v3", true)
+        set(v) = prefs.edit().putBoolean("compact_settings_v3", v).apply()
+
+    fun activeUiThemeSpec(): UiThemeSpec {
+        val id = uiThemeSpecId
+        if (id == UiThemeSpec.ID_CUSTOM) {
+            return UiThemeSpec.fromJson(uiThemeSpecJson) ?: UiThemeSpec.CLASSIC
+        }
+        // Old "security" id maps to the Developer mode so saved settings never break.
+        val resolved = if (id == "security") UiThemeSpec.ID_DEVELOPER else id
+        return UiThemeSpec.builtin(resolved) ?: UiThemeSpec.CLASSIC
+    }
+
+    fun applyUiThemePreset(id: String) {
+        val spec = UiThemeSpec.builtin(id) ?: return
+        uiThemeSpecId = spec.id
+        applyUiThemeLayout(spec)
+    }
+
+    fun applyCustomUiThemeSpec(raw: String): UiThemeSpec? {
+        val spec = UiThemeSpec.fromJson(raw) ?: return null
+        uiThemeSpecJson = spec.toJsonString()
+        uiThemeSpecId = UiThemeSpec.ID_CUSTOM
+        applyUiThemeLayout(spec)
+        return spec
+    }
+
+    fun resetUiThemeSpec() {
+        uiThemeSpecId = UiThemeSpec.ID_CLASSIC
+        uiThemeSpecJson = ""
+    }
+
+    private fun applyUiThemeLayout(spec: UiThemeSpec) {
+        when (spec.toolbarPosition) {
+            "top" -> bottomOmnibar = false
+            "bottom" -> bottomOmnibar = true
+        }
+        when (spec.menuStyle) {
+            "compact" -> compactMenu = true
+            "classic" -> compactMenu = false
+        }
+        when (spec.settingsStyle) {
+            "compact" -> compactSettings = true
+            "classic" -> compactSettings = false
+        }
+        when (spec.showDescriptions) {
+            "on" -> showDescriptions = true
+            "off" -> showDescriptions = false
+        }
+        when (spec.pinDevTools) {
+            "on" -> showBarDevToolsBtn = true
+            "off" -> showBarDevToolsBtn = false
+        }
+    }
+
     var appIcon: AppIconOption
         get() = AppIconOption.fromId(prefs.getString("app_icon", AppIconOption.OBSIDIAN.id))
         set(v) = prefs.edit().putString("app_icon", v.id).apply()

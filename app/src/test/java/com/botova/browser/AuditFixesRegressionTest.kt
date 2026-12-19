@@ -41,7 +41,13 @@ class AuditFixesRegressionTest {
     @Test
     fun bot008_sessionRestoreKeepsMoreThan30TabsWithActiveIndexInBounds() {
         val tabs = (0 until 50).map { i ->
-            TabItem(id = "tab-$i", url = "https://example.com/$i", title = "Tab $i", isPrivate = false)
+            PersistableTabCandidate(
+                id = "tab-$i",
+                url = "https://example.com/$i",
+                title = "Tab $i",
+                isPrivate = false,
+                isHomePage = false
+            )
         }
         val (records, activeIdx) = SessionRestorePolicy.filterPersistableTabs(tabs, "tab-45")
         assertEquals(50, records.size)

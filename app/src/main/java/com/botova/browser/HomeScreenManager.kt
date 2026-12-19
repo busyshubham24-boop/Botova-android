@@ -1554,11 +1554,13 @@ class HomeScreenManager(
                     setPadding(UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 5), UiKit.dp(context, 5))
                     layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 24), UiKit.dp(context, 24))
                     setOnClickListener {
-                        app.prefs.removeHomeShortcutById(sc.id)
-                        app.prefs.syncCurrentToActiveProfile()
-                        refresh(forceRebuild = true)
-                        rebuildSidebarContent()
-                        SlideNotice.show(context, "Removed ${sc.title}", "trash")
+                        AnimKit.animateTap(this) {
+                            app.prefs.removeHomeShortcutById(sc.id)
+                            app.prefs.syncCurrentToActiveProfile()
+                            refresh(forceRebuild = true)
+                            rebuildSidebarContent()
+                            SlideNotice.show(context, "Removed ${sc.title}", "trash")
+                        }
                     }
                 })
                 scGroup.addView(row)

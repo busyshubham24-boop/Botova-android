@@ -51,10 +51,12 @@ object SearchEngineDialogs {
                     UiKit.dp(context, 10)
                 )
                 setOnClickListener {
-                    app.prefs.activeSearchProviderId = provider.id
-                    onChanged()
-                    modal?.dismiss()
-                    SlideNotice.show(context, "Search engine: ${provider.displayName}", "search")
+                    AnimKit.animateTap(this) {
+                        app.prefs.activeSearchProviderId = provider.id
+                        onChanged()
+                        modal?.dismiss()
+                        SlideNotice.show(context, "Search engine: ${provider.displayName}", "search")
+                    }
                 }
             }
 

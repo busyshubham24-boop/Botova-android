@@ -477,8 +477,10 @@ class BrowserPromptController(
                             alpha = if (item.disabled) 0.45f else 1f
                             if (!item.disabled) {
                                 setOnClickListener {
-                                    finishWith(prompt.confirm(item))
-                                    dialogRef?.dismiss()
+                                    AnimKit.animateTap(this) {
+                                        finishWith(prompt.confirm(item))
+                                        dialogRef?.dismiss()
+                                    }
                                 }
                             }
                         }
@@ -566,8 +568,10 @@ class BrowserPromptController(
                     setPadding(UiKit.dp(activity, 12), UiKit.dp(activity, 10), UiKit.dp(activity, 12), UiKit.dp(activity, 10))
                     contentDescription = "Sign in with $title"
                     setOnClickListener {
-                        finishWith(prompt.confirm(p.id))
-                        dialogRef?.dismiss()
+                        AnimKit.animateTap(this) {
+                            finishWith(prompt.confirm(p.id))
+                            dialogRef?.dismiss()
+                        }
                     }
                 }
                 row.addView(UiKit.label(activity, title, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
@@ -634,8 +638,10 @@ class BrowserPromptController(
                     setPadding(UiKit.dp(activity, 12), UiKit.dp(activity, 10), UiKit.dp(activity, 12), UiKit.dp(activity, 10))
                     contentDescription = "Continue as $displayName"
                     setOnClickListener {
-                        finishWith(prompt.confirm(acc.id))
-                        dialogRef?.dismiss()
+                        AnimKit.animateTap(this) {
+                            finishWith(prompt.confirm(acc.id))
+                            dialogRef?.dismiss()
+                        }
                     }
                 }
                 row.addView(UiKit.label(activity, displayName, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
@@ -701,7 +707,7 @@ class BrowserPromptController(
                 box.addView(
                     UiKit.label(activity, "Privacy policy: ${pp.take(96)}", 11.5f, accent).apply {
                         setPadding(0, UiKit.dp(activity, 4), 0, UiKit.dp(activity, 4))
-                        setOnClickListener { onOpenPolicyUrl(pp, tab.isPrivate) }
+                        setOnClickListener { AnimKit.animateTap(this) { onOpenPolicyUrl(pp, tab.isPrivate) } }
                     }
                 )
             }
@@ -710,7 +716,7 @@ class BrowserPromptController(
                 box.addView(
                     UiKit.label(activity, "Terms of service: ${tos.take(96)}", 11.5f, accent).apply {
                         setPadding(0, UiKit.dp(activity, 4), 0, UiKit.dp(activity, 4))
-                        setOnClickListener { onOpenPolicyUrl(tos, tab.isPrivate) }
+                        setOnClickListener { AnimKit.animateTap(this) { onOpenPolicyUrl(tos, tab.isPrivate) } }
                     }
                 )
             }
