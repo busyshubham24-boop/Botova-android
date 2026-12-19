@@ -923,7 +923,7 @@ class DevToolsSheet(
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             isVerticalScrollBarEnabled = false
             clipToPadding = false
-            setBackgroundColor(Color.parseColor("#05070B"))
+            setBackgroundColor(UiKit.TERMINAL_BACKGROUND)
         }
         val out = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -1016,7 +1016,7 @@ class DevToolsSheet(
         out.removeAllViews()
         out.addView(TextView(context).apply {
             text = "Botova Terminal · JS in page context · type help"
-            setTextColor(Color.parseColor("#64748B"))
+            setTextColor(UiKit.TERMINAL_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.MONOSPACE
             setPadding(0, 0, 0, UiKit.dp(context, 6))
@@ -1026,11 +1026,11 @@ class DevToolsSheet(
         var lineIdx = 0
         items.takeLast(120).forEach { entry ->
             val col = when (entry.level) {
-                "error" -> Color.parseColor("#FB7185")
-                "warn" -> Color.parseColor("#FBBF24")
-                "result" -> Color.parseColor("#4ADE80")
+                "error" -> UiKit.TERMINAL_ERROR
+                "warn" -> UiKit.TERMINAL_WARN
+                "result" -> UiKit.TERMINAL_SUCCESS
                 "input" -> accent
-                else -> Color.parseColor("#CBD5E1")
+                else -> UiKit.TERMINAL_OUTPUT
             }
             val text = if (entry.level == "input") entry.text else "[${entry.level}] ${entry.text}"
             val line = TextView(context).apply {
@@ -1047,7 +1047,7 @@ class DevToolsSheet(
         terminalLocal.forEach { (level, text) ->
             val line = TextView(context).apply {
                 this.text = text
-                setTextColor(if (level == "error") Color.parseColor("#FB7185") else Color.parseColor("#CBD5E1"))
+                setTextColor(if (level == "error") UiKit.TERMINAL_ERROR else UiKit.TERMINAL_OUTPUT)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 typeface = Typeface.MONOSPACE
                 setPadding(0, UiKit.dp(context, 2), 0, UiKit.dp(context, 2))
