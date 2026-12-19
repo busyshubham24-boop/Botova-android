@@ -505,7 +505,7 @@ class DevToolsSheet(
                     if (selected) accent else UiKit.BORDER_LIGHT
                 ) {
                     consoleFilter = key
-                    renderConsoleItems()
+                    renderActiveTab()
                 })
                 qRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 5), 1) })
             }
