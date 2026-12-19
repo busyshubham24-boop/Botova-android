@@ -11,7 +11,7 @@ It does **not** run the Android app or click buttons on a device or emulator.
 | `animateShortcutTap` | 2 | yes |
 | `animateBadgePulse` | 4 | yes |
 | `animateBadgePop` | 2 | yes |
-| `animateSheetEntry` | 13 | yes |
+| `animateSheetEntry` | 14 | yes |
 | `animateSheetExit` | 11 | yes |
 | `animateDrawerEntry` | 6 | yes |
 | `animateDrawerExit` | 8 | yes |
@@ -67,8 +67,7 @@ None.
 - Bracket-balance failures: **0**
 - `TODO`/`FIXME`/`XXX` markers: **0**
 - UI-pack-bypassing `Color.parseColor(...)` calls: **0**
-- Fixed `AccentOption` swatches in `PrefsManager.kt` remain intentional user-selectable accent presets and are not counted as active-view color bypasses.
-- Custom UI packs include semantic tokens for scrims, danger/success surfaces, wallpaper overlays, tab badges, terminal output, and switch tracks.
+- Intentional AccentOption color swatches in PrefsManager.kt are excluded; they are explicit user-selectable presets.
 
 ## 5. Limits
 

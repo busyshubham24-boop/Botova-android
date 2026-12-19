@@ -365,6 +365,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing && app.prefs.clearHistoryOnExit) {
+            app.prefs.clearHistory()
+        }
         SlideNotice.clearImmediate()
         app.shieldBridge.onCredentialDetected = null
         app.shieldBridge.onBlockedHit = null
@@ -736,6 +739,9 @@ class MainActivity : Activity() {
             v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
             if (ime.bottom > 0 && isBarCompressed && !app.prefs.lockHiddenToolbar) {
                 expandToolbar(animated = true)
+            }
+            if (::homeManager.isInitialized) {
+                homeManager.onImeVisibilityChanged(ime.bottom)
             }
             insets
         }
@@ -1552,7 +1558,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        suggestionsHeaderTv = UiKit.label(this, "Local-only search", 11.5f, UiKit.TEXT_SECONDARY).apply {
+        suggestionsHeaderTv = UiKit.label(this, "", 11.5f, UiKit.TEXT_SECONDARY).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         suggestionsEnginePill = UiKit.label(this, "Engine: ${app.prefs.activeSearchProvider.displayName}", 11.5f, accent, bold = true).apply {
@@ -1585,12 +1591,15 @@ class MainActivity : Activity() {
         val suggestionsOn = app.prefs.searchSuggestionsEnabled
 
         suggestionsEnginePill.text = "Engine: ${provider.displayName}"
-        suggestionsHeaderTv.text = when {
-            isPrivateCtx -> "Private mode · no remote suggestions"
-            !suggestionsOn -> "Local-only search (suggestions off)"
-            !provider.supportsSuggestions -> "${provider.displayName} does not support suggestions"
-            else -> "Suggestions via ${provider.displayName}"
+        if (!suggestionsOn || isPrivateCtx || !provider.supportsSuggestions) {
+            suggestionsHeaderTv.text = ""
+            suggestionsHeaderTv.visibility = View.GONE
+            suggestionsListContainer.removeAllViews()
+            suggestionsPanel.visibility = View.GONE
+            return
         }
+        suggestionsHeaderTv.visibility = View.VISIBLE
+        suggestionsHeaderTv.text = "Suggestions via ${provider.displayName}"
         suggestionsPanel.visibility = View.VISIBLE
 
         searchSuggestionClient.requestSuggestions(
@@ -2150,6 +2159,7 @@ class MainActivity : Activity() {
                         if (app.prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                         else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
                     )
+                    .userAgentOverride(BotovaApp.resolveUserAgent(app.prefs.desktopMode))
                     .viewportMode(
                         if (app.prefs.desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
                         else GeckoSessionSettings.VIEWPORT_MODE_MOBILE

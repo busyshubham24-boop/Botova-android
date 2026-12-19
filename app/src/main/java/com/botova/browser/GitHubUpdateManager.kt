@@ -158,9 +158,9 @@ object GitHubUpdateManager {
     fun currentVersionName(context: Context): String {
         return try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            info.versionName?.takeIf { it.isNotBlank() } ?: "2.1"
+            info.versionName?.takeIf { it.isNotBlank() } ?: "3.0"
         } catch (_: Exception) {
-            "2.1"
+            "3.0"
         }
     }
 

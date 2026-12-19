@@ -24,8 +24,8 @@ android {
         applicationId = "com.botova.browser"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.1"
+        versionCode = 5
+        versionName = "3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

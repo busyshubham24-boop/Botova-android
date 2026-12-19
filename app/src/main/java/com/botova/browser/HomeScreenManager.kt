@@ -291,6 +291,26 @@ class HomeScreenManager(
         homeOverlay.addView(sidebarHost)
     }
 
+    /**
+     * Keeps Home shortcuts visible when the soft keyboard opens instead of leaving them
+     * below the fold under the IME. Scrolls smoothly to reveal shortcuts on IME open
+     * and returns to the top when the keyboard closes.
+     */
+    fun onImeVisibilityChanged(imeBottomPx: Int) {
+        if (homeOverlay.visibility != View.VISIBLE) return
+        homeCanvasScroll.post {
+            if (imeBottomPx > 0) {
+                val maxScroll = (homeCanvas.height - homeCanvasScroll.height).coerceAtLeast(0)
+                if (maxScroll > 0) {
+                    val targetY = (maxScroll * 0.72f).toInt().coerceIn(0, maxScroll)
+                    homeCanvasScroll.smoothScrollTo(0, targetY)
+                }
+            } else {
+                homeCanvasScroll.smoothScrollTo(0, 0)
+            }
+        }
+    }
+
     fun destroy() {
         customWallpaperBitmap?.recycle()
         customWallpaperBitmap = null
@@ -546,7 +566,7 @@ class HomeScreenManager(
             val emptyAddPill = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = UiKit.roundedBg(context, UiKit.BG_GLASS, 20, UiKit.BORDER_SUBTLE)
+                background = UiKit.glassBg(context, UiKit.BG_GLASS, accent, 20, UiKit.BORDER_SUBTLE)
                 setPadding(UiKit.dp(context, 14), UiKit.dp(context, 9), UiKit.dp(context, 16), UiKit.dp(context, 9))
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,

@@ -805,7 +805,7 @@ class PrefsManager(private val appContext: Context) {
 
     // ==================== RUNTIME UI PACKS ====================
     var uiThemeSpecId: String
-        get() = prefs.getString("ui_theme_spec_id", UiThemeSpec.ID_CLASSIC) ?: UiThemeSpec.ID_CLASSIC
+        get() = prefs.getString("ui_theme_spec_id", UiThemeSpec.ID_MINIMAL) ?: UiThemeSpec.ID_MINIMAL
         set(v) = prefs.edit().putString("ui_theme_spec_id", v).apply()
 
     var uiThemeSpecJson: String
@@ -814,22 +814,22 @@ class PrefsManager(private val appContext: Context) {
 
     /** Compact 4-button Browser Menu (v3). */
     var compactMenu: Boolean
-        get() = prefs.getBoolean("compact_menu_v3", false)
+        get() = prefs.getBoolean("compact_menu_v3", true)
         set(v) = prefs.edit().putBoolean("compact_menu_v3", v).apply()
 
     /** Compact 4-button Settings launcher (v3). */
     var compactSettings: Boolean
-        get() = prefs.getBoolean("compact_settings_v3", false)
+        get() = prefs.getBoolean("compact_settings_v3", true)
         set(v) = prefs.edit().putBoolean("compact_settings_v3", v).apply()
 
     fun activeUiThemeSpec(): UiThemeSpec {
         val id = uiThemeSpecId
         if (id == UiThemeSpec.ID_CUSTOM) {
-            return UiThemeSpec.fromJson(uiThemeSpecJson) ?: UiThemeSpec.CLASSIC
+            return UiThemeSpec.fromJson(uiThemeSpecJson) ?: UiThemeSpec.MINIMAL
         }
         // Old "security" id maps to the Developer mode so saved settings never break.
         val resolved = if (id == "security") UiThemeSpec.ID_DEVELOPER else id
-        return UiThemeSpec.builtin(resolved) ?: UiThemeSpec.CLASSIC
+        return UiThemeSpec.builtin(resolved) ?: UiThemeSpec.MINIMAL
     }
 
     fun applyUiThemePreset(id: String) {
@@ -847,9 +847,9 @@ class PrefsManager(private val appContext: Context) {
     }
 
     fun resetUiThemeSpec() {
-        uiThemeSpecId = UiThemeSpec.ID_CLASSIC
+        uiThemeSpecId = UiThemeSpec.ID_MINIMAL
         uiThemeSpecJson = ""
-        applyUiThemeLayout(UiThemeSpec.CLASSIC)
+        applyUiThemeLayout(UiThemeSpec.MINIMAL)
     }
 
     private fun applyUiThemeLayout(spec: UiThemeSpec) {
@@ -1314,7 +1314,7 @@ class PrefsManager(private val appContext: Context) {
                 showBarDevToolsBtn = false,
                 settingsFloatingMode = false,
                 homeWidgetsJson = minimalWidgets,
-                homeShortcutsJson = "[]",
+                homeShortcutsJson = prefs.getString("home_shortcuts_v24_json", "[]") ?: "[]",
                 removedSettings = emptyList()
             ),
             UiProfile(
@@ -1554,8 +1554,8 @@ class PrefsManager(private val appContext: Context) {
         if (target.homeWidgetsJson.isNotBlank()) {
             prefs.edit().putString("home_widgets_v24_json", target.homeWidgetsJson).apply()
         }
+        // Keep user home shortcuts shared across profile switches so they never vanish.
         prefs.edit()
-            .putString("home_shortcuts_v24_json", target.homeShortcutsJson.ifBlank { "[]" })
             .putStringSet("removed_settings_keys", target.removedSettings.toSet())
             .apply()
         return target
@@ -1876,6 +1876,10 @@ class PrefsManager(private val appContext: Context) {
         }
         prefs.edit().putString("history_json", arr.toString()).apply()
     }
+
+    var clearHistoryOnExit: Boolean
+        get() = prefs.getBoolean("clear_history_on_exit", false)
+        set(v) = prefs.edit().putBoolean("clear_history_on_exit", v).apply()
 
     fun clearHistory() {
         prefs.edit().putString("history_json", "[]").apply()

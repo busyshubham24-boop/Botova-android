@@ -102,7 +102,7 @@ class BotovaApp : Application() {
                 if (prefs.httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY
                 else GeckoRuntimeSettings.ALLOW_ALL
             )
-            .globalPrivacyControlEnabled(true)
+            .globalPrivacyControlEnabled(isStrictPrivacyPreset())
             .aboutConfigEnabled(false)
             .consoleOutput(false)
             .remoteDebuggingEnabled(false)
@@ -487,5 +487,13 @@ class BotovaApp : Application() {
     companion object {
         lateinit var instance: BotovaApp
             private set
+
+        const val STANDARD_MOBILE_UA =
+            "Mozilla/5.0 (Android 16; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0"
+        const val STANDARD_DESKTOP_UA =
+            "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0"
+
+        fun resolveUserAgent(desktopMode: Boolean): String =
+            if (desktopMode) STANDARD_DESKTOP_UA else STANDARD_MOBILE_UA
     }
 }
