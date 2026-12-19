@@ -250,6 +250,42 @@ object UiKit {
         }
     }
 
+    /**
+     * Translucent frosted-glass surface with a subtle directional accent gradient and hairline border.
+     * Uses pure GradientDrawable so scale/alpha/translation animations in AnimKit stay 60fps.
+     */
+    fun glassBg(
+        context: Context,
+        baseColor: Int = BG_GLASS,
+        accentTint: Int = BORDER_SUBTLE,
+        radiusDp: Int = 16,
+        strokeColor: Int = BORDER_SUBTLE,
+        strokeDp: Int = 1
+    ): GradientDrawable {
+        val topAlpha = ((Color.alpha(baseColor).coerceAtLeast(180)) * 0.94f).roundToInt().coerceIn(140, 238)
+        val botAlpha = ((Color.alpha(baseColor).coerceAtLeast(180)) * 0.84f).roundToInt().coerceIn(120, 224)
+        val tintR = Color.red(accentTint)
+        val tintG = Color.green(accentTint)
+        val tintB = Color.blue(accentTint)
+        val baseR = Color.red(baseColor)
+        val baseG = Color.green(baseColor)
+        val baseB = Color.blue(baseColor)
+        val startColor = Color.argb(
+            topAlpha,
+            (baseR * 0.90f + tintR * 0.10f).roundToInt().coerceIn(0, 255),
+            (baseG * 0.90f + tintG * 0.10f).roundToInt().coerceIn(0, 255),
+            (baseB * 0.90f + tintB * 0.10f).roundToInt().coerceIn(0, 255)
+        )
+        val endColor = Color.argb(botAlpha, baseR, baseG, baseB)
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(startColor, endColor)).apply {
+            val scaledRadius = (radiusDp * themeSpec.radiusScale).roundToInt().coerceAtLeast(0)
+            cornerRadius = dp(context, scaledRadius).toFloat()
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(context, strokeDp), strokeColor)
+            }
+        }
+    }
+
     fun label(
         context: Context,
         text: String,

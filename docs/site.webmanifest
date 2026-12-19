@@ -1,0 +1,23 @@
+{
+  "name": "Botova Browser",
+  "short_name": "Botova",
+  "description": "Multipurpose, customizable, open-source Android browser powered by Mozilla GeckoView.",
+  "start_url": "/Botova-android/",
+  "scope": "/Botova-android/",
+  "display": "standalone",
+  "background_color": "#0B0E14",
+  "theme_color": "#0B0E14",
+  "icons": [
+    {
+      "src": "/Botova-android/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/Botova-android/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

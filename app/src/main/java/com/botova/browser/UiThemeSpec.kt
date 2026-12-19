@@ -277,8 +277,12 @@ data class UiThemeSpec(
         /** Parse a UI pack from JSON text. Returns null when the JSON is invalid. */
         fun fromJson(raw: String?): UiThemeSpec? {
             if (raw.isNullOrBlank()) return null
+            val cleaned = raw.trim()
+                .removePrefix("\uFEFF")
+                .replace('“', '"')
+                .replace('”', '"')
             return try {
-                fromJsonObject(JSONObject(raw))
+                fromJsonObject(JSONObject(cleaned))
             } catch (_: Exception) {
                 null
             }
@@ -306,21 +310,24 @@ data class UiThemeSpec(
             )
         }
 
-        /** Pure Kotlin color parser (works on JVM unit tests too). Accepts #RRGGBB or #AARRGGBB. */
-        fun parseColor(raw: String?, fallback: Int): Int {
-            val s = raw?.trim()?.removePrefix("#") ?: return fallback
-            if (s.isEmpty()) return fallback
-            if (!s.matches(Regex("[0-9a-fA-F]+"))) return fallback
+        /** Pure Kotlin color parser returning null on invalid input (avoids -1 == #FFFFFFFF collision). */
+        fun parseColorOrNull(raw: String?): Int? {
+            val s = raw?.trim()?.removePrefix("#") ?: return null
+            if (s.isEmpty()) return null
+            if (!s.matches(Regex("[0-9a-fA-F]+"))) return null
             return try {
                 when (s.length) {
                     6 -> (0xFF000000L or s.toLong(16)).toInt()
                     8 -> s.toLong(16).toInt()
-                    else -> fallback
+                    else -> null
                 }
             } catch (_: Exception) {
-                fallback
+                null
             }
         }
+
+        /** Pure Kotlin color parser (works on JVM unit tests too). Accepts #RRGGBB or #AARRGGBB. */
+        fun parseColor(raw: String?, fallback: Int): Int = parseColorOrNull(raw) ?: fallback
 
         private fun paletteToJson(palette: Map<String, String>): JSONObject {
             val o = JSONObject()
@@ -334,7 +341,7 @@ data class UiThemeSpec(
             if (obj == null) return out
             TOKENS.forEach { token ->
                 val raw = obj.optString(token, "").trim()
-                if (raw.isNotEmpty() && parseColor(raw, -1) != -1) {
+                if (raw.isNotEmpty() && parseColorOrNull(raw) != null) {
                     out[token] = raw
                 }
             }

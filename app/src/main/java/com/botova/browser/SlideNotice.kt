@@ -41,6 +41,8 @@ object SlideNotice {
     private var activeActionHint: TextView? = null
     private var progressAnimator: ValueAnimator? = null
     private var dismissRunnable: Runnable? = null
+    private var activePosition: NotificationPosition? = null
+    private var activeOrigin: NotificationOrigin? = null
     private var topDialogWindow: WeakReference<Window>? = null
     private var activityWindow: WeakReference<Window>? = null
 
@@ -91,8 +93,11 @@ object SlideNotice {
             dismissRunnable?.let { mainHandler.removeCallbacks(it) }
             progressAnimator?.cancel()
 
+            val pos = prefs?.notificationPosition ?: NotificationPosition.TOP_RIGHT
+            val origin = prefs?.notificationOrigin ?: NotificationOrigin.SLIDE_RIGHT
+
             val existing = activeContainer
-            if (existing != null && existing.parent === decor) {
+            if (existing != null && existing.parent === decor && activePosition == pos && activeOrigin == origin) {
                 existing.animate().cancel()
                 existing.translationX = 0f
                 existing.alpha = targetAlpha
@@ -124,8 +129,8 @@ object SlideNotice {
             val topMargin = statusBarH + UiKit.dp(context, 10)
             val bottomMargin = UiKit.dp(context, 78)
             val sideMargin = UiKit.dp(context, 12)
-            val pos = prefs?.notificationPosition ?: NotificationPosition.TOP_RIGHT
-            val origin = prefs?.notificationOrigin ?: NotificationOrigin.SLIDE_RIGHT
+            activePosition = pos
+            activeOrigin = origin
 
             val resolvedGravity = when (pos) {
                 NotificationPosition.TOP_RIGHT -> Gravity.TOP or Gravity.END

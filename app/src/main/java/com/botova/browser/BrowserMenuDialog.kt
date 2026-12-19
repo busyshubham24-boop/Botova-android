@@ -1151,7 +1151,7 @@ class BrowserMenuDialog(
         settingsRow.addView(UiKit.label(context, "Settings", 14f, UiKit.TEXT_PRIMARY, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        
+
         drawer.addView(settingsRow)
 
         scrim.addView(drawer)
@@ -1215,9 +1215,13 @@ class BrowserMenuDialog(
             .coerceAtMost(UiKit.dp(context, 420))
             .coerceAtLeast(UiKit.dp(context, 240))
 
+        val bottomBar = app.prefs.bottomOmnibar
+        val topPad = getStatusBarHeight() + UiKit.dp(context, if (bottomBar) 16 else 64)
+        val bottomPad = getNavBarHeight() + UiKit.dp(context, if (bottomBar) 64 else 16)
+
         val scrim = FrameLayout(context).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setPadding(margin16, getStatusBarHeight() + UiKit.dp(context, 16), margin16, getNavBarHeight() + UiKit.dp(context, 16))
+            setPadding(margin16, topPad, margin16, bottomPad)
             clipToPadding = false
             clipChildren = false
             setBackgroundColor(if (isBrowsingPage) UiKit.SCRIM else UiKit.SCRIM_STRONG)
@@ -1225,9 +1229,10 @@ class BrowserMenuDialog(
 
         val drawer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = UiKit.roundedBg(
+            background = UiKit.glassBg(
                 context,
-                if (isBrowsingPage) UiKit.BG_SURFACE_TRANSLUCENT else UiKit.BG_SURFACE,
+                UiKit.BG_SURFACE_TRANSLUCENT,
+                accent,
                 18,
                 UiKit.BORDER_SUBTLE,
                 1
@@ -1239,7 +1244,7 @@ class BrowserMenuDialog(
             layoutParams = FrameLayout.LayoutParams(
                 drawerWidth,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                (if (bottomBar) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
             )
         }
         scrim.setOnClickListener {
@@ -1299,6 +1304,7 @@ class BrowserMenuDialog(
         val panelHost = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, UiKit.dp(context, 4), 0, UiKit.dp(context, 4))
+            visibility = View.GONE
         }
         var activeGroup: String? = null
 
@@ -1410,8 +1416,10 @@ class BrowserMenuDialog(
             if (activeGroup == key) {
                 activeGroup = null
                 panelHost.removeAllViews()
+                panelHost.visibility = View.GONE
             } else {
                 activeGroup = key
+                panelHost.visibility = View.VISIBLE
                 populatePanel(key)
                 AnimKit.animatePanelPop(panelHost)
             }
@@ -1474,7 +1482,7 @@ class BrowserMenuDialog(
         dialog.setOnShowListener { SlideNotice.bindDialogWindow(dialog.window) }
         dialog.setOnDismissListener { SlideNotice.unbindDialogWindow(dialog.window) }
         dialog.show()
-        AnimKit.animateDrawerEntry(drawer, fromRight)
+        if (bottomBar) AnimKit.animateSheetEntry(drawer) else AnimKit.animateDrawerEntry(drawer, fromRight)
     }
 
     private fun hairline(): View {

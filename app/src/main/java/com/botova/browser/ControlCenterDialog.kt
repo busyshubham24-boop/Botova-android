@@ -831,6 +831,12 @@ class ControlCenterDialog(
                 SlideNotice.show(context, if (it) "Starts on a new tab" else "Restores previous tabs", "tabs")
             }, refresh
         )
+        addRemovableGroupRow(startupGroup, "privacy.clear_history_exit",
+            UiKit.toggleRow(context, "Clear search history on every exit", "Automatically wipes browsing and search history when closing Botova", app.prefs.clearHistoryOnExit, accent, grouped = true) {
+                app.prefs.clearHistoryOnExit = it
+                SlideNotice.show(context, if (it) "History clears on exit" else "History kept on exit", "trash")
+            }, refresh
+        )
         addRemovableGroupRow(startupGroup, "privacy.sleep_tabs",
             UiKit.toggleRow(context, "Sleep unused tabs", "Pauses inactive tabs to save memory", app.prefs.autoHibernateTabs, accent, grouped = true) {
                 app.prefs.autoHibernateTabs = it
@@ -1269,8 +1275,7 @@ class ControlCenterDialog(
             setPadding(UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 8))
             gravity = Gravity.TOP or Gravity.START
             minLines = 10
-            maxLines = 14
-            isVerticalScrollBarEnabled = true
+            isVerticalScrollBarEnabled = false
             setHorizontallyScrolling(false)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
@@ -2022,7 +2027,7 @@ class ControlCenterDialog(
             capCard.addView(UiKit.label(context, "${activeProvider.displayName} — ${activeProvider.description}", 12f, UiKit.TEXT_PRIMARY, bold = true))
             val safeStatus = "Provider SafeSearch: Off"
             val suggestStatus = when {
-                !app.prefs.searchSuggestionsEnabled -> "Suggestions: Off (local-only mode)"
+                !app.prefs.searchSuggestionsEnabled -> "Suggestions: Off"
                 activeProvider.supportsSuggestions -> "Suggestions: Sends partial queries to ${activeProvider.displayName} (disabled in Private tabs)"
                 else -> "Suggestions: Not supported by ${activeProvider.displayName}"
             }
