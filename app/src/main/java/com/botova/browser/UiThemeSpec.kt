@@ -80,7 +80,14 @@ data class UiThemeSpec(
             "base", "bar", "pill", "surface", "surfaceTranslucent", "card", "glass",
             "borderSubtle", "borderLight",
             "textPrimary", "textSecondary", "textMuted",
-            "success", "danger", "warn", "onAccent"
+            "success", "danger", "warn", "onAccent",
+            "scrim", "scrimStrong", "scrimModal",
+            "dangerSoft", "dangerFaint", "dangerSubtle", "successSoft",
+            "wallpaperLightSurface", "wallpaperOverlayLight", "wallpaperOverlayDark",
+            "wallpaperOverlayCustom", "wallpaperTextOnLight", "wallpaperTextOnDark",
+            "tabBadgeBackground",
+            "terminalBackground", "terminalMuted", "terminalError", "terminalWarn",
+            "terminalSuccess", "terminalOutput", "switchOffTrack"
         )
 
         val DEFAULT_DARK: Map<String, String> = linkedMapOf(
@@ -99,7 +106,28 @@ data class UiThemeSpec(
             "success" to "#34D399",
             "danger" to "#F43F5E",
             "warn" to "#F59E0B",
-            "onAccent" to "#FFFFFF"
+            "onAccent" to "#FFFFFF",
+            "scrim" to "#3D06080D",
+            "scrimStrong" to "#5C06080D",
+            "scrimModal" to "#7A06080D",
+            "dangerSoft" to "#24E11D48",
+            "dangerFaint" to "#20E11D48",
+            "dangerSubtle" to "#1FE11D48",
+            "successSoft" to "#2010B981",
+            "wallpaperLightSurface" to "#ECEFF5",
+            "wallpaperOverlayLight" to "#18FFFFFF",
+            "wallpaperOverlayDark" to "#38080A10",
+            "wallpaperOverlayCustom" to "#66090B10",
+            "wallpaperTextOnLight" to "#141821",
+            "wallpaperTextOnDark" to "#F1F4FA",
+            "tabBadgeBackground" to "#B80D0F14",
+            "terminalBackground" to "#05070B",
+            "terminalMuted" to "#64748B",
+            "terminalError" to "#FB7185",
+            "terminalWarn" to "#FBBF24",
+            "terminalSuccess" to "#4ADE80",
+            "terminalOutput" to "#CBD5E1",
+            "switchOffTrack" to "#334155"
         )
 
         val DEFAULT_LIGHT: Map<String, String> = linkedMapOf(
@@ -118,7 +146,28 @@ data class UiThemeSpec(
             "success" to "#059669",
             "danger" to "#DC2626",
             "warn" to "#D97706",
-            "onAccent" to "#FFFFFF"
+            "onAccent" to "#FFFFFF",
+            "scrim" to "#3D06080D",
+            "scrimStrong" to "#5C06080D",
+            "scrimModal" to "#7A06080D",
+            "dangerSoft" to "#24E11D48",
+            "dangerFaint" to "#20E11D48",
+            "dangerSubtle" to "#1FE11D48",
+            "successSoft" to "#2010B981",
+            "wallpaperLightSurface" to "#ECEFF5",
+            "wallpaperOverlayLight" to "#18FFFFFF",
+            "wallpaperOverlayDark" to "#38080A10",
+            "wallpaperOverlayCustom" to "#66090B10",
+            "wallpaperTextOnLight" to "#141821",
+            "wallpaperTextOnDark" to "#F1F4FA",
+            "tabBadgeBackground" to "#B80D0F14",
+            "terminalBackground" to "#05070B",
+            "terminalMuted" to "#64748B",
+            "terminalError" to "#FB7185",
+            "terminalWarn" to "#FBBF24",
+            "terminalSuccess" to "#4ADE80",
+            "terminalOutput" to "#CBD5E1",
+            "switchOffTrack" to "#CBD5E1"
         )
 
         /**
