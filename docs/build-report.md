@@ -72,7 +72,7 @@ No real arm64 device was tested.
 - Terminal (with a temporary DevTools layout patch): Clear, Help, input and Run work. `help`, `clear` and `about` work. `document.title` echoed, but no page result on the home tab (no page session).
 - Press animation: New tab "+" icon shrinks from 20x20 px to 18x18 px on tap, then returns (slow-motion frame check).
 
-**Breaks (all already exist at the base commit)**
+**Findings recorded before the follow-up fixes**
 1. **DevTools open crash:** `ClassCastException` in `DevToolsSheet.applyHeight` (`DevToolsSheet.kt:243`). The code sets `LinearLayout.LayoutParams` on a view whose parent is a `FrameLayout`. This blocks opening DevTools and the Terminal tab.
 2. **DevTools size button crash:** `IllegalArgumentException` at `DevToolsSheet.kt:242`. The maximum height is less than the minimum height when the parent is small.
 3. **Terminal input row clipped:** with the keyboard closed, the input row is cut off at the bottom of the sheet. It is fully visible with the keyboard open.
@@ -85,7 +85,15 @@ No real arm64 device was tested.
 - The emulator ran without KVM, so timing was slow. UI Automator bounds were not reliable for some toolbar and terminal views.
 - JS result inside a real loaded page was not verified.
 
-## 8. Next steps
+## 8. Follow-up patch
 
-- Fix items 1–5 above. Item 4 is the pending requested fix.
-- Optionally replace the 47 hard-coded `Color.parseColor` calls with `UiKit` tokens.
+The branch `fix/devtools-and-ui-regressions` contains follow-up fixes for the source findings above:
+
+- DevTools sizing now preserves the host-created `ViewGroup.LayoutParams` subtype instead of assigning `LinearLayout.LayoutParams` to a child hosted by a `FrameLayout`.
+- Height selection uses a bounded policy that cannot call `coerceIn` with an inverted range on short displays.
+- The Terminal log area receives the remaining vertical space while its input row has an explicit wrap-content layout and minimum touch height.
+- Compact Settings now remembers whether a category was opened from More, so Back returns to More before Home.
+- Fresh installs now default to the Classic menu and Settings layout; resetting a UI pack reapplies the Classic layout.
+- UI-pack semantic tokens replace fixed view colors in the affected screens; only the explicit AccentOption swatches remain fixed.
+
+Unit tests have been added for height bounds, Settings navigation history, and expanded palette token serialization. CI and real-device verification are still required before treating these changes as validated.
