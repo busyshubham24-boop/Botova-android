@@ -69,6 +69,24 @@ class UiThemeSpecTest {
     }
 
     @Test
+    fun extendedUiTokensAreIncludedInCustomPackJson() {
+        val custom = UiThemeSpec.fromJson(UiThemeSpec.CLASSIC.toJsonString())
+        assertNotNull(custom)
+        assertTrue(UiThemeSpec.TOKENS.containsAll(listOf(
+            "scrim", "dangerSoft", "successSoft", "wallpaperOverlayDark",
+            "terminalBackground", "terminalError", "switchOffTrack"
+        )))
+        assertEquals(
+            UiThemeSpec.CLASSIC.color("terminalBackground", useLight = false),
+            custom!!.color("terminalBackground", useLight = false)
+        )
+        assertEquals(
+            UiThemeSpec.CLASSIC.color("switchOffTrack", useLight = true),
+            custom.color("switchOffTrack", useLight = true)
+        )
+    }
+
+    @Test
     fun invalidJsonReturnsNull() {
         assertNull(UiThemeSpec.fromJson("{not json"))
         assertNull(UiThemeSpec.fromJson(""))
