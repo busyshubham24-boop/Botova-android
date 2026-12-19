@@ -201,8 +201,11 @@ class ControlCenterDialog(
         }
         UiKit.syncTheme(context, app.prefs)
         val compact = app.prefs.compactSettings
-        var compactHome = compact && initialTab == 0 && !scrollToExtensions && initialLibrarySection == "downloads"
-        var compactMore = false
+        val compactNavigation = CompactSettingsNavigationState(
+            initialDestination = if (
+                initialTab == 0 && !scrollToExtensions && initialLibrarySection == "downloads"
+            ) CompactSettingsDestination.HOME else CompactSettingsDestination.CATEGORY
+        )
         selectedTab = initialTab.coerceIn(0, 5)
         librarySubTab = initialLibrarySection
         pendingScrollToExtensions = scrollToExtensions
@@ -518,7 +521,11 @@ class ControlCenterDialog(
                 }
             }
 
-            val cacheKey = if (compact && compactHome) 100 else if (compact && compactMore) 101 else selectedTab
+            val cacheKey = when {
+                compact && compactNavigation.destination == CompactSettingsDestination.HOME -> 100
+                compact && compactNavigation.destination == CompactSettingsDestination.MORE -> 101
+                else -> selectedTab
+            }
             val tabContainer = tabViewCache.getOrPut(cacheKey) {
                 LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
@@ -529,25 +536,27 @@ class ControlCenterDialog(
                 }.also { container ->
                     if (selectedTab == 1) extensionsAnchorView = null
                     val invalidateAndRefresh = { render(0, true) }
-                    if (compact && compactHome) {
+                    if (compact && compactNavigation.destination == CompactSettingsDestination.HOME) {
                         container.addView(compactHomeView { tabIdx, moreFlag ->
                             selectedTab = tabIdx
-                            compactMore = moreFlag
-                            compactHome = false
+                            if (moreFlag) {
+                                compactNavigation.openMore()
+                            } else {
+                                compactNavigation.openCategory()
+                            }
                             bodyScroll.scrollTo(0, 0)
                             render(1, false)
                         })
                     } else if (compact) {
                         container.addView(compactBackRow {
-                            compactHome = true
-                            compactMore = false
+                            compactNavigation.back()
                             bodyScroll.scrollTo(0, 0)
                             render(-1, false)
                         })
-                        if (compactMore) {
+                        if (compactNavigation.destination == CompactSettingsDestination.MORE) {
                             container.addView(compactMoreView { tabIdx ->
                                 selectedTab = tabIdx
-                                compactMore = false
+                                compactNavigation.openCategory()
                                 bodyScroll.scrollTo(0, 0)
                                 render(1, false)
                             })
