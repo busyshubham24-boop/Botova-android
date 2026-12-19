@@ -233,7 +233,12 @@ class DevToolsSheet(
     }
 
     private fun applyHeight() {
-        val parentHeight = (root.parent as? View)?.height?.takeIf { it > 0 }
+        val host = root.parent as? View
+        // devToolsHost wraps this sheet, so its own height is only the current sheet height.
+        // Measure the next ancestor (the browser's root layout) to let Small/Half/Full resize
+        // in both directions instead of accidentally clamping to the current height.
+        val parentHeight = (host?.parent as? View)?.height?.takeIf { it > 0 }
+            ?: host?.height?.takeIf { it > 0 }
             ?: context.resources.displayMetrics.heightPixels
         val h = DevToolsLayoutPolicy.resolveHeight(
             parentHeightPx = parentHeight,
