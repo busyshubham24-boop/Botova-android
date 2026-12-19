@@ -223,6 +223,10 @@ def main():
           f"animkit_calls={sum(calls.values())} unguarded={len(unguarded)} balance_errors={len(balance_errors)} "
           f"todos={len(todos)} hardcoded_colors={total_hard}")
     print("report:", os.path.relpath(REPORT, ROOT))
+    if total_hard:
+        print("ERROR: runtime UI-pack bypass colors must use UiKit palette tokens.")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
