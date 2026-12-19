@@ -234,7 +234,7 @@ class HomeScreenManager(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#38080A10"))
+            setBackgroundColor(UiKit.WALLPAPER_OVERLAY_DARK)
         }
         homeCanvas = HomeCanvasLayout(context).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -431,7 +431,7 @@ class HomeScreenManager(
             } else {
                 // Instant zero-decode base color on Frame 1; decode JPEG off main thread in RGB_565
                 homeWallpaper.setImageDrawable(null)
-                homeWallpaper.setBackgroundColor(if (wp.isLightWallpaper) Color.parseColor("#ECEFF5") else UiKit.BG_BASE)
+                homeWallpaper.setBackgroundColor(if (wp.isLightWallpaper) UiKit.WALLPAPER_LIGHT_SURFACE else UiKit.BG_BASE)
                 wallpaperExecutor.execute {
                     val decoded = try {
                         val opts = BitmapFactory.Options().apply {
@@ -461,9 +461,9 @@ class HomeScreenManager(
         val isLightWp = wp.isLightWallpaper && wp != WallpaperOption.CUSTOM
         homeScrim.setBackgroundColor(
             when {
-                isLightWp -> Color.parseColor("#18FFFFFF")
-                wp == WallpaperOption.CUSTOM -> Color.parseColor("#66090B10")
-                else -> Color.parseColor("#38080A10")
+                isLightWp -> UiKit.WALLPAPER_OVERLAY_LIGHT
+                wp == WallpaperOption.CUSTOM -> UiKit.WALLPAPER_OVERLAY_CUSTOM
+                else -> UiKit.WALLPAPER_OVERLAY_DARK
             }
         )
 
@@ -477,7 +477,7 @@ class HomeScreenManager(
 
         val accent = app.prefs.accent.hex
         val soft = app.prefs.accent.softHex
-        val textOnWp = if (isLightWp) Color.parseColor("#141821") else Color.parseColor("#F1F4FA")
+        val textOnWp = if (isLightWp) UiKit.WALLPAPER_TEXT_ON_LIGHT else UiKit.WALLPAPER_TEXT_ON_DARK
         var animIdx = 0
 
         // Private session subtle indicator (no Botova branding)
@@ -1582,7 +1582,7 @@ class HomeScreenManager(
             )
         })
         body.addView(UiKit.spacer(context, 6))
-        body.addView(UiKit.pillButton(context, "Reset layout", Color.parseColor("#20E11D48"), UiKit.COLOR_DANGER) {
+        body.addView(UiKit.pillButton(context, "Reset layout", UiKit.DANGER_FAINT, UiKit.COLOR_DANGER) {
             app.prefs.resetAllLayoutPositions()
             app.prefs.syncCurrentToActiveProfile()
             refresh(forceRebuild = true)
