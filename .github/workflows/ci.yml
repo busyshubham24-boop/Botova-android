@@ -42,6 +42,9 @@ jobs:
         with:
           cache-provider: basic
 
+      - name: Run static UI audit
+        run: python3 tools/ui_audit.py
+
       - name: Run unit tests and assemble debug APK
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
 
