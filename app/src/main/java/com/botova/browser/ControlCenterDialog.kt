@@ -217,7 +217,7 @@ class ControlCenterDialog(
         val hostH = overlayHost.height.takeIf { it > 0 } ?: dm.heightPixels
 
         val scrim = View(context).apply {
-            setBackgroundColor(Color.parseColor("#7A06080D"))
+            setBackgroundColor(UiKit.SCRIM_MODAL)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -502,7 +502,7 @@ class ControlCenterDialog(
             )
             declutterBtn.background = UiKit.roundedBg(
                 context,
-                if (isCustomizeRemoveMode) Color.parseColor("#24E11D48") else UiKit.BG_CARD,
+                if (isCustomizeRemoveMode) UiKit.DANGER_SOFT else UiKit.BG_CARD,
                 9,
                 if (isCustomizeRemoveMode) UiKit.COLOR_DANGER else UiKit.BORDER_LIGHT
             )
@@ -2365,7 +2365,7 @@ class ControlCenterDialog(
             })
             if (profiles.size > 1) {
                 actionsRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
-                actionsRow.addView(UiKit.pillButton(context, "Delete", Color.parseColor("#20E11D48"), UiKit.COLOR_DANGER) {
+                actionsRow.addView(UiKit.pillButton(context, "Delete", UiKit.DANGER_FAINT, UiKit.COLOR_DANGER) {
                     app.prefs.deleteUiProfile(prof.id)
                     onThemeOrLayoutChanged()
                     refresh()
@@ -2632,7 +2632,7 @@ class ControlCenterDialog(
                 card.addView(UiKit.pillButton(
                     context,
                     if (enabled) "Disable" else "Enable",
-                    if (enabled) Color.parseColor("#24E11D48") else soft,
+                    if (enabled) UiKit.DANGER_SOFT else soft,
                     if (enabled) UiKit.COLOR_DANGER else accent
                 ) {
                     val ctrl = app.geckoRuntime.webExtensionController
@@ -3090,7 +3090,7 @@ class ControlCenterDialog(
         })
         if (allCount > 0) {
             actionRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
-            actionRow.addView(UiKit.pillButton(context, "Clear", Color.parseColor("#20E11D48"), UiKit.COLOR_DANGER) {
+            actionRow.addView(UiKit.pillButton(context, "Clear", UiKit.DANGER_FAINT, UiKit.COLOR_DANGER) {
                 UiKit.showModalDialog(
                     context = context,
                     title = "Clear all passwords?",
