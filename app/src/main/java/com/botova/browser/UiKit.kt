@@ -151,6 +151,27 @@ object UiKit {
     val COLOR_DANGER: Int get() = tone("danger")
     val COLOR_WARN: Int get() = tone("warn")
     val ON_ACCENT: Int get() = tone("onAccent")
+    val SCRIM: Int get() = tone("scrim")
+    val SCRIM_STRONG: Int get() = tone("scrimStrong")
+    val SCRIM_MODAL: Int get() = tone("scrimModal")
+    val DANGER_SOFT: Int get() = tone("dangerSoft")
+    val DANGER_FAINT: Int get() = tone("dangerFaint")
+    val DANGER_SUBTLE: Int get() = tone("dangerSubtle")
+    val SUCCESS_SOFT: Int get() = tone("successSoft")
+    val WALLPAPER_LIGHT_SURFACE: Int get() = tone("wallpaperLightSurface")
+    val WALLPAPER_OVERLAY_LIGHT: Int get() = tone("wallpaperOverlayLight")
+    val WALLPAPER_OVERLAY_DARK: Int get() = tone("wallpaperOverlayDark")
+    val WALLPAPER_OVERLAY_CUSTOM: Int get() = tone("wallpaperOverlayCustom")
+    val WALLPAPER_TEXT_ON_LIGHT: Int get() = tone("wallpaperTextOnLight")
+    val WALLPAPER_TEXT_ON_DARK: Int get() = tone("wallpaperTextOnDark")
+    val TAB_BADGE_BACKGROUND: Int get() = tone("tabBadgeBackground")
+    val TERMINAL_BACKGROUND: Int get() = tone("terminalBackground")
+    val TERMINAL_MUTED: Int get() = tone("terminalMuted")
+    val TERMINAL_ERROR: Int get() = tone("terminalError")
+    val TERMINAL_WARN: Int get() = tone("terminalWarn")
+    val TERMINAL_SUCCESS: Int get() = tone("terminalSuccess")
+    val TERMINAL_OUTPUT: Int get() = tone("terminalOutput")
+    val SWITCH_OFF_TRACK: Int get() = tone("switchOffTrack")
 
     private var cachedFont: Typeface? = null
     private var cachedFontBold: Typeface? = null
@@ -404,7 +425,7 @@ object UiKit {
             })
         }
 
-        val offTrack = if (isLightMode) Color.parseColor("#CBD5E1") else Color.parseColor("#334155")
+        val offTrack = SWITCH_OFF_TRACK
         val sw = Switch(context).apply {
             isChecked = checked
             thumbDrawable?.setTint(if (checked) accentColor else TEXT_SECONDARY)

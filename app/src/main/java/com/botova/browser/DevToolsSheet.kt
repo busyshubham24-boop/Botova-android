@@ -9,6 +9,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -232,17 +233,36 @@ class DevToolsSheet(
     }
 
     private fun applyHeight() {
-        val parentH = (root.parent as? View)?.height?.takeIf { it > 0 }
+        val host = root.parent as? View
+        // devToolsHost wraps this sheet, so its own height is only the current sheet height.
+        // Measure the next ancestor (the browser's root layout) to let Small/Half/Full resize
+        // in both directions instead of accidentally clamping to the current height.
+        val parentHeight = (host?.parent as? View)?.height?.takeIf { it > 0 }
+            ?: host?.height?.takeIf { it > 0 }
             ?: context.resources.displayMetrics.heightPixels
-        val safeMax = (parentH - UiKit.dp(context, 130)).coerceAtLeast(UiKit.dp(context, 220))
-        val h = when (heightMode) {
-            0 -> (parentH * 0.30f).toInt().coerceIn(UiKit.dp(context, 210), safeMax)
-            1 -> (parentH * 0.46f).toInt().coerceIn(UiKit.dp(context, 260), safeMax)
-            else -> (parentH * 0.68f).toInt().coerceIn(UiKit.dp(context, 320), safeMax)
+        val h = DevToolsLayoutPolicy.resolveHeight(
+            parentHeightPx = parentHeight,
+            heightMode = heightMode,
+            reservedSpacePx = UiKit.dp(context, 130),
+            smallMinPx = UiKit.dp(context, 210),
+            halfMinPx = UiKit.dp(context, 260),
+            fullMinPx = UiKit.dp(context, 320)
+        )
+
+        // Keep the LayoutParams type created by the actual parent. This view is hosted
+        // in a FrameLayout; assigning LinearLayout.LayoutParams here crashes on measure.
+        val params = root.layoutParams ?: when (root.parent) {
+            is android.widget.FrameLayout ->
+                android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
+            is LinearLayout ->
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
+            else -> ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
         }
-        root.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h).apply {
-            setMargins(UiKit.dp(context, 6), UiKit.dp(context, 4), UiKit.dp(context, 6), UiKit.dp(context, 4))
+        params.height = h
+        if (params is ViewGroup.MarginLayoutParams) {
+            params.setMargins(UiKit.dp(context, 6), UiKit.dp(context, 4), UiKit.dp(context, 6), UiKit.dp(context, 4))
         }
+        root.layoutParams = params
         root.requestLayout()
     }
 
@@ -907,7 +927,8 @@ class DevToolsSheet(
         val scroll = ScrollView(context).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             isVerticalScrollBarEnabled = false
-            setBackgroundColor(Color.parseColor("#05070B"))
+            clipToPadding = false
+            setBackgroundColor(UiKit.TERMINAL_BACKGROUND)
         }
         val out = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -922,7 +943,12 @@ class DevToolsSheet(
         val inputRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 6), UiKit.dp(context, 10), UiKit.dp(context, 8))
+            minimumHeight = UiKit.dp(context, 48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 6), UiKit.dp(context, 10), UiKit.dp(context, 10))
             setBackgroundColor(UiKit.BG_BASE)
         }
         inputRow.addView(UiKit.label(context, "$", 13f, accent, bold = true).apply {
@@ -995,7 +1021,7 @@ class DevToolsSheet(
         out.removeAllViews()
         out.addView(TextView(context).apply {
             text = "Botova Terminal · JS in page context · type help"
-            setTextColor(Color.parseColor("#64748B"))
+            setTextColor(UiKit.TERMINAL_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.MONOSPACE
             setPadding(0, 0, 0, UiKit.dp(context, 6))
@@ -1005,11 +1031,11 @@ class DevToolsSheet(
         var lineIdx = 0
         items.takeLast(120).forEach { entry ->
             val col = when (entry.level) {
-                "error" -> Color.parseColor("#FB7185")
-                "warn" -> Color.parseColor("#FBBF24")
-                "result" -> Color.parseColor("#4ADE80")
+                "error" -> UiKit.TERMINAL_ERROR
+                "warn" -> UiKit.TERMINAL_WARN
+                "result" -> UiKit.TERMINAL_SUCCESS
                 "input" -> accent
-                else -> Color.parseColor("#CBD5E1")
+                else -> UiKit.TERMINAL_OUTPUT
             }
             val text = if (entry.level == "input") entry.text else "[${entry.level}] ${entry.text}"
             val line = TextView(context).apply {
@@ -1026,7 +1052,7 @@ class DevToolsSheet(
         terminalLocal.forEach { (level, text) ->
             val line = TextView(context).apply {
                 this.text = text
-                setTextColor(if (level == "error") Color.parseColor("#FB7185") else Color.parseColor("#CBD5E1"))
+                setTextColor(if (level == "error") UiKit.TERMINAL_ERROR else UiKit.TERMINAL_OUTPUT)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 typeface = Typeface.MONOSPACE
                 setPadding(0, UiKit.dp(context, 2), 0, UiKit.dp(context, 2))

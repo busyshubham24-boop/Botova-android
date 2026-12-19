@@ -814,12 +814,12 @@ class PrefsManager(private val appContext: Context) {
 
     /** Compact 4-button Browser Menu (v3). */
     var compactMenu: Boolean
-        get() = prefs.getBoolean("compact_menu_v3", true)
+        get() = prefs.getBoolean("compact_menu_v3", false)
         set(v) = prefs.edit().putBoolean("compact_menu_v3", v).apply()
 
     /** Compact 4-button Settings launcher (v3). */
     var compactSettings: Boolean
-        get() = prefs.getBoolean("compact_settings_v3", true)
+        get() = prefs.getBoolean("compact_settings_v3", false)
         set(v) = prefs.edit().putBoolean("compact_settings_v3", v).apply()
 
     fun activeUiThemeSpec(): UiThemeSpec {
@@ -849,6 +849,7 @@ class PrefsManager(private val appContext: Context) {
     fun resetUiThemeSpec() {
         uiThemeSpecId = UiThemeSpec.ID_CLASSIC
         uiThemeSpecJson = ""
+        applyUiThemeLayout(UiThemeSpec.CLASSIC)
     }
 
     private fun applyUiThemeLayout(spec: UiThemeSpec) {

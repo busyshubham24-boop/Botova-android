@@ -270,7 +270,7 @@ class VisualSearchDialog(
                 if (idx == 0) UiKit.COLOR_SUCCESS else accent,
                 bold = true
             ).apply {
-                background = UiKit.roundedBg(context, if (idx == 0) Color.parseColor("#2010B981") else soft, 7)
+                background = UiKit.roundedBg(context, if (idx == 0) UiKit.SUCCESS_SOFT else soft, 7)
                 setPadding(UiKit.dp(context, 7), UiKit.dp(context, 3), UiKit.dp(context, 7), UiKit.dp(context, 3))
             }
             row.addView(col)

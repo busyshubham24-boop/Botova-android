@@ -115,7 +115,14 @@ def main():
             balance_errors.append((f, bal))
         for fn in anim_funcs:
             calls[fn] += len(re.findall(r"\b" + re.escape(fn) + r"\s*\(", text))
-        hardcoded_colors[f] = len(re.findall(r"Color\.parseColor\(", text))
+        color_scan_text = text
+        if f == "PrefsManager.kt":
+            # AccentOption values are intentional user-selectable accent swatches,
+            # not active view colors that bypass the runtime UI pack.
+            swatches = re.search(r"enum class AccentOption\b[\s\S]*?\n\}", text)
+            if swatches:
+                color_scan_text = text[:swatches.start()] + text[swatches.end():]
+        hardcoded_colors[f] = len(re.findall(r"Color\.parseColor\(", color_scan_text))
         for idx, line in enumerate(lines, 1):
             if "TODO" in line or "FIXME" in line or "XXX" in line:
                 todos.append((f, idx, line.strip()[:110]))
@@ -197,7 +204,8 @@ def main():
     for f, idx, line in todos:
         out.append(f"  - `{f}:{idx}` — {line}")
     total_hard = sum(hardcoded_colors.values())
-    out.append(f"- Hard-coded `Color.parseColor(...)` calls (these bypass UI pack colors): **{total_hard}**")
+    out.append(f"- UI-pack-bypassing `Color.parseColor(...)` calls: **{total_hard}**")
+    out.append("- Intentional AccentOption color swatches in PrefsManager.kt are excluded; they are explicit user-selectable presets.")
     for f, n in hardcoded_colors.most_common():
         if n:
             out.append(f"  - `{f}`: {n}")
@@ -215,6 +223,10 @@ def main():
           f"animkit_calls={sum(calls.values())} unguarded={len(unguarded)} balance_errors={len(balance_errors)} "
           f"todos={len(todos)} hardcoded_colors={total_hard}")
     print("report:", os.path.relpath(REPORT, ROOT))
+    if total_hard:
+        print("ERROR: runtime UI-pack bypass colors must use UiKit palette tokens.")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

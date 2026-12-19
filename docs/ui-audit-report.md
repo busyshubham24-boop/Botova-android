@@ -63,18 +63,12 @@ None.
 
 ## 4. Static error checks
 
-- Kotlin files scanned: **39**
+- Kotlin files scanned: **41**
 - Bracket-balance failures: **0**
 - `TODO`/`FIXME`/`XXX` markers: **0**
-- Hard-coded `Color.parseColor(...)` calls (these bypass UI pack colors): **47**
-  - `PrefsManager.kt`: 16
-  - `DevToolsSheet.kt`: 8
-  - `HomeScreenManager.kt`: 8
-  - `BrowserMenuDialog.kt`: 5
-  - `ControlCenterDialog.kt`: 5
-  - `TabSwitcherDialog.kt`: 2
-  - `UiKit.kt`: 2
-  - `VisualSearchDialog.kt`: 1
+- UI-pack-bypassing `Color.parseColor(...)` calls: **0**
+- Fixed `AccentOption` swatches in `PrefsManager.kt` remain intentional user-selectable accent presets and are not counted as active-view color bypasses.
+- Custom UI packs include semantic tokens for scrims, danger/success surfaces, wallpaper overlays, tab badges, terminal output, and switch tracks.
 
 ## 5. Limits
 

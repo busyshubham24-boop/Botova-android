@@ -11,6 +11,13 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 - **Press Animation on Every Click Target**: All 102 `setOnClickListener` sites now have press feedback (`AnimKit.animateTap` or `animateSelectionPop`). Static audit: 100% coverage, 0 raw listeners.
 - **Compact 4-button Settings and Menu**: Settings opens with 4 category buttons (Privacy, Design, Library, More). Tap one and its options pop out, with a back row to return. The Browser Menu opens with 4 buttons (Navigate, Privacy, Library, Tools). Tap one and its option panel pops out. Classic 6-tab Settings and the full menu stay available.
 
+### Fixed
+- **DevTools sizing crash**: preserve the host-created layout-parameter subtype and clamp sheet height safely on small windows.
+- **DevTools Terminal layout**: reserve a visible input row with an explicit minimum height while the output scroll view takes remaining space.
+- **Compact Settings navigation**: Back returns from More categories to the More panel before returning to the category launcher.
+- **Classic first-run layout**: new installs and UI-pack resets now use the full Classic menu and Settings layout.
+- **Runtime UI pack colors**: replace fixed screen colors with editable semantic palette tokens across DevTools, menus, Settings, wallpaper overlays, tab badges, and selection states.
+
 ## [V2.1] - 2026-12-12
 
 **Release**: `v2.1` · **Version**: `2.1` (`versionCode = 4`) · **Target SDK**: `36` (Android 16) · **Asset**: `Botova-2.1-arm64.apk`

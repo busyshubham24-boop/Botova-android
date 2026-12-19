@@ -125,7 +125,7 @@ class BrowserMenuDialog(
             setPadding(margin16, initialSafeTop, margin16, initialSafeBottom)
             clipToPadding = false
             clipChildren = false
-            setBackgroundColor(if (isBrowsingPage) Color.parseColor("#3D06080D") else Color.parseColor("#5C06080D"))
+            setBackgroundColor(if (isBrowsingPage) UiKit.SCRIM else UiKit.SCRIM_STRONG)
             setOnClickListener {
                 AnimKit.animateDrawerExit(getChildAt(0), fromRight) { dialog.dismiss() }
             }
@@ -1220,7 +1220,7 @@ class BrowserMenuDialog(
             setPadding(margin16, getStatusBarHeight() + UiKit.dp(context, 16), margin16, getNavBarHeight() + UiKit.dp(context, 16))
             clipToPadding = false
             clipChildren = false
-            setBackgroundColor(if (isBrowsingPage) Color.parseColor("#3D06080D") else Color.parseColor("#5C06080D"))
+            setBackgroundColor(if (isBrowsingPage) UiKit.SCRIM else UiKit.SCRIM_STRONG)
         }
 
         val drawer = LinearLayout(context).apply {
@@ -1608,7 +1608,7 @@ class BrowserMenuDialog(
     private fun removeChip(onRemove: () -> Unit): ImageView {
         return ImageView(context).apply {
             setImageDrawable(UiKit.iconDrawable("close", UiKit.COLOR_DANGER))
-            background = UiKit.roundedBg(context, Color.parseColor("#1FE11D48"), 10)
+            background = UiKit.roundedBg(context, UiKit.DANGER_SUBTLE, 10)
             setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
             layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 22), UiKit.dp(context, 22)).apply {
                 marginStart = UiKit.dp(context, 6)

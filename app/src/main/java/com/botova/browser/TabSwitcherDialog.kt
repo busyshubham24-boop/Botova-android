@@ -498,7 +498,7 @@ class TabSwitcherDialog(
                     val domainPill = UiKit.label(context, host, 9.5f, Color.WHITE, bold = true).apply {
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
-                        background = UiKit.roundedBg(context, Color.parseColor("#B80D0F14"), 7)
+                        background = UiKit.roundedBg(context, UiKit.TAB_BADGE_BACKGROUND, 7)
                         setPadding(UiKit.dp(context, 7), UiKit.dp(context, 2), UiKit.dp(context, 7), UiKit.dp(context, 2))
                         layoutParams = FrameLayout.LayoutParams(
                             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -528,7 +528,7 @@ class TabSwitcherDialog(
                 }
                 previewFrame.addView(bgIv)
                 val scrim = View(context).apply {
-                    setBackgroundColor(Color.parseColor("#3A090B10"))
+                    setBackgroundColor(UiKit.SCRIM)
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT
