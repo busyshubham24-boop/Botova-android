@@ -500,7 +500,7 @@ class DevToolsSheet(
                 val selected = consoleFilter == key
                 qRow.addView(UiKit.pillButton(
                     context, label,
-                    if (selected) app.prefs.a else UiKit.BG_CARD,
+                    if (selected) app.prefs.accent.softHex else UiKit.BG_CARD,
                     if (selected) accent else UiKit.TEXT_SECONDARY,
                     if (selected) accent else UiKit.BORDER_LIGHT
                 ) {
