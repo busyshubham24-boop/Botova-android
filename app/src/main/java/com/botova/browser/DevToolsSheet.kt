@@ -32,6 +32,7 @@ class DevToolsSheet(
     private var activeTab = 0
     private var previousTab = 0
     private var netFilter = "all"
+    private var consoleFilter = "all"
     private var inspectorOn = false
     private var heightMode = 1 // 0=Small, 1=Half, 2=Full
     private var expandedNetUrl: String? = null
@@ -495,6 +496,24 @@ class DevToolsSheet(
     private fun buildConsoleTab() {
         val accent = app.prefs.accent.hex
         contentHost.addView(scrollableActionBar { qRow ->
+            listOf("all" to "All", "error" to "Errors", "warn" to "Warnings", "result" to "Results", "input" to "Inputs").forEach { (key, label) ->
+                val selected = consoleFilter == key
+                qRow.addView(UiKit.pillButton(
+                    context, label,
+                    if (selected) soft else UiKit.BG_CARD,
+                    if (selected) accent else UiKit.TEXT_SECONDARY,
+                    if (selected) accent else UiKit.BORDER_LIGHT
+                ) {
+                    consoleFilter = key
+                    renderConsoleItems()
+                })
+                qRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 5), 1) })
+            }
+            qRow.addView(UiKit.pillButton(context, "Clear", UiKit.BG_CARD, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
+                app.shieldBridge.clearLogs()
+            })
+        })
+        contentHost.addView(scrollableActionBar { qRow ->
             listOf("document.cookie", "location.href", "Object.keys(localStorage)", "document.forms.length").forEach { snippet ->
                 qRow.addView(UiKit.pillButton(context, snippet, UiKit.BG_CARD, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
                     app.shieldBridge.evalJs(snippet)
@@ -543,9 +562,11 @@ class DevToolsSheet(
 
     private fun renderConsoleItems() {
         logListContainer.removeAllViews()
-        val items = synchronized(app.shieldBridge.consoleLogs) { app.shieldBridge.consoleLogs.toList() }
+        val allItems = synchronized(app.shieldBridge.consoleLogs) { app.shieldBridge.consoleLogs.toList() }
+        val items = if (consoleFilter == "all") allItems else allItems.filter { it.level == consoleFilter }
         if (items.isEmpty()) {
-            logListContainer.addView(UiKit.label(context, "No console output yet.", 12f, UiKit.TEXT_MUTED))
+            val message = if (allItems.isEmpty()) "No console output yet." else "No ${consoleFilter} entries."
+            logListContainer.addView(UiKit.label(context, message, 12f, UiKit.TEXT_MUTED))
             return
         }
         items.takeLast(90).forEach { entry ->
