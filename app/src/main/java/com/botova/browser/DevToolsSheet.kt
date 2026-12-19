@@ -509,9 +509,6 @@ class DevToolsSheet(
                 })
                 qRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 5), 1) })
             }
-            qRow.addView(UiKit.pillButton(context, "Clear", UiKit.BG_CARD, UiKit.TEXT_SECONDARY, UiKit.BORDER_LIGHT) {
-                app.shieldBridge.clearLogs()
-            })
         })
         contentHost.addView(scrollableActionBar { qRow ->
             listOf("document.cookie", "location.href", "Object.keys(localStorage)", "document.forms.length").forEach { snippet ->
@@ -565,7 +562,16 @@ class DevToolsSheet(
         val allItems = synchronized(app.shieldBridge.consoleLogs) { app.shieldBridge.consoleLogs.toList() }
         val items = if (consoleFilter == "all") allItems else allItems.filter { it.level == consoleFilter }
         if (items.isEmpty()) {
-            val message = if (allItems.isEmpty()) "No console output yet." else "No ${consoleFilter} entries."
+            val message = when {
+                allItems.isEmpty() -> "No console output yet."
+                else -> when (consoleFilter) {
+                    "error" -> "No errors yet."
+                    "warn" -> "No warnings yet."
+                    "result" -> "No results yet."
+                    "input" -> "No inputs yet."
+                    else -> "No console output yet."
+                }
+            }
             logListContainer.addView(UiKit.label(context, message, 12f, UiKit.TEXT_MUTED))
             return
         }
