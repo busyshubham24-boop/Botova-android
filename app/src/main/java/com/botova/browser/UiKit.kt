@@ -44,6 +44,11 @@ object UiKit {
     var currentIconTheme: IconTheme = IconTheme.LINE
         private set
 
+    // Active runtime UI pack. Colors, corners, spacing, text size and layout come from here.
+    @Volatile
+    var themeSpec: UiThemeSpec = UiThemeSpec.CLASSIC
+        private set
+
     // Lightweight downsampled thumbnail cache (~2 MB max) to keep Settings 60-120fps
     private val thumbCache = object : LruCache<String, Bitmap>(16) {
         override fun entryRemoved(evicted: Boolean, key: String?, oldValue: Bitmap?, newValue: Bitmap?) {
@@ -52,6 +57,7 @@ object UiKit {
     }
 
     fun syncTheme(context: Context, prefs: PrefsManager) {
+        themeSpec = prefs.activeUiThemeSpec()
         isLightMode = prefs.isEffectiveLightMode(context)
         densityScale = prefs.uiDensity.scale
         showDescriptions = prefs.showDescriptions
@@ -127,23 +133,24 @@ object UiKit {
         thumbCache.evictAll()
     }
 
-    // Obsidian Design System palette (refined graphite dark & crisp matte light)
-    val BG_BASE: Int get() = if (isLightMode) Color.parseColor("#F4F5F8") else Color.parseColor("#0A0C10")
-    val BG_BAR: Int get() = if (isLightMode) Color.parseColor("#FFFFFF") else Color.parseColor("#0F1218")
-    val BG_PILL: Int get() = if (isLightMode) Color.parseColor("#ECEFF5") else Color.parseColor("#171B24")
-    val BG_SURFACE: Int get() = if (isLightMode) Color.parseColor("#FFFFFF") else Color.parseColor("#12151D")
-    val BG_SURFACE_TRANSLUCENT: Int get() = if (isLightMode) Color.parseColor("#DEFFFFFF") else Color.parseColor("#D812151D")
-    val BG_CARD: Int get() = if (isLightMode) Color.parseColor("#F5F7FB") else Color.parseColor("#181C26")
-    val BG_GLASS: Int get() = if (isLightMode) Color.parseColor("#E0F8F9FC") else Color.parseColor("#DC11141C")
-    val BORDER_SUBTLE: Int get() = if (isLightMode) Color.parseColor("#140F172A") else Color.parseColor("#18FFFFFF")
-    val BORDER_LIGHT: Int get() = if (isLightMode) Color.parseColor("#0D0F172A") else Color.parseColor("#0FFFFFFF")
-    val TEXT_PRIMARY: Int get() = if (isLightMode) Color.parseColor("#101521") else Color.parseColor("#F0F3F9")
-    val TEXT_SECONDARY: Int get() = if (isLightMode) Color.parseColor("#4E586B") else Color.parseColor("#8F98AB")
-    val TEXT_MUTED: Int get() = if (isLightMode) Color.parseColor("#7C869A") else Color.parseColor("#616A7E")
-    val COLOR_SUCCESS: Int get() = if (isLightMode) Color.parseColor("#059669") else Color.parseColor("#34D399")
-    val COLOR_DANGER: Int get() = if (isLightMode) Color.parseColor("#DC2626") else Color.parseColor("#F43F5E")
-    val COLOR_WARN: Int get() = if (isLightMode) Color.parseColor("#D97706") else Color.parseColor("#F59E0B")
-    val ON_ACCENT: Int get() = Color.parseColor("#FFFFFF")
+    // Obsidian Design System palette, resolved from the active runtime UI pack.
+    private fun tone(token: String): Int = themeSpec.color(token, isLightMode)
+    val BG_BASE: Int get() = tone("base")
+    val BG_BAR: Int get() = tone("bar")
+    val BG_PILL: Int get() = tone("pill")
+    val BG_SURFACE: Int get() = tone("surface")
+    val BG_SURFACE_TRANSLUCENT: Int get() = tone("surfaceTranslucent")
+    val BG_CARD: Int get() = tone("card")
+    val BG_GLASS: Int get() = tone("glass")
+    val BORDER_SUBTLE: Int get() = tone("borderSubtle")
+    val BORDER_LIGHT: Int get() = tone("borderLight")
+    val TEXT_PRIMARY: Int get() = tone("textPrimary")
+    val TEXT_SECONDARY: Int get() = tone("textSecondary")
+    val TEXT_MUTED: Int get() = tone("textMuted")
+    val COLOR_SUCCESS: Int get() = tone("success")
+    val COLOR_DANGER: Int get() = tone("danger")
+    val COLOR_WARN: Int get() = tone("warn")
+    val ON_ACCENT: Int get() = tone("onAccent")
 
     private var cachedFont: Typeface? = null
     private var cachedFontBold: Typeface? = null
@@ -187,9 +194,9 @@ object UiKit {
         ).roundToInt()
     }
 
-    /** Density-scaled dp for Compact / Comfortable / Spacious layout */
+    /** Density-scaled dp for Compact / Comfortable / Spacious layout, plus UI pack density. */
     fun sdp(context: Context, value: Int): Int {
-        val scaled = (value * densityScale).coerceAtLeast(1f)
+        val scaled = (value * densityScale * themeSpec.densityScale).coerceAtLeast(1f)
         return TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
             scaled,
@@ -214,7 +221,8 @@ object UiKit {
     ): GradientDrawable {
         return GradientDrawable().apply {
             setColor(fillColor)
-            cornerRadius = dp(context, radiusDp).toFloat()
+            val scaledRadius = (radiusDp * themeSpec.radiusScale).roundToInt().coerceAtLeast(0)
+            cornerRadius = dp(context, scaledRadius).toFloat()
             if (strokeColor != Color.TRANSPARENT) {
                 setStroke(dp(context, strokeDp), strokeColor)
             }
@@ -230,7 +238,7 @@ object UiKit {
     ): TextView {
         return TextView(context).apply {
             this.text = text
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, (sizeSp * themeSpec.textScale).coerceAtLeast(6f))
             setTextColor(color)
             letterSpacing = 0.005f
             setLineSpacing(0f, 1.10f)
@@ -416,7 +424,7 @@ object UiKit {
 
         row.addView(textCol)
         row.addView(sw)
-        row.setOnClickListener { sw.toggle() }
+        row.setOnClickListener { AnimKit.animateTap(sw) { sw.toggle() } }
         return row
     }
 

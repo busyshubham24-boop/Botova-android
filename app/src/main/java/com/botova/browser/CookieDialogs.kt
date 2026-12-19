@@ -102,7 +102,7 @@ object CookieDialogs {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(UiKit.dp(context, 13), UiKit.dp(context, 11), UiKit.dp(context, 13), UiKit.dp(context, 11))
-                setOnClickListener { onClick() }
+                setOnClickListener { AnimKit.animateTap(this) { onClick() } }
             }
             row.addView(
                 UiKit.label(

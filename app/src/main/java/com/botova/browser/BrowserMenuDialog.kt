@@ -86,6 +86,10 @@ class BrowserMenuDialog(
 
     fun show() {
         UiKit.syncTheme(context, app.prefs)
+        if (app.prefs.compactMenu) {
+            showCompact()
+            return
+        }
         val dialog = Dialog(context, R.style.BotovaDrawerDialog)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -383,11 +387,13 @@ class BrowserMenuDialog(
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { bottomMargin = UiKit.dp(context, 6) }
                     setOnClickListener {
-                        if (!isCurrent) {
-                            app.prefs.moveMenuItem(entry.key, secId)
-                            moveDialog?.dismiss()
-                            renderBody()
-                            SlideNotice.show(context, "Moved ${entry.label} to $secTitle", "check")
+                        AnimKit.animateTap(this) {
+                            if (!isCurrent) {
+                                app.prefs.moveMenuItem(entry.key, secId)
+                                moveDialog?.dismiss()
+                                renderBody()
+                                SlideNotice.show(context, "Moved ${entry.label} to $secTitle", "check")
+                            }
                         }
                     }
                     addView(UiKit.label(context, secTitle, 12.5f, if (isCurrent) accent else UiKit.TEXT_PRIMARY, bold = true).apply {
@@ -419,7 +425,7 @@ class BrowserMenuDialog(
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(UiKit.dp(context, 6), UiKit.dp(context, 2), UiKit.dp(context, 6), UiKit.dp(context, 5))
-                setOnClickListener { showRenameSectionDialog(sectionId) }
+                setOnClickListener { AnimKit.animateTap(this) { showRenameSectionDialog(sectionId) } }
                 setOnLongClickListener {
                     showRenameSectionDialog(sectionId)
                     true
@@ -953,9 +959,11 @@ class BrowserMenuDialog(
                 addView(UiKit.label(context, "Reset", 10.5f, accent, bold = true).apply {
                     setPadding(UiKit.dp(context, 8), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
                     setOnClickListener {
-                        app.prefs.resetMenuLayout()
-                        renderBody()
-                        SlideNotice.show(context, "Menu layout reset", "restore")
+                        AnimKit.animateTap(this) {
+                            app.prefs.resetMenuLayout()
+                            renderBody()
+                            SlideNotice.show(context, "Menu layout reset", "restore")
+                        }
                     }
                 })
             }
@@ -1184,6 +1192,289 @@ class BrowserMenuDialog(
             drawer.post { clampDrawerToSafeBounds() }
             AnimKit.animateDrawerEntry(drawer, fromRight)
         }
+    }
+
+    /**
+     * Compact 4-button menu (v3): Navigate, Privacy, Library, Tools.
+     * Tapping a button pops out its options panel beneath the button row.
+     */
+    private fun showCompact() {
+        val dialog = Dialog(context, R.style.BotovaDrawerDialog)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val fromRight = app.prefs.menuSide == MenuSide.RIGHT
+        val accent = app.prefs.accent.hex
+        val soft = app.prefs.accent.softHex
+        val isBrowsingPage = activeTab != null && !activeTab.isHome
+        val hasUrl = activeTab != null && activeTab.url.startsWith("http")
+        val isBookmarked = hasUrl && app.prefs.isBookmarked(activeTab.url)
+        val dm = context.resources.displayMetrics
+        val margin16 = UiKit.dp(context, 16)
+        val drawerWidth = (dm.widthPixels - margin16 * 2)
+            .coerceAtMost(UiKit.dp(context, 420))
+            .coerceAtLeast(UiKit.dp(context, 240))
+
+        val scrim = FrameLayout(context).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setPadding(margin16, getStatusBarHeight() + UiKit.dp(context, 16), margin16, getNavBarHeight() + UiKit.dp(context, 16))
+            clipToPadding = false
+            clipChildren = false
+            setBackgroundColor(if (isBrowsingPage) Color.parseColor("#3D06080D") else Color.parseColor("#5C06080D"))
+        }
+
+        val drawer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiKit.roundedBg(
+                context,
+                if (isBrowsingPage) UiKit.BG_SURFACE_TRANSLUCENT else UiKit.BG_SURFACE,
+                18,
+                UiKit.BORDER_SUBTLE,
+                1
+            )
+            elevation = UiKit.dp(context, 12).toFloat()
+            setPadding(UiKit.dp(context, 12), UiKit.dp(context, 10), UiKit.dp(context, 12), UiKit.dp(context, 10))
+            isClickable = true
+            isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(
+                drawerWidth,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            )
+        }
+        scrim.setOnClickListener {
+            AnimKit.animateDrawerExit(drawer, fromRight) { dialog.dismiss() }
+        }
+
+        fun closeThen(action: () -> Unit) {
+            AnimKit.animateDrawerExit(drawer, fromRight) {
+                dialog.dismiss()
+                action()
+            }
+        }
+
+        // Header
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(context, 2), 0, UiKit.dp(context, 2), UiKit.dp(context, 8))
+        }
+        header.addView(ImageView(context).apply {
+            setImageResource(app.prefs.appIcon.mipmapRes)
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 22), UiKit.dp(context, 22)).apply {
+                marginEnd = UiKit.dp(context, 8)
+            }
+        })
+        header.addView(UiKit.label(context, "Menu", 15f, UiKit.TEXT_PRIMARY, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(ImageView(context).apply {
+            setImageDrawable(UiKit.iconDrawable("close", UiKit.TEXT_SECONDARY))
+            setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 30), UiKit.dp(context, 30))
+            contentDescription = "Close menu"
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    AnimKit.animateDrawerExit(drawer, fromRight) { dialog.dismiss() }
+                }
+            }
+        })
+        drawer.addView(header)
+        drawer.addView(hairline())
+
+        // 4-button launcher
+        data class CompactGroup(val key: String, val label: String, val icon: String)
+        val groups = listOf(
+            CompactGroup("nav", "Navigate", "home"),
+            CompactGroup("privacy", "Privacy", "shield"),
+            CompactGroup("library", "Library", "bookmark"),
+            CompactGroup("tools", "Tools", "code")
+        )
+        val groupRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiKit.dp(context, 9), 0, UiKit.dp(context, 4))
+        }
+        val groupBtns = HashMap<String, LinearLayout>()
+        val panelHost = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, UiKit.dp(context, 4), 0, UiKit.dp(context, 4))
+        }
+        var activeGroup: String? = null
+
+        fun makeRow(
+            icon: String,
+            label: String,
+            badge: String? = null,
+            activeColor: Int? = null,
+            enabled: Boolean = true,
+            onClick: () -> Unit
+        ): LinearLayout {
+            return flatMenuRow(icon, label, badge, activeColor, false, {}) {
+                if (enabled) onClick()
+            }.apply { alpha = if (enabled) 1f else 0.4f }
+        }
+
+        fun populatePanel(key: String) {
+            panelHost.removeAllViews()
+            val accentNow = accent
+            val rows = mutableListOf<View>()
+            when (key) {
+                "nav" -> {
+                    val navWrap = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = UiKit.roundedBg(context, UiKit.BG_CARD, 12)
+                        setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
+                    }
+                    navWrap.addView(navIconBtn("back", activeTab?.canGoBack == true, accentNow) { closeThen(onBack) })
+                    navWrap.addView(navIconBtn("forward", activeTab?.canGoForward == true, accentNow) { closeThen(onForward) })
+                    navWrap.addView(navIconBtn("reload", true, accentNow) { closeThen(onReload) })
+                    navWrap.addView(navIconBtn(if (isBookmarked) "bookmark_filled" else "bookmark", hasUrl, if (isBookmarked) accentNow else UiKit.TEXT_PRIMARY) {
+                        closeThen(onToggleBookmark)
+                    })
+                    panelHost.addView(navWrap)
+                    panelHost.addView(UiKit.spacer(context, 7))
+                    rows.add(makeRow("plus", "New tab") { closeThen { onNewTab(false) } })
+                    rows.add(makeRow("incognito", "Private tab") { closeThen { onNewTab(true) } })
+                    rows.add(makeRow("share", "Share page", enabled = hasUrl) { if (hasUrl) closeThen(onShare) })
+                    rows.add(makeRow("search", "Find in page", enabled = hasUrl) { if (hasUrl) closeThen(onFindInPage) })
+                    rows.add(makeRow(
+                        "desktop", "Desktop site",
+                        badge = if (app.prefs.desktopMode) "On" else "Off",
+                        activeColor = if (app.prefs.desktopMode) accentNow else null
+                    ) { closeThen(onToggleDesktop) })
+                    rows.add(makeRow(
+                        if (app.prefs.bottomOmnibar) "hide_up" else "hide_down", "Toolbar position",
+                        badge = if (app.prefs.bottomOmnibar) "Bottom" else "Top",
+                        activeColor = if (!app.prefs.bottomOmnibar) accentNow else null
+                    ) { closeThen(onToggleToolbarPosition) })
+                }
+                "privacy" -> {
+                    rows.add(makeRow(
+                        "shield", "Ad & tracker shield",
+                        badge = if (app.prefs.adBlockEnabled) "On" else "Off",
+                        activeColor = if (app.prefs.adBlockEnabled) accentNow else null
+                    ) { closeThen(onToggleShield) })
+                    rows.add(makeRow(
+                        "moon", "Force dark pages",
+                        badge = if (app.prefs.forcedDark) "On" else "Off",
+                        activeColor = if (app.prefs.forcedDark) accentNow else null
+                    ) { closeThen(onToggleForceDark) })
+                    rows.add(makeRow(
+                        "filter", "NSFW filter",
+                        badge = if (app.prefs.nsfwFilterEnabled) "On" else "Off",
+                        activeColor = if (app.prefs.nsfwFilterEnabled) accentNow else null
+                    ) { closeThen(onToggleNsfw) })
+                }
+                "library" -> {
+                    val pwBadge = if (!app.passwordManager.isAccessAllowed()) "Locked"
+                    else app.passwordManager.count().let { if (it > 0) "$it" else null }
+                    rows.add(makeRow("history", "History") { closeThen { onOpenLibrary("history") } })
+                    rows.add(makeRow("bookmark", "Bookmarks") { closeThen { onOpenLibrary("bookmarks") } })
+                    rows.add(makeRow("download", "Downloads") { closeThen { onOpenLibrary("downloads") } })
+                    rows.add(makeRow("lock", "Passwords", badge = pwBadge) { closeThen { onOpenLibrary("passwords") } })
+                }
+                else -> {
+                    rows.add(makeRow("code", "Developer tools") { closeThen(onOpenDevTools) })
+                    rows.add(makeRow("extensions", "Firefox add-ons") { closeThen(onOpenExtensions) })
+                    rows.add(makeRow("edit", "Customize home screen") { closeThen(onEditHomeLayout) })
+                    rows.add(makeRow("settings", "Settings") { closeThen { onOpenSettings(0) } })
+                    rows.add(makeRow("sliders", "Classic menu layout", badge = "Switch") {
+                        app.prefs.compactMenu = false
+                        closeThen {
+                            SlideNotice.show(context, "Classic menu layout on · reopen Menu to change back", "grid")
+                        }
+                    })
+                    rows.add(makeRow("github", "Botova on GitHub") { closeThen { onOpenUrl(UpdateVersionPolicy.REPO_URL) } })
+                }
+            }
+            addFlatGroup(panelHost, rows)
+            UiKit.applyFontTree(context, panelHost)
+        }
+
+        fun syncGroupButtons() {
+            groups.forEach { g ->
+                val btn = groupBtns[g.key] ?: return@forEach
+                val selected = activeGroup == g.key
+                btn.background = if (selected) UiKit.roundedBg(context, soft, 11, accent, 1)
+                else UiKit.roundedBg(context, UiKit.BG_CARD, 11, UiKit.BORDER_LIGHT)
+                val iconView = btn.getChildAt(0) as? ImageView
+                iconView?.setImageDrawable(UiKit.iconDrawable(g.icon, if (selected) accent else UiKit.TEXT_SECONDARY))
+                val labelView = btn.getChildAt(1) as? TextView
+                labelView?.setTextColor(if (selected) accent else UiKit.TEXT_SECONDARY)
+            }
+        }
+
+        fun toggleGroup(key: String) {
+            if (activeGroup == key) {
+                activeGroup = null
+                panelHost.removeAllViews()
+            } else {
+                activeGroup = key
+                populatePanel(key)
+                AnimKit.animatePanelPop(panelHost)
+            }
+            groupBtns[key]?.let { AnimKit.animateSelectionPop(it) }
+            syncGroupButtons()
+        }
+
+        groups.forEachIndexed { idx, g ->
+            val btn = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = UiKit.dp(context, 6)
+                }
+                setPadding(UiKit.dp(context, 4), UiKit.dp(context, 9), UiKit.dp(context, 4), UiKit.dp(context, 9))
+                setOnClickListener { AnimKit.animateTap(this) { toggleGroup(g.key) } }
+            }
+            btn.addView(ImageView(context).apply {
+                setImageDrawable(UiKit.iconDrawable(g.icon, UiKit.TEXT_SECONDARY))
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 19), UiKit.dp(context, 19))
+            })
+            btn.addView(UiKit.label(context, g.label, 11f, UiKit.TEXT_SECONDARY, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, UiKit.dp(context, 4), 0, 0)
+            })
+            groupBtns[g.key] = btn
+            groupRow.addView(btn)
+            AnimKit.animateChipEnter(btn, idx)
+        }
+        syncGroupButtons()
+        drawer.addView(groupRow)
+        drawer.addView(panelHost)
+
+        // Footer: Settings shortcut
+        drawer.addView(hairline())
+        val settingsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 4))
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    closeThen { onOpenSettings(0) }
+                }
+            }
+        }
+        settingsRow.addView(ImageView(context).apply {
+            setImageDrawable(UiKit.iconDrawable("settings", accent))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 18), UiKit.dp(context, 18)).apply {
+                marginEnd = UiKit.dp(context, 10)
+            }
+        })
+        settingsRow.addView(UiKit.label(context, "Settings", 13.5f, UiKit.TEXT_PRIMARY, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        drawer.addView(settingsRow)
+
+        scrim.addView(drawer)
+        dialog.setContentView(scrim)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        dialog.setOnShowListener { SlideNotice.bindDialogWindow(dialog.window) }
+        dialog.setOnDismissListener { SlideNotice.unbindDialogWindow(dialog.window) }
+        dialog.show()
+        AnimKit.animateDrawerEntry(drawer, fromRight)
     }
 
     private fun hairline(): View {

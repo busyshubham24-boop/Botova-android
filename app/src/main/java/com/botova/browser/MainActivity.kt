@@ -1559,8 +1559,10 @@ class MainActivity : Activity() {
             background = UiKit.roundedBg(this@MainActivity, app.prefs.accent.softHex, 10, accent)
             setPadding(UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 4))
             setOnClickListener {
-                hideKeyboard()
-                showQuickSearchEnginePicker()
+                AnimKit.animateTap(this) {
+                    hideKeyboard()
+                    showQuickSearchEnginePicker()
+                }
             }
         }
         headerRow.addView(suggestionsHeaderTv)
@@ -1611,10 +1613,12 @@ class MainActivity : Activity() {
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 8))
                         setOnClickListener {
-                            hideAddressBarSuggestions()
-                            urlInput.setText(suggestion)
-                            urlInput.clearFocus()
-                            navigateInput(suggestion)
+                            AnimKit.animateTap(this) {
+                                hideAddressBarSuggestions()
+                                urlInput.setText(suggestion)
+                                urlInput.clearFocus()
+                                navigateInput(suggestion)
+                            }
                         }
                     }
                     row.addView(ImageView(this@MainActivity).apply {
@@ -2749,8 +2753,10 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 11), UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 11))
                 setOnClickListener {
-                    modal?.dismiss()
-                    action()
+                    AnimKit.animateTap(this) {
+                        modal?.dismiss()
+                        action()
+                    }
                 }
             }
             row.addView(ImageView(this).apply {

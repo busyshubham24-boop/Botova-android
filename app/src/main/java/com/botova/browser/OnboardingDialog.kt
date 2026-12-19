@@ -177,7 +177,7 @@ class OnboardingDialog(
                 setImageDrawable(UiKit.iconDrawable("close", UiKit.TEXT_SECONDARY))
                 setPadding(UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6), UiKit.dp(context, 6))
                 layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 30), UiKit.dp(context, 30))
-                setOnClickListener { dialog.dismiss() }
+                setOnClickListener { AnimKit.animateTap(this) { dialog.dismiss() } }
             }
             topRow.addView(closeIv)
         }

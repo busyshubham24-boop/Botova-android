@@ -94,6 +94,10 @@ object AnimKit {
 
     /** Zero-clunk tactile tap: quick 55ms squeeze + expressive spring rebound, firing action promptly */
     fun animateTap(view: View, action: () -> Unit) {
+        if (reducedMotionEnabled) {
+            action()
+            return
+        }
         view.animate().cancel()
         view.animate()
             .scaleX(0.94f)
@@ -113,6 +117,10 @@ object AnimKit {
     }
 
     fun animateShortcutTap(view: View, action: () -> Unit) {
+        if (reducedMotionEnabled) {
+            action()
+            return
+        }
         view.animate().cancel()
         view.animate()
             .scaleX(0.91f)
@@ -142,6 +150,7 @@ object AnimKit {
     fun animateBadgePulse(view: View) = animateBadgePop(view)
 
     fun animateBadgePop(view: View) {
+        if (reducedMotionEnabled) return
         view.animate().cancel()
         view.scaleX = 0.80f
         view.scaleY = 0.80f
@@ -154,6 +163,7 @@ object AnimKit {
     }
 
     fun animateSheetEntry(root: View) {
+        if (reducedMotionEnabled) return
         root.animate().cancel()
         root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         root.alpha = 0f
@@ -190,6 +200,10 @@ object AnimKit {
     }
 
     fun animateSheetExit(root: View, onEnd: () -> Unit) {
+        if (reducedMotionEnabled) {
+            onEnd()
+            return
+        }
         root.animate().cancel()
         root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         applyTransientMotionBlur(root, 0.5f, 7f, 140L)
@@ -209,6 +223,7 @@ object AnimKit {
     }
 
     fun animateDrawerEntry(root: View, fromRight: Boolean) {
+        if (reducedMotionEnabled) return
         root.animate().cancel()
         root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val shift = (root.resources.displayMetrics.widthPixels * 0.24f) * (if (fromRight) 1f else -1f)
@@ -246,6 +261,10 @@ object AnimKit {
     }
 
     fun animateDrawerExit(root: View, toRight: Boolean, onEnd: () -> Unit) {
+        if (reducedMotionEnabled) {
+            onEnd()
+            return
+        }
         root.animate().cancel()
         root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val shift = (root.resources.displayMetrics.widthPixels * 0.22f) * (if (toRight) 1f else -1f)
@@ -266,6 +285,7 @@ object AnimKit {
     }
 
     fun animateSectionSlide(container: View, direction: Int) {
+        if (reducedMotionEnabled) return
         container.animate().cancel()
         val w = container.width.takeIf { it > 0 } ?: container.resources.displayMetrics.widthPixels
         val shift = (w * 0.18f).coerceIn(40f, 180f) * (if (direction >= 0) 1f else -1f)
@@ -294,6 +314,13 @@ object AnimKit {
     }
 
     fun animateTabCreate(view: View) {
+        if (reducedMotionEnabled) {
+            view.alpha = 1f
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.translationY = 0f
+            return
+        }
         view.animate().cancel()
         view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         view.alpha = 0f
@@ -330,6 +357,13 @@ object AnimKit {
     }
 
     fun animateTabSwitch(view: View, direction: Int = 1) {
+        if (reducedMotionEnabled) {
+            view.alpha = 1f
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.translationX = 0f
+            return
+        }
         view.animate().cancel()
         view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val shift = 46f * (if (direction >= 0) 1f else -1f)
@@ -368,6 +402,23 @@ object AnimKit {
     }
 
     fun animateHomeVisibility(homeOverlay: View, showHome: Boolean, onHidden: (() -> Unit)? = null) {
+        if (reducedMotionEnabled) {
+            homeOverlay.animate().cancel()
+            homeOverlay.alpha = 1f
+            homeOverlay.scaleX = 1f
+            homeOverlay.scaleY = 1f
+            homeOverlay.translationX = 0f
+            homeOverlay.translationY = 0f
+            if (showHome) {
+                homeOverlay.visibility = View.VISIBLE
+            } else {
+                if (homeOverlay.visibility == View.VISIBLE) {
+                    homeOverlay.visibility = View.GONE
+                    onHidden?.invoke()
+                }
+            }
+            return
+        }
         homeOverlay.animate().cancel()
         homeOverlay.translationX = 0f
         homeOverlay.translationY = 0f
@@ -417,6 +468,7 @@ object AnimKit {
 
     /** Attach-safe stagger: never leaves views invisible at alpha = 0 when triggered before attach */
     fun animateStagger(view: View, index: Int, fromY: Float = 16f) {
+        if (reducedMotionEnabled) return
         view.animate().cancel()
         if (!view.isAttachedToWindow) {
             view.alpha = 1f
@@ -483,6 +535,10 @@ object AnimKit {
     }
 
     fun animateViewRemove(view: View, onEnd: () -> Unit) {
+        if (reducedMotionEnabled) {
+            onEnd()
+            return
+        }
         view.animate().cancel()
         view.animate()
             .alpha(0f)
@@ -491,6 +547,74 @@ object AnimKit {
             .setDuration(155L)
             .setInterpolator(EMPHASIZED_ACCEL)
             .withEndAction { onEnd() }
+            .start()
+    }
+
+    /**
+     * Pop-out panel reveal: small pop + rise + fade. Used by compact Menu option panels
+     * and compact Settings category panels.
+     */
+    fun animatePanelPop(view: View) {
+        if (reducedMotionEnabled) return
+        view.animate().cancel()
+        view.alpha = 0f
+        view.scaleX = 0.94f
+        view.scaleY = 0.94f
+        view.translationY = 10f
+        applyTransientMotionBlur(view, 0.5f, 4f, 160L)
+        view.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(EXPRESSIVE_FAST_SPATIAL)
+            .start()
+    }
+
+    /**
+     * Selection pop for chips, mode buttons and grouped buttons. Scale only, no layout change,
+     * so it is safe to call right before a re-render.
+     */
+    fun animateSelectionPop(view: View) {
+        if (reducedMotionEnabled) return
+        view.animate().cancel()
+        view.scaleX = 0.90f
+        view.scaleY = 0.90f
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(240L)
+            .setInterpolator(EXPRESSIVE_FAST_SPATIAL)
+            .start()
+    }
+
+    /** Terminal line entry: short slide from the left with a small per-index stagger. */
+    fun animateTerminalLine(view: View, index: Int) {
+        if (reducedMotionEnabled) return
+        view.alpha = 0f
+        view.translationX = -8f
+        view.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setStartDelay((index.coerceIn(0, 10) * 12L))
+            .setDuration(170L)
+            .setInterpolator(FAST_EFFECTS)
+            .start()
+    }
+
+    /** Window-level panel entry used by compact assets: fade + small scale without moving outside bounds. */
+    fun animateChipEnter(view: View, index: Int) {
+        if (reducedMotionEnabled) return
+        view.animate().cancel()
+        view.alpha = 0f
+        view.translationY = 8f
+        view.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setStartDelay((index.coerceIn(0, 8) * 18L))
+            .setDuration(200L)
+            .setInterpolator(STANDARD_FAST_SPATIAL)
             .start()
     }
 }

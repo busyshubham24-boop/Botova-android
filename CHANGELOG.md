@@ -2,6 +2,15 @@
 
 All notable changes to **Botova Browser for Android** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Runtime UI Packs (`UiThemeSpec`)**: Load the whole UI look and layout at runtime from data-only JSON packs. Customize every palette color (dark and light), corner radius scale, spacing density, text size scale, toolbar position, menu style, settings style, description visibility and DevTools pin. Built-in UI modes: **Classic** (full 6-tab Settings and full menu), **Developer** (DevTools pinned, dense, sharp corners, descriptions off) and **Minimal** (rounded, soft palette, descriptions off). Open **Settings → Design → UI Packs & Modes** to switch modes, edit the JSON, copy/export the pack, or reset.
+- **DevTools Terminal**: New **Terminal** tab in the developer kit. Runs JavaScript in the current page with a shell-style prompt. Built-in commands: `help`, `clear`, `about`, `history`. Output lines animate in.
+- **More Animations and Reduced-Motion Guards**: New `AnimKit.animatePanelPop`, `animateSelectionPop`, `animateTerminalLine` and `animateChipEnter`. Every AnimKit entry point now honours the system reduced-motion setting, with safe end states for exits and tabs.
+- **Press Animation on Every Click Target**: All 102 `setOnClickListener` sites now have press feedback (`AnimKit.animateTap` or `animateSelectionPop`). Static audit: 100% coverage, 0 raw listeners.
+- **Compact 4-button Settings and Menu**: Settings opens with 4 category buttons (Privacy, Design, Library, More). Tap one and its options pop out, with a back row to return. The Browser Menu opens with 4 buttons (Navigate, Privacy, Library, Tools). Tap one and its option panel pops out. Classic 6-tab Settings and the full menu stay available.
+
 ## [V2.1] - 2026-12-12
 
 **Release**: `v2.1` · **Version**: `2.1` (`versionCode = 4`) · **Target SDK**: `36` (Android 16) · **Asset**: `Botova-2.1-arm64.apk`

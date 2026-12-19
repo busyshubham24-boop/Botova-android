@@ -280,8 +280,10 @@ object SlideNotice {
             container.isFocusable = true
             container.setOnTouchListener(null)
             container.setOnClickListener {
-                dismissAnimated()
-                onClick()
+                AnimKit.animateTap(container) {
+                    dismissAnimated()
+                    onClick()
+                }
             }
         } else {
             // Completely click-through so touches pass straight to content underneath
