@@ -33,7 +33,19 @@
   fastClickCss.textContent = "html, body, a, button, [role='button'], input { touch-action: manipulation; }";
   if (document.documentElement) document.documentElement.appendChild(fastClickCss);
 
+  let pageHookInjected = false;
+  function ensurePageHook() {
+    if (pageHookInjected) return;
+    pageHookInjected = true;
+    try { injectPageHook(BRIDGE_NONCE); } catch (_) {}
+  }
+
   function postToPage(payload) {
+    if (!pageHookInjected) {
+      const needsHook = payload && (payload.enabled === true || payload.cmd === "eval");
+      if (!needsHook) return;
+      ensurePageHook();
+    }
     try {
       window.postMessage(
         Object.assign({ __ch: CHANNEL + "_in", __nonce: BRIDGE_NONCE }, payload),
@@ -158,7 +170,7 @@
     s.remove();
   }
 
-  injectPageHook(BRIDGE_NONCE);
+  // Page hook is injected lazily by ensurePageHook() only when DevTools/Forced Dark/SSO block is active.
 
   const ssoStyle = document.createElement("style");
   ssoStyle.id = "__botova_sso_css";

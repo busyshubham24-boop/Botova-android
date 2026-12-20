@@ -506,6 +506,13 @@ class PrefsManager(private val appContext: Context) {
                 .putBoolean("compatibility_privacy_migration_2026_12", true)
                 .apply()
         }
+        if (!prefs.getBoolean("v31_sso_and_widgets_migration", false)) {
+            prefs.edit()
+                .putBoolean("block_google_sso", false)
+                .putBoolean("isolate_google_auth_to_site", false)
+                .putBoolean("v31_sso_and_widgets_migration", true)
+                .apply()
+        }
     }
 
     companion object {
@@ -514,6 +521,10 @@ class PrefsManager(private val appContext: Context) {
         const val WIDGET_SEARCH = "search"
         const val WIDGET_ENGINE = "engine"
         const val WIDGET_ACTIONS = "actions"
+        const val WIDGET_DESIGN = "design"
+        const val WIDGET_ADD_SHORTCUT = "add_shortcut"
+        const val WIDGET_EDIT_LAYOUT = "edit_layout"
+        const val WIDGET_BOOKMARKS = "bookmarks"
         const val WIDGET_MEDIA = "media"
         const val WIDGET_SHIELD = "shield"
 
@@ -556,12 +567,14 @@ class PrefsManager(private val appContext: Context) {
         )
 
         fun defaultHomeWidgets(): List<HomeWidgetItem> = listOf(
-            HomeWidgetItem(WIDGET_CLOCK, "Clock & date", true, 0.50f, 0.15f),
-            HomeWidgetItem(WIDGET_STATS, "Privacy stats", false, 0.50f, 0.25f),
-            HomeWidgetItem(WIDGET_SEARCH, "Search bar", true, 0.50f, 0.34f),
-            HomeWidgetItem(WIDGET_ENGINE, "Engine switcher", true, 0.50f, 0.44f),
-            HomeWidgetItem(WIDGET_ACTIONS, "Quick actions", true, 0.50f, 0.53f),
-            HomeWidgetItem(WIDGET_MEDIA, "Media player", true, 0.50f, 0.80f),
+            HomeWidgetItem(WIDGET_CLOCK, "Clock & date", true, 0.50f, 0.16f),
+            HomeWidgetItem(WIDGET_STATS, "Privacy stats", false, 0.50f, 0.24f),
+            HomeWidgetItem(WIDGET_SEARCH, "Search bar", true, 0.50f, 0.33f),
+            HomeWidgetItem(WIDGET_ENGINE, "Engine switcher", false, 0.50f, 0.42f),
+            HomeWidgetItem(WIDGET_DESIGN, "Design", false, 0.22f, 0.50f),
+            HomeWidgetItem(WIDGET_ADD_SHORTCUT, "Add shortcut", false, 0.52f, 0.50f),
+            HomeWidgetItem(WIDGET_EDIT_LAYOUT, "Edit home", false, 0.80f, 0.50f),
+            HomeWidgetItem(WIDGET_MEDIA, "Media player", false, 0.50f, 0.78f),
             HomeWidgetItem(WIDGET_SHIELD, "Shield status", false, 0.50f, 0.88f)
         )
     }
@@ -629,7 +642,7 @@ class PrefsManager(private val appContext: Context) {
         when (presetId) {
             "privacy" -> {
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -643,7 +656,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "developer" -> {
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = false
                 autoHibernateTabs = false
@@ -658,7 +671,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "reading" -> {
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -674,7 +687,7 @@ class PrefsManager(private val appContext: Context) {
             }
             "family" -> {
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -688,7 +701,7 @@ class PrefsManager(private val appContext: Context) {
             }
             else -> { // everyday
                 adBlockEnabled = true
-                blockGoogleSso = true
+                blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
                 autoHibernateTabs = true
@@ -697,7 +710,7 @@ class PrefsManager(private val appContext: Context) {
                 searchEngine = SearchEngine.GOOGLE
                 showHomeStats = false
                 setHomeWidgetEnabled(WIDGET_STATS, false)
-                showBarNewTabBtn = true
+                showBarNewTabBtn = false
                 showBarDevToolsBtn = false
                 uiDensity = UiDensity.COMPACT
             }
@@ -711,12 +724,12 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putBoolean("ad_block", v).apply()
 
     var blockGoogleSso: Boolean
-        get() = prefs.getBoolean("block_google_sso", true)
+        get() = prefs.getBoolean("block_google_sso", false)
         set(v) = prefs.edit().putBoolean("block_google_sso", v).apply()
 
     /** Keep user logged into 3rd-party sites signed into with Google, while purging Google's own session cookies afterward. */
     var isolateGoogleAuthToSite: Boolean
-        get() = prefs.getBoolean("isolate_google_auth_to_site", true)
+        get() = prefs.getBoolean("isolate_google_auth_to_site", false)
         set(v) = prefs.edit().putBoolean("isolate_google_auth_to_site", v).apply()
 
     var stripTrackingParams: Boolean
@@ -900,7 +913,7 @@ class PrefsManager(private val appContext: Context) {
 
     // Toolbar Buttons
     var showBarNewTabBtn: Boolean
-        get() = prefs.getBoolean("bar_btn_newtab", true)
+        get() = prefs.getBoolean("bar_btn_newtab", false)
         set(v) = prefs.edit().putBoolean("bar_btn_newtab", v).apply()
 
     var showBarBackBtn: Boolean
@@ -1152,7 +1165,7 @@ class PrefsManager(private val appContext: Context) {
     fun tidyHomeLayout() {
         val widgets = getHomeWidgets()
         var y = 0.12f
-        val orderedIds = listOf(WIDGET_CLOCK, WIDGET_STATS, WIDGET_SEARCH, WIDGET_ACTIONS, WIDGET_SHIELD)
+        val orderedIds = listOf(WIDGET_CLOCK, WIDGET_STATS, WIDGET_SEARCH, WIDGET_ENGINE, WIDGET_DESIGN, WIDGET_ADD_SHORTCUT, WIDGET_EDIT_LAYOUT, WIDGET_SHIELD)
         val updatedW = widgets.map { w ->
             if (!w.enabled) w
             else {

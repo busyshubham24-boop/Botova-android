@@ -23,13 +23,27 @@
       location.replace(blockedUrl);
     } catch (e) {
       if (document.documentElement) {
-        document.documentElement.innerHTML =
-          "<body style='margin:0;background:#0D0F14;color:#E6E9F0;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px'>" +
-          "<div style='max-width:380px;background:#161923;border-radius:16px;padding:24px'>" +
-          "<div style='color:#F43F5E;font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:8px'>Adult Content Filter</div>" +
-          "<h2 style='margin:0 0 8px'>Page blocked</h2>" +
-          "<p style='color:#949EB2;font-size:14px'>Botova blocked this page because the built-in adult content filter is active.</p>" +
-          "</div></body>";
+        while (document.documentElement.firstChild) {
+          document.documentElement.removeChild(document.documentElement.firstChild);
+        }
+        const body = document.createElement("body");
+        body.style.cssText = "margin:0;background:#0D0F14;color:#E6E9F0;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px";
+        const card = document.createElement("div");
+        card.style.cssText = "max-width:380px;background:#161923;border-radius:16px;padding:24px";
+        const tag = document.createElement("div");
+        tag.style.cssText = "color:#F43F5E;font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:8px";
+        tag.textContent = "Adult Content Filter";
+        const heading = document.createElement("h2");
+        heading.style.cssText = "margin:0 0 8px";
+        heading.textContent = "Page blocked";
+        const desc = document.createElement("p");
+        desc.style.cssText = "color:#949EB2;font-size:14px";
+        desc.textContent = "Botova blocked this page because the built-in adult content filter is active.";
+        card.appendChild(tag);
+        card.appendChild(heading);
+        card.appendChild(desc);
+        body.appendChild(card);
+        document.documentElement.appendChild(body);
       }
     }
   }

@@ -1,5 +1,6 @@
 package com.botova.browser
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
 import android.appwidget.AppWidgetManager
@@ -117,6 +118,21 @@ class MainActivity : Activity() {
     private lateinit var downloadManager: BrowserDownloadManager
     private var pendingGoogleAuthPurge: Runnable? = null
     private lateinit var omnibarContainer: LinearLayout
+    private lateinit var omnibarPrimaryRow: LinearLayout
+    private lateinit var secondaryActionBar: LinearLayout
+    private var lastToolbarLayoutKey: String = ""
+    private var _sideTabController: HomeSideTabController? = null
+    private val sideTabController: HomeSideTabController
+        get() = _sideTabController ?: HomeSideTabController(
+            context = this,
+            app = app,
+            host = overlayHost,
+            onNavigate = { url -> navigateInput(url) },
+            onDataChanged = {
+                homeManager.refresh(forceRebuild = true)
+                updateChrome()
+            }
+        ).also { _sideTabController = it }
     private lateinit var addressPill: LinearLayout
     private lateinit var shieldIconView: ImageView
     private lateinit var urlInput: EditText
@@ -168,6 +184,9 @@ class MainActivity : Activity() {
     private var lastChromeIconKey: String = ""
 
     @Suppress("DEPRECATION")
+    private var backInvokedCallback: Any? = null
+    private var progressTrickleAnim: android.animation.ObjectAnimator? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splashView ->
@@ -175,6 +194,14 @@ class MainActivity : Activity() {
             }
         }
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = android.window.OnBackInvokedCallback { handleBackNavigation() }
+            backInvokedCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb
+            )
+        }
         app = BotovaApp.instance
         downloadManager = BrowserDownloadManager(this, app)
         UiKit.syncTheme(this, app.prefs)
@@ -245,7 +272,8 @@ class MainActivity : Activity() {
         handleWidgetActionIntent(intent)
 
         if (!app.prefs.onboardingCompleted) {
-            rootLayout.post { showOnboarding(isFirstRun = true) }
+            // Land directly on Home with clean Chrome-like defaults; presets remain available in Settings -> Power tools.
+            app.prefs.onboardingCompleted = true
         }
 
         // Guarantee Frame 1 paints before GeckoRuntime.create() ever touches the UI thread.
@@ -310,6 +338,10 @@ class MainActivity : Activity() {
         resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     override fun onConfigurationChanged(newConfig: Configuration) {
+        lastToolbarLayoutKey = ""
+        if (::omnibarPrimaryRow.isInitialized) {
+            omnibarPrimaryRow.post { layoutAdaptiveOmnibar() }
+        }
         super.onConfigurationChanged(newConfig)
         val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         applyImmersiveMode(landscapeOverride = landscape)
@@ -375,6 +407,13 @@ class MainActivity : Activity() {
         app.shieldBridge.onRulesSyncedToEngine = null
         searchSuggestionClient.shutdown()
         homeManager.destroy()
+        _settingsController?.destroy()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (backInvokedCallback as? android.window.OnBackInvokedCallback)?.let { cb ->
+                try { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) } catch (_: Exception) {}
+            }
+            backInvokedCallback = null
+        }
         try {
             _geckoView?.let { gv ->
                 if (gv.session != null) gv.releaseSession()
@@ -564,34 +603,49 @@ class MainActivity : Activity() {
     }
 
     private fun prepareSanitizedVisualImageFromUri(uri: Uri) {
-        try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-            var sample = 1
-            while (maxDim / sample > 1280) sample *= 2
-            val decoded = contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-            } ?: return
-            saveSanitizedVisualBitmap(decoded)
-        } catch (_: Exception) {
-            SlideNotice.show(this, "Unable to process image", "lens", UiKit.COLOR_DANGER)
-        }
+        Thread {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                var sample = 1
+                while (maxDim / sample > 1280) sample *= 2
+                val decoded = contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+                } ?: return@Thread
+                saveSanitizedVisualBitmap(decoded)
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        SlideNotice.show(this, "Unable to process image", "lens", UiKit.COLOR_DANGER)
+                    }
+                }
+            }
+        }.start()
     }
 
     /** Re-encodes image into clean JPEG in cacheDir, stripping all GPS/EXIF metadata. */
     private fun saveSanitizedVisualBitmap(bmp: Bitmap) {
-        try {
-            val cleanFile = File(cacheDir, "visual_search_clean.jpg")
-            FileOutputStream(cleanFile).use { fos ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+        Thread {
+            try {
+                val cleanFile = File(cacheDir, "visual_search_clean.jpg")
+                FileOutputStream(cleanFile).use { fos ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    stagedVisualUploadFile = cleanFile
+                    pendingVisualCallback?.invoke(cleanFile, bmp)
+                    pendingVisualCallback = null
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        SlideNotice.show(this, "Failed to sanitize image", "lens", UiKit.COLOR_DANGER)
+                    }
+                }
             }
-            stagedVisualUploadFile = cleanFile
-            pendingVisualCallback?.invoke(cleanFile, bmp)
-            pendingVisualCallback = null
-        } catch (_: Exception) {
-            SlideNotice.show(this, "Failed to sanitize image", "lens", UiKit.COLOR_DANGER)
-        }
+        }.start()
     }
 
     @Suppress("DEPRECATION")
@@ -865,7 +919,8 @@ class MainActivity : Activity() {
             onPickSearchEngine = { showQuickSearchEnginePicker() },
             onOpenSettings = { tabIdx -> openControlCenter(tabIdx) },
             onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) },
-            onPrivateSearchToggled = { updateChrome() }
+            onPrivateSearchToggled = { updateChrome() },
+            onOpenSideTab = { initialTab -> sideTabController.open(initialTab) }
         )
         viewportContainer.addView(homeOverlay)
 
@@ -1117,11 +1172,23 @@ class MainActivity : Activity() {
     }
 
     private fun buildOmnibar(): LinearLayout {
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiKit.BG_BAR)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(UiKit.BG_BAR)
             setPadding(UiKit.dp(this@MainActivity, 9), UiKit.sdp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 7), UiKit.sdp(this@MainActivity, 7))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        omnibarPrimaryRow = bar
+        secondaryActionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            setPadding(UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 2), UiKit.dp(this@MainActivity, 10), UiKit.dp(this@MainActivity, 5))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
 
@@ -1178,6 +1245,7 @@ class MainActivity : Activity() {
                 } else {
                     hideAddressBarSuggestions()
                 }
+                omnibarPrimaryRow.post { layoutAdaptiveOmnibar() }
             }
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -1234,6 +1302,8 @@ class MainActivity : Activity() {
                 val tab = app.tabManager.getActiveTab() ?: return@barIconButton
                 if (tab.url.startsWith("http")) {
                     val added = app.prefs.toggleBookmark(tab.title, tab.url)
+                    homeManager.refresh(forceRebuild = true)
+                    if (_sideTabController?.isOpen == true) _sideTabController?.refreshContent()
                     updateChrome()
                     SlideNotice.show(this, if (added) "Bookmark saved" else "Bookmark removed", "bookmark")
                 }
@@ -1301,7 +1371,86 @@ class MainActivity : Activity() {
         UiKit.setA11yLabel(devToolsBtn, "Developer tools")
         UiKit.setA11yLabel(newTabBtn, "New tab")
         UiKit.setA11yLabel(menuBtn, "Browser menu")
-        return bar
+        outer.addView(bar)
+        outer.addView(secondaryActionBar)
+        return outer
+    }
+
+    private fun layoutAdaptiveOmnibar() {
+        if (!::omnibarPrimaryRow.isInitialized || !::secondaryActionBar.isInitialized) return
+        val dm = resources.displayMetrics
+        val widthDp = ((dm.widthPixels / dm.density).toInt()).coerceAtLeast(320)
+        val enabled = mutableListOf<ToolbarButton>()
+        if (app.prefs.showBarBackBtn) enabled.add(ToolbarButton.BACK)
+        if (app.prefs.showBarReloadBtn) enabled.add(ToolbarButton.RELOAD)
+        if (app.prefs.showBarHomeBtn) enabled.add(ToolbarButton.HOME)
+        if (app.prefs.showBarBookmarkBtn) enabled.add(ToolbarButton.BOOKMARK)
+        if (app.prefs.showBarDevToolsBtn) enabled.add(ToolbarButton.DEVTOOLS)
+        if (app.prefs.showBarNewTabBtn) enabled.add(ToolbarButton.NEW_TAB)
+
+        val focused = ::urlInput.isInitialized && urlInput.isFocused
+        val structuralPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = false)
+        val focusPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = focused)
+
+        fun viewFor(btn: ToolbarButton): View = when (btn) {
+            ToolbarButton.BACK -> backBtn
+            ToolbarButton.RELOAD -> reloadBtn
+            ToolbarButton.HOME -> homeBtn
+            ToolbarButton.BOOKMARK -> bookmarkBtn
+            ToolbarButton.DEVTOOLS -> devToolsBtn
+            ToolbarButton.NEW_TAB -> newTabBtn
+        }
+
+        val allOptionalViews = listOf(backBtn, reloadBtn, homeBtn, bookmarkBtn, devToolsBtn, newTabBtn)
+        val structuralKey = "$widthDp|${structuralPlan.primaryButtons.joinToString(",")}|${structuralPlan.overflowButtons.joinToString(",")}"
+        if (structuralKey != lastToolbarLayoutKey) {
+            lastToolbarLayoutKey = structuralKey
+            // Never detach addressPill (which hosts focused urlInput) — only reparent sibling buttons.
+            (allOptionalViews + listOf(tabCountBtn, menuBtn)).forEach { v ->
+                (v.parent as? ViewGroup)?.removeView(v)
+            }
+            if (addressPill.parent == null) {
+                omnibarPrimaryRow.addView(addressPill)
+            }
+            if (ToolbarButton.BACK in structuralPlan.primaryButtons) {
+                backBtn.layoutParams = LinearLayout.LayoutParams(UiKit.dp(this, 36), UiKit.dp(this, 36))
+                omnibarPrimaryRow.addView(backBtn, 0)
+            }
+            structuralPlan.primaryButtons.filter { it != ToolbarButton.BACK }.forEach { btn ->
+                val v = viewFor(btn)
+                v.layoutParams = LinearLayout.LayoutParams(UiKit.dp(this, 36), UiKit.dp(this, 36))
+                omnibarPrimaryRow.addView(v)
+            }
+            omnibarPrimaryRow.addView(tabCountBtn)
+            omnibarPrimaryRow.addView(menuBtn)
+
+            structuralPlan.overflowButtons.forEach { btn ->
+                val v = viewFor(btn)
+                v.layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(this, 34), 1f)
+                secondaryActionBar.addView(v)
+            }
+        }
+
+        // Toggle visibility only on focus transitions so addressPill keeps focus & IME without crashing.
+        addressPill.visibility = View.VISIBLE
+        if (focusPlan.addressBarExpanded) {
+            tabCountBtn.visibility = View.VISIBLE
+            menuBtn.visibility = View.GONE
+            allOptionalViews.forEach { it.visibility = View.GONE }
+            focusPlan.primaryButtons.forEach { btn ->
+                if (btn in structuralPlan.primaryButtons) {
+                    viewFor(btn).visibility = View.VISIBLE
+                }
+            }
+            secondaryActionBar.visibility = View.GONE
+        } else {
+            tabCountBtn.visibility = View.VISIBLE
+            menuBtn.visibility = View.VISIBLE
+            allOptionalViews.forEach { it.visibility = View.GONE }
+            structuralPlan.primaryButtons.forEach { viewFor(it).visibility = View.VISIBLE }
+            structuralPlan.overflowButtons.forEach { viewFor(it).visibility = View.VISIBLE }
+            secondaryActionBar.visibility = if (structuralPlan.overflowButtons.isNotEmpty()) View.VISIBLE else View.GONE
+        }
     }
 
     private fun removeBarOptionNotice(name: String) {
@@ -1418,10 +1567,12 @@ class MainActivity : Activity() {
 
     private fun handleSmartBack(tab: TabItem) {
         if (tab.isHome) return
+        val hasOpener = app.tabManager.hasLiveOpener(tab)
         val action = backNavTracker.onBackRequested(
             nowMs = android.os.SystemClock.uptimeMillis(),
             currentUrl = tab.url,
-            canGoBack = tab.canGoBack
+            canGoBack = tab.canGoBack,
+            hasOpenerTab = hasOpener
         )
         when (action) {
             BackNavigationAction.IGNORE_BOUNCE -> return
@@ -1432,6 +1583,15 @@ class MainActivity : Activity() {
             BackNavigationAction.STOP_AND_GO_BACK -> {
                 tab.session?.stop()
                 tab.session?.goBack()
+            }
+            BackNavigationAction.CLOSE_TO_OPENER -> {
+                tab.session?.stop()
+                val opener = app.tabManager.closeTabAndReturnToOpener(tab.id, ::bindSessionDelegates)
+                if (opener != null) {
+                    attachActiveTab(forceResume = true, animateKind = "switch")
+                } else {
+                    goHome(tab)
+                }
             }
             BackNavigationAction.ESCAPE_TO_HOME -> {
                 tab.session?.stop()
@@ -2015,6 +2175,9 @@ class MainActivity : Activity() {
                 request: GeckoSession.NavigationDelegate.LoadRequest
             ): GeckoResult<AllowOrDeny> {
                 val uri = request.uri
+                if (request.triggerUri != null && uri.startsWith("javascript:", ignoreCase = true)) {
+                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                }
                 if (app.prefs.nsfwFilterEnabled && (uri.startsWith("http://") || uri.startsWith("https://"))) {
                     if (NsfwFilter.isBlockedUrl(uri)) {
                         runOnUiThread {
@@ -2040,18 +2203,18 @@ class MainActivity : Activity() {
                                 val intent = if (uri.startsWith("intent://", ignoreCase = true)) {
                                     Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
                                         addCategory(Intent.CATEGORY_BROWSABLE)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         component = null
                                         selector = null
                                     }
                                 } else {
                                     Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
                                         addCategory(Intent.CATEGORY_BROWSABLE)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
                                 }
-                                if (intent.resolveActivity(packageManager) == null) {
-                                    SlideNotice.show(this@MainActivity, "No app installed for $scheme links", "close")
-                                    return@runOnUiThread
-                                }
+                                val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                                    ?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
                                 val targetPreview = ExternalProtocolPolicy.formatConfirmationTarget(uri)
                                 val msgView = UiKit.label(
                                     this@MainActivity,
@@ -2069,8 +2232,18 @@ class MainActivity : Activity() {
                                     onPositive = {
                                         try {
                                             startActivity(intent)
+                                        } catch (_: android.content.ActivityNotFoundException) {
+                                            if (fallbackUrl != null) {
+                                                session.loadUri(fallbackUrl)
+                                            } else {
+                                                SlideNotice.show(this@MainActivity, "No app installed for $scheme links", "close")
+                                            }
                                         } catch (_: Exception) {
-                                            SlideNotice.show(this@MainActivity, "Could not open external app", "close", UiKit.COLOR_DANGER)
+                                            if (fallbackUrl != null) {
+                                                session.loadUri(fallbackUrl)
+                                            } else {
+                                                SlideNotice.show(this@MainActivity, "Could not open external app", "close", UiKit.COLOR_DANGER)
+                                            }
                                         }
                                     }
                                 )
@@ -2132,6 +2305,7 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        ensureActiveSessionAttached(tab, session)
                         lastScrollY = 0
                         if (!isVideoFullscreen && !app.prefs.lockHiddenToolbar) expandToolbar(animated = true)
                         updateChrome()
@@ -2151,6 +2325,9 @@ class MainActivity : Activity() {
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
+                if (PopupSessionPolicy.shouldDenyNewSession(isFinishing, isDestroyed)) {
+                    return GeckoResult.fromValue(null)
+                }
                 val settings = GeckoSessionSettings.Builder()
                     .usePrivateMode(tab.isPrivate)
                     .useTrackingProtection(true)
@@ -2173,23 +2350,24 @@ class MainActivity : Activity() {
                     isHomePage = false,
                     isLoading = true,
                     isHibernated = false,
-                    session = newSession
+                    session = newSession,
+                    awaitingGeckoOpen = true,
+                    openerTabId = tab.id
                 )
                 bindSessionDelegates(newTab, newSession)
 
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed) {
+                    if (!PopupSessionPolicy.shouldDenyNewSession(isFinishing, isDestroyed)) {
                         captureActiveThumbnail()
                         app.tabManager.tabs.add(newTab)
                         app.tabManager.setActiveId(newTab.id)
                         geckoView.post {
                             if (isFinishing || isDestroyed) return@post
-                            if (geckoView.session !== newSession) {
-                                if (geckoView.session != null) {
-                                    try { geckoView.releaseSession() } catch (_: Exception) {}
-                                }
-                                geckoView.setSession(newSession)
+                            if (app.tabManager.activeTabId != newTab.id) return@post
+                            if (PopupSessionPolicy.shouldClearAwaitingFlag(newTab.awaitingGeckoOpen, newSession.isOpen)) {
+                                newTab.awaitingGeckoOpen = false
                             }
+                            if (!safeSetGeckoSession(newSession)) return@post
                             try { newSession.setActive(true) } catch (_: Exception) {}
                             AnimKit.animateTabCreate(geckoView)
                             AnimKit.animateBadgePulse(tabCountBtn)
@@ -2226,9 +2404,14 @@ class MainActivity : Activity() {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 val uri = response.uri
                 if (uri.startsWith("http://") || uri.startsWith("https://")) {
-                    ensureNotificationPermissionIfNeeded()
-                    downloadManager.startFromWebResponse(response) {
-                        openControlCenter(3, "downloads")
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        try {
+                            ensureNotificationPermissionIfNeeded()
+                            downloadManager.startFromWebResponse(response) {
+                                openControlCenter(3, "downloads")
+                            }
+                        } catch (_: Exception) {}
                     }
                 }
             }
@@ -2238,16 +2421,37 @@ class MainActivity : Activity() {
         }
 
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onSessionStateChange(
+                session: GeckoSession,
+                sessionState: GeckoSession.SessionState
+            ) {
+                tab.savedSessionState = sessionState
+                if (PopupSessionPolicy.shouldClearAwaitingFlag(tab.awaitingGeckoOpen, session.isOpen)) {
+                    tab.awaitingGeckoOpen = false
+                    runOnUiThread { ensureActiveSessionAttached(tab, session) }
+                }
+            }
+
             override fun onPageStart(session: GeckoSession, url: String) {
+                if (PopupSessionPolicy.shouldClearAwaitingFlag(tab.awaitingGeckoOpen, session.isOpen)) {
+                    tab.awaitingGeckoOpen = false
+                }
                 if (url.isNotBlank() && url != "about:blank") {
                     tab.isHomePage = false
                     tab.isLoading = true
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
-                        progressBar.progress = 12
+                        ensureActiveSessionAttached(tab, session)
+                        progressTrickleAnim?.cancel()
+                        progressBar.progress = 8
                         progressBar.alpha = 1f
                         progressBar.visibility = View.VISIBLE
+                        progressTrickleAnim = android.animation.ObjectAnimator.ofInt(progressBar, "progress", 8, 38).apply {
+                            duration = 900L
+                            interpolator = android.view.animation.DecelerateInterpolator()
+                            start()
+                        }
                         updateChrome()
                     }
                 }
@@ -2257,6 +2461,7 @@ class MainActivity : Activity() {
                 tab.isLoading = false
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        progressTrickleAnim?.cancel()
                         progressBar.animate().alpha(0f).setDuration(200L).withEndAction {
                             progressBar.visibility = View.INVISIBLE
                         }.start()
@@ -2279,6 +2484,7 @@ class MainActivity : Activity() {
                 tab.progress = progress
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        progressTrickleAnim?.cancel()
                         progressBar.progress = progress
                         if (progress in 1..99) {
                             progressBar.alpha = 1f
@@ -2317,15 +2523,15 @@ class MainActivity : Activity() {
                 }
                 tab.isCrashed = false
                 val fresh = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
-                try {
-                    if (geckoView.session != null) geckoView.releaseSession()
-                    geckoView.setSession(fresh)
-                    fresh.setActive(true)
-                    if (!tab.isHome && tab.url.isNotBlank()) {
-                        tab.isLoading = true
-                        fresh.loadUri(tab.url)
-                    }
-                } catch (_: Exception) {}
+                if (safeSetGeckoSession(fresh)) {
+                    try {
+                        fresh.setActive(true)
+                        if (!tab.isHome && tab.url.isNotBlank()) {
+                            tab.isLoading = true
+                            fresh.loadUri(tab.url)
+                        }
+                    } catch (_: Exception) {}
+                }
                 updateChrome()
                 SlideNotice.show(this@MainActivity, "Tab recovered after engine restart", "reload")
             } else {
@@ -2352,6 +2558,35 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun safeSetGeckoSession(session: GeckoSession): Boolean {
+        if (isFinishing || isDestroyed) return false
+        if (!session.isOpen) return false
+        return try {
+            val current = geckoView.session
+            if (current !== session) {
+                if (current != null) {
+                    try { geckoView.releaseSession() } catch (_: Exception) {}
+                }
+                geckoView.setSession(session)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Re-attaches an active popup/redirect session once GeckoView finishes opening it. */
+    private fun ensureActiveSessionAttached(tab: TabItem, session: GeckoSession) {
+        if (isFinishing || isDestroyed) return
+        if (tab.id != app.tabManager.activeTabId || !session.isOpen) return
+        if (_geckoView?.session !== session) {
+            if (safeSetGeckoSession(session)) {
+                try { session.setActive(true) } catch (_: Exception) {}
+                updateChrome()
+            }
+        }
+    }
+
     private fun attachActiveTab(
         forceResume: Boolean = false,
         animateKind: String = "switch",
@@ -2374,29 +2609,36 @@ class MainActivity : Activity() {
             return
         }
         var needsReload = false
-        if (tab.session != null && !tab.session!!.isOpen) {
+        val existingSession = tab.session
+        if (existingSession != null && PopupSessionPolicy.shouldClearAwaitingFlag(tab.awaitingGeckoOpen, existingSession.isOpen)) {
+            tab.awaitingGeckoOpen = false
+        }
+        if (PopupSessionPolicy.shouldReplaceClosedSession(existingSession != null, existingSession?.isOpen == true, tab.awaitingGeckoOpen)) {
             try { tab.session?.close() } catch (_: Exception) {}
             tab.session = null
-            needsReload = !tab.isHome
+            needsReload = !tab.isHome && tab.savedSessionState == null
         }
-        val wasNull = tab.session == null
+        if (tab.awaitingGeckoOpen && tab.session != null && tab.session?.isOpen == false) {
+            updateChrome()
+            return
+        }
+        val hadSavedState = tab.savedSessionState != null
+        val wasNull = tab.session == null && !hadSavedState
         val session = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
         val current = geckoView.session
         if (current !== session) {
-            if (current != null) {
-                try { geckoView.releaseSession() } catch (_: Exception) {}
-            }
-            geckoView.setSession(session)
-            val targetView: View = if (tab.isHome) homeOverlay else geckoView
-            when (animateKind) {
-                "create" -> AnimKit.animateTabCreate(targetView)
-                "switch" -> AnimKit.animateTabSwitch(targetView, direction = 1)
-                else -> Unit
+            if (safeSetGeckoSession(session)) {
+                val targetView: View = if (tab.isHome) homeOverlay else geckoView
+                when (animateKind) {
+                    "create" -> AnimKit.animateTabCreate(targetView)
+                    "switch" -> AnimKit.animateTabSwitch(targetView, direction = 1)
+                    else -> Unit
+                }
             }
         }
         if (forceResume) {
             try {
-                session.setActive(true)
+                try { session.setActive(true) } catch (_: Exception) {}
                 if ((needsReload || wasNull) && !tab.isHome) {
                     session.loadUri(tab.url)
                 }
@@ -2495,14 +2737,11 @@ class MainActivity : Activity() {
             currentTab ?: app.tabManager.createTab(delegateBinder = ::bindSessionDelegates)
         }
         val session = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
-        val current = geckoView.session
-        if (current !== session) {
-            if (current != null) {
-                try { geckoView.releaseSession() } catch (_: Exception) {}
-            }
-            geckoView.setSession(session)
+        safeSetGeckoSession(session)
+        if (PopupSessionPolicy.shouldClearAwaitingFlag(tab.awaitingGeckoOpen, session.isOpen)) {
+            tab.awaitingGeckoOpen = false
         }
-        if (!session.isOpen) {
+        if (PopupSessionPolicy.shouldOpenSessionInApp(session.isOpen, tab.awaitingGeckoOpen)) {
             try { session.open(app.geckoRuntime) } catch (_: Exception) {}
         }
         tab.isHomePage = false
@@ -2560,12 +2799,7 @@ class MainActivity : Activity() {
             }
         }
 
-        backBtn.visibility = if (app.prefs.showBarBackBtn) View.VISIBLE else View.GONE
-        reloadBtn.visibility = if (app.prefs.showBarReloadBtn) View.VISIBLE else View.GONE
-        homeBtn.visibility = if (app.prefs.showBarHomeBtn) View.VISIBLE else View.GONE
-        bookmarkBtn.visibility = if (app.prefs.showBarBookmarkBtn) View.VISIBLE else View.GONE
-        devToolsBtn.visibility = if (app.prefs.showBarDevToolsBtn) View.VISIBLE else View.GONE
-        newTabBtn.visibility = if (app.prefs.showBarNewTabBtn) View.VISIBLE else View.GONE
+        layoutAdaptiveOmnibar()
 
         val isBookmarked = tab != null && tab.url.startsWith("http") && app.prefs.isBookmarked(tab.url)
         val isDevOpen = _devToolsSheet?.root?.visibility == View.VISIBLE
@@ -2692,7 +2926,13 @@ class MainActivity : Activity() {
                 attachActiveTab(forceResume = true, animateKind = "create")
                 homeManager.refresh(forceRebuild = true)
             },
-            onOpenLibrary = { section -> openControlCenter(3, section) },
+            onOpenLibrary = { section ->
+                when (section) {
+                    "history" -> sideTabController.open(1)
+                    "bookmarks" -> sideTabController.open(0)
+                    else -> openControlCenter(3, section)
+                }
+            },
             onFindInPage = {
                 findBar.visibility = View.VISIBLE
                 AnimKit.animateSheetEntry(findBar)
@@ -2925,6 +3165,9 @@ class MainActivity : Activity() {
         initialLibrarySection: String = "downloads",
         scrollToExtensions: Boolean = false
     ) {
+        if (_sideTabController?.isOpen == true) {
+            _sideTabController?.close()
+        }
         settingsController.show(initialTab, initialLibrarySection, scrollToExtensions)
     }
 
@@ -2944,19 +3187,21 @@ class MainActivity : Activity() {
         }
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    private fun handleBackNavigation() {
         if (isVideoFullscreen) {
             app.tabManager.getActiveTab()?.session?.exitFullScreen()
             setVideoFullscreenUi(false)
+            return
+        }
+        if (_sideTabController?.isOpen == true) {
+            _sideTabController?.close()
             return
         }
         if (homeManager.isEditing) {
             homeManager.exitEditMode()
             return
         }
-        if (_settingsController?.isOpen() == true) {
-            _settingsController?.dismiss(animated = true)
+        if (_settingsController?.handleBack() == true) {
             return
         }
         if (findBar.visibility == View.VISIBLE) {
@@ -2973,7 +3218,13 @@ class MainActivity : Activity() {
             handleSmartBack(tab)
             return
         }
-        super.onBackPressed()
+        finish()
+    }
+
+    @Deprecated("Deprecated in Java")
+    @SuppressLint("GestureBackNavigation")
+    override fun onBackPressed() {
+        handleBackNavigation()
     }
 
     private fun showSavePasswordPrompt(url: String, title: String, username: String, password: String) {

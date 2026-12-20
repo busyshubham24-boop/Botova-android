@@ -55,9 +55,10 @@ class UiStateSyncAuditTest {
             ?: throw AssertionError("builtKey expression not found in HomeScreenManager.kt")
 
         val requiredTokens = listOf(
-            "adBlockEnabled",
-            "httpsOnly",
-            "activeSearchProvider.displayName"
+            "wallpaper.id",
+            "accent.id",
+            "clockUse24Hour",
+            "shortcutSig"
         )
         val missing = requiredTokens.filterNot { keyLine.contains(it) }
         assertTrue(

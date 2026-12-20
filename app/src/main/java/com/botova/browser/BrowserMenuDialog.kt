@@ -1453,7 +1453,28 @@ class BrowserMenuDialog(
         drawer.addView(groupRow)
         drawer.addView(panelHost)
 
-        // Footer: Settings shortcut
+        // Footer: Quick History (one-tap clear) + Settings shortcut
+        drawer.addView(hairline())
+        val quickHistoryRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 6))
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    closeThen { onOpenLibrary("history") }
+                }
+            }
+        }
+        quickHistoryRow.addView(ImageView(context).apply {
+            setImageDrawable(UiKit.iconDrawable("history", accent))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 18), UiKit.dp(context, 18)).apply {
+                marginEnd = UiKit.dp(context, 10)
+            }
+        })
+        quickHistoryRow.addView(UiKit.label(context, "History & clear data", 13.5f, UiKit.TEXT_PRIMARY, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        drawer.addView(quickHistoryRow)
         drawer.addView(hairline())
         val settingsRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL

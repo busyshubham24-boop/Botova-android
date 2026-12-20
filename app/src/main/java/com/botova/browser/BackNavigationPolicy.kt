@@ -4,18 +4,21 @@ enum class BackNavigationAction {
     IGNORE_BOUNCE,
     GO_BACK,
     STOP_AND_GO_BACK,
+    CLOSE_TO_OPENER,
     ESCAPE_TO_HOME
 }
 
 /**
- * Prevents back-button spam loops on slow-loading or history-trapping sites.
+ * Chrome-like back navigation policy with history-trap protection:
+ * - When a tab has no back history and was opened by another tab (target=_blank / window.open),
+ *   closes the child tab and returns to the opener tab where the user left off.
  * - Ignores accidental rapid double-bounce (< 200ms) on the same URL.
  * - Escalates 2nd press on a stuck URL to stop() + goBack().
- * - Escalates 3rd press on the same stuck URL within 1.6s to escape cleanly to Home.
+ * - Escalates repeated stuck presses on the same URL within 2s to escape cleanly.
  */
 class BackNavigationTracker(
     private val bounceWindowMs: Long = 200L,
-    private val stuckWindowMs: Long = 1600L
+    private val stuckWindowMs: Long = 2000L
 ) {
     private var lastUrl: String = ""
     private var lastPressMs: Long = 0L
@@ -30,10 +33,19 @@ class BackNavigationTracker(
         }
     }
 
-    fun onBackRequested(nowMs: Long, currentUrl: String, canGoBack: Boolean): BackNavigationAction {
+    fun onBackRequested(
+        nowMs: Long,
+        currentUrl: String,
+        canGoBack: Boolean,
+        hasOpenerTab: Boolean = false
+    ): BackNavigationAction {
         if (!canGoBack) {
             reset()
-            return BackNavigationAction.ESCAPE_TO_HOME
+            return if (hasOpenerTab) {
+                BackNavigationAction.CLOSE_TO_OPENER
+            } else {
+                BackNavigationAction.ESCAPE_TO_HOME
+            }
         }
         val elapsed = nowMs - lastPressMs
         if (stuckCount > 0 && currentUrl == lastUrl && elapsed in 0 until bounceWindowMs) {
@@ -44,7 +56,7 @@ class BackNavigationTracker(
             lastPressMs = nowMs
             return if (stuckCount >= 3) {
                 reset()
-                BackNavigationAction.ESCAPE_TO_HOME
+                if (hasOpenerTab) BackNavigationAction.CLOSE_TO_OPENER else BackNavigationAction.ESCAPE_TO_HOME
             } else {
                 BackNavigationAction.STOP_AND_GO_BACK
             }

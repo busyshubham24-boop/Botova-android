@@ -126,8 +126,8 @@ object SlideNotice {
                 .coerceAtLeast(UiKit.dp(context, 200))
 
             val statusBarH = getStatusBarHeight(context)
-            val topMargin = statusBarH + UiKit.dp(context, 10)
-            val bottomMargin = UiKit.dp(context, 78)
+            val topMargin = statusBarH + UiKit.dp(context, 68)
+            val bottomMargin = UiKit.dp(context, 84)
             val sideMargin = UiKit.dp(context, 12)
             activePosition = pos
             activeOrigin = origin
