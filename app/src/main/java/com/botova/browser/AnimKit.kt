@@ -194,6 +194,9 @@ object AnimKit {
                 override fun onAnimationEnd(animation: Animator) {
                     root.setLayerType(View.LAYER_TYPE_NONE, null)
                 }
+                override fun onAnimationCancel(animation: Animator) {
+                    root.setLayerType(View.LAYER_TYPE_NONE, null)
+                }
             })
             start()
         }
@@ -255,6 +258,9 @@ object AnimKit {
                 override fun onAnimationEnd(animation: Animator) {
                     root.setLayerType(View.LAYER_TYPE_NONE, null)
                 }
+                override fun onAnimationCancel(animation: Animator) {
+                    root.setLayerType(View.LAYER_TYPE_NONE, null)
+                }
             })
             start()
         }
@@ -308,13 +314,19 @@ object AnimKit {
                 override fun onAnimationEnd(animation: Animator) {
                     container.setLayerType(View.LAYER_TYPE_NONE, null)
                 }
+                override fun onAnimationCancel(animation: Animator) {
+                    container.setLayerType(View.LAYER_TYPE_NONE, null)
+                }
             })
             start()
         }
     }
 
+    private fun isSurfaceBackedView(view: View): Boolean =
+        view.javaClass.name.contains("GeckoView") || view is android.view.SurfaceView
+
     fun animateTabCreate(view: View) {
-        if (reducedMotionEnabled) {
+        if (reducedMotionEnabled || isSurfaceBackedView(view)) {
             view.alpha = 1f
             view.scaleX = 1f
             view.scaleY = 1f
@@ -351,13 +363,16 @@ object AnimKit {
                 override fun onAnimationEnd(animation: Animator) {
                     view.setLayerType(View.LAYER_TYPE_NONE, null)
                 }
+                override fun onAnimationCancel(animation: Animator) {
+                    view.setLayerType(View.LAYER_TYPE_NONE, null)
+                }
             })
             start()
         }
     }
 
     fun animateTabSwitch(view: View, direction: Int = 1) {
-        if (reducedMotionEnabled) {
+        if (reducedMotionEnabled || isSurfaceBackedView(view)) {
             view.alpha = 1f
             view.scaleX = 1f
             view.scaleY = 1f

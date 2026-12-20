@@ -27,7 +27,10 @@ data class TabItem(
     var isSecure: Boolean = false,
     var visitedGoogleAuth: Boolean = false,
     var thumbnail: Bitmap? = null,
-    var session: GeckoSession? = null
+    var session: GeckoSession? = null,
+    var awaitingGeckoOpen: Boolean = false,
+    var openerTabId: String? = null,
+    var savedSessionState: GeckoSession.SessionState? = null
 ) {
     val isHome: Boolean get() = isHomePage
 }
@@ -166,8 +169,9 @@ class TabManager(
             persistTabs()
             return target
         }
+        val hadSavedState = target.savedSessionState != null
         ensureSession(target, delegateBinder)
-        if (wasHibernatedOrCrashed && !target.isHomePage && target.url.isNotBlank()) {
+        if (wasHibernatedOrCrashed && !hadSavedState && !target.awaitingGeckoOpen && !target.isHomePage && target.url.isNotBlank()) {
             target.isLoading = true
             target.session?.loadUri(target.url)
         }
@@ -177,7 +181,10 @@ class TabManager(
 
     fun ensureSession(tab: TabItem, delegateBinder: (TabItem, GeckoSession) -> Unit): GeckoSession {
         tab.session?.let { existing ->
-            if (!existing.isOpen) {
+            if (PopupSessionPolicy.shouldClearAwaitingFlag(tab.awaitingGeckoOpen, existing.isOpen)) {
+                tab.awaitingGeckoOpen = false
+            }
+            if (PopupSessionPolicy.shouldOpenSessionInApp(existing.isOpen, tab.awaitingGeckoOpen)) {
                 existing.open(runtimeProvider())
             }
             tab.isHibernated = false
@@ -201,7 +208,11 @@ class TabManager(
         val session = GeckoSession(settings)
         delegateBinder(tab, session)
         session.open(runtimeProvider())
+        tab.savedSessionState?.let { state ->
+            try { session.restoreState(state) } catch (_: Exception) {}
+        }
         tab.session = session
+        tab.awaitingGeckoOpen = false
         tab.isHibernated = false
         return session
     }
@@ -245,6 +256,19 @@ class TabManager(
         }
     }
 
+    fun hasLiveOpener(tab: TabItem): Boolean {
+        val opener = tab.openerTabId ?: return false
+        return opener != tab.id && tabs.any { it.id == opener }
+    }
+
+    fun closeTabAndReturnToOpener(tabId: String, delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem? {
+        val tab = tabs.firstOrNull { it.id == tabId } ?: return null
+        val openerId = tab.openerTabId ?: return null
+        if (openerId == tabId || tabs.none { it.id == openerId }) return null
+        closeTab(tabId, delegateBinder)
+        return selectTab(openerId, delegateBinder)
+    }
+
     fun closeTab(tabId: String, delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem {
         val idx = tabs.indexOfFirst { it.id == tabId }
         if (idx >= 0) {
@@ -274,7 +298,7 @@ class TabManager(
             return next
         }
         persistTabs()
-        return getActiveTab()!!
+        return getActiveTab() ?: tabs.first()
     }
 
     fun burnAllTabs(delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem {

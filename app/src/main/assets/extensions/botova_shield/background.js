@@ -187,7 +187,9 @@ function onBeforeRequestHandler(details) {
   const reqHost = extractHostFast(url);
   const paused = isHostPaused(details.originUrl, details.documentUrl, reqHost);
 
-  if (details.type === "main_frame" && config.stripTrackingParams && !paused) {
+  const isGoogleRedirect = (reqHost === "www.google.com" || reqHost === "google.com" || reqHost.endsWith(".google.com") || reqHost.endsWith("googleadservices.com")) &&
+    (url.indexOf("/url?") !== -1 || url.indexOf("/aclk?") !== -1 || reqHost.endsWith("googleadservices.com"));
+  if (details.type === "main_frame" && config.stripTrackingParams && !paused && !isGoogleRedirect) {
     const cleaned = stripParams(url);
     if (cleaned && cleaned !== url) {
       if (config.devToolsOpen) reqMeta.delete(details.requestId);
@@ -286,23 +288,42 @@ function onErrorOccurredHandler(details) {
   });
 }
 
-let beforeRequestAttached = false;
+let beforeRequestKey = "";
 let devToolsListenersAttached = false;
 
-// Dynamically attach/detach webRequest listeners so inactive features incur zero IPC overhead
-// on heavy sites (e.g. YouTube) that fire dozens of concurrent subresource requests.
+// Dynamically attach/detach webRequest listeners with narrow resource-type filters so CSS, fonts,
+// video/audio streams, websockets, and (when clean-links is off) main_frame never pay blocking IPC.
 function syncWebRequestListeners() {
-  const needBeforeRequest = config.adBlockEnabled || config.blockGoogleSso || config.stripTrackingParams || config.devToolsOpen;
-  if (needBeforeRequest && !beforeRequestAttached) {
-    browser.webRequest.onBeforeRequest.addListener(
-      onBeforeRequestHandler,
-      { urls: ["<all_urls>"] },
-      ["blocking"]
-    );
-    beforeRequestAttached = true;
-  } else if (!needBeforeRequest && beforeRequestAttached) {
-    browser.webRequest.onBeforeRequest.removeListener(onBeforeRequestHandler);
-    beforeRequestAttached = false;
+  const needSubresources = config.adBlockEnabled || config.blockGoogleSso;
+  const needMainFrame = config.stripTrackingParams;
+  const needAll = config.devToolsOpen;
+  let filter = null;
+  let key = "";
+  if (needAll) {
+    filter = { urls: ["<all_urls>"] };
+    key = "all";
+  } else if (needSubresources || needMainFrame) {
+    const types = [];
+    if (needMainFrame) types.push("main_frame");
+    if (needSubresources) {
+      types.push("script", "xmlhttprequest", "sub_frame", "image", "ping", "beacon", "object", "other");
+    }
+    filter = { urls: ["<all_urls>"], types };
+    key = types.join(",");
+  }
+
+  if (key !== beforeRequestKey) {
+    if (beforeRequestKey) {
+      try { browser.webRequest.onBeforeRequest.removeListener(onBeforeRequestHandler); } catch (e) {}
+    }
+    if (filter) {
+      browser.webRequest.onBeforeRequest.addListener(
+        onBeforeRequestHandler,
+        filter,
+        ["blocking"]
+      );
+    }
+    beforeRequestKey = key;
   }
 
   if (config.devToolsOpen && !devToolsListenersAttached) {
