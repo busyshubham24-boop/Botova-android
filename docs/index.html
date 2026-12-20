@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Botova Browser 3.1 — Open-Source Fast and Private Android Browser</title>
+  <title>Botova Browser 3.1 — Fast, Private Open-Source Android Browser</title>
   <meta name="description" content="Download Botova Browser 3.1 for Android: an open-source, privacy-focused browser built on Mozilla GeckoView 162 with a native Rust ad-blocking core, per-site Google Auth isolation, Firefox WebExtensions, customizable UI packs, and on-device mobile DevTools.">
   <meta name="keywords" content="Botova Browser, Botova 3.1, open source Android browser, privacy Android browser, Mozilla GeckoView browser, customizable Android browser, ad blocker browser Android, Firefox extensions Android, Android browser with DevTools, local password vault browser">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
-  <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0c0c0e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
   <link rel="canonical" href="https://busyshubham24-boop.github.io/Botova-android/">
 
   <link rel="shortcut icon" href="/Botova-android/favicon.ico">
@@ -20,13 +20,9 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/Botova-android/apple-touch-icon.png">
   <link rel="manifest" href="/Botova-android/site.webmanifest">
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Botova Browser">
-  <meta property="og:title" content="Botova Browser 3.1 — Open-Source Fast and Private Android Browser">
+  <meta property="og:title" content="Botova Browser 3.1 — Fast, Private Open-Source Android Browser">
   <meta property="og:description" content="Open-source Mozilla GeckoView Android browser with native Rust ad blocking, per-site Google Auth isolation, Firefox extensions, customizable UI packs, and on-device DevTools.">
   <meta property="og:url" content="https://busyshubham24-boop.github.io/Botova-android/">
   <meta property="og:image" content="https://busyshubham24-boop.github.io/Botova-android/og-preview.png">
@@ -35,7 +31,7 @@
   <meta property="og:image:alt" content="Botova Browser 3.1 for Android powered by Mozilla GeckoView">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Botova Browser 3.1 — Open-Source Fast and Private Android Browser">
+  <meta name="twitter:title" content="Botova Browser 3.1 — Fast, Private Open-Source Android Browser">
   <meta name="twitter:description" content="Download Botova 3.1: open-source Mozilla GeckoView Android browser with built-in ad blocking, per-site Google Auth isolation, Firefox extensions, and mobile DevTools.">
   <meta name="twitter:image" content="https://busyshubham24-boop.github.io/Botova-android/og-preview.png">
 
@@ -46,19 +42,13 @@
       {
         "@type": "WebSite",
         "name": "Botova Browser",
-        "alternateName": [
-          "Botova Browser for Android",
-          "Botova"
-        ],
+        "alternateName": ["Botova Browser for Android", "Botova"],
         "url": "https://busyshubham24-boop.github.io/Botova-android/"
       },
       {
         "@type": "SoftwareApplication",
         "name": "Botova Browser",
-        "alternateName": [
-          "Botova Browser 3.1",
-          "Botova Android"
-        ],
+        "alternateName": ["Botova Browser 3.1", "Botova Android"],
         "applicationCategory": "BrowserApplication",
         "applicationSubCategory": "Privacy Web Browser",
         "operatingSystem": "Android 8.0 - Android 16 (API 26-36)",
@@ -95,53 +85,16 @@
 
   <style>
     :root {
-      --bg: #f7f6f3;
-      --bg-subtle: #efede8;
-      --surface: #ffffff;
-      --ink: #141413;
-      --ink-secondary: #52504c;
-      --ink-muted: #78756f;
-      --border: #e5e2dc;
-      --border-strong: #d4d0c8;
-      --accent: #d94e2a;
-      --accent-soft: rgba(217, 78, 42, 0.1);
-      --invert-bg: #151517;
-      --invert-surface: #1f1f23;
-      --invert-ink: #f5f4f0;
-      --invert-muted: #a6a39d;
-      --invert-border: #2b2b30;
-      --shadow-sm: 0 1px 2px rgba(20, 20, 19, 0.04);
-      --shadow-md: 0 12px 32px -12px rgba(20, 20, 19, 0.12), 0 2px 6px rgba(20, 20, 19, 0.04);
-      --shadow-phone: 0 30px 60px -20px rgba(20, 20, 19, 0.22), 0 6px 18px rgba(20, 20, 19, 0.08);
-      --nav-bg: rgba(247, 246, 243, 0.84);
-      --radius-sm: 8px;
-      --radius-md: 14px;
-      --radius-lg: 20px;
-      --max-w: 1040px;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0c0c0e;
-        --bg-subtle: #131316;
-        --surface: #161619;
-        --ink: #f3f2ee;
-        --ink-secondary: #b0aea8;
-        --ink-muted: #7d7b76;
-        --border: #242429;
-        --border-strong: #32323a;
-        --accent: #f06a46;
-        --accent-soft: rgba(240, 106, 70, 0.14);
-        --invert-bg: #18181c;
-        --invert-surface: #202026;
-        --invert-ink: #f3f2ee;
-        --invert-muted: #a6a39d;
-        --invert-border: #2c2c33;
-        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-        --shadow-md: 0 14px 34px -14px rgba(0, 0, 0, 0.65);
-        --shadow-phone: 0 32px 64px -18px rgba(0, 0, 0, 0.75);
-        --nav-bg: rgba(12, 12, 14, 0.82);
-      }
+      --bg: #000000;
+      --panel: #111113;
+      --panel-hover: #17171a;
+      --text: #f5f5f7;
+      --text-secondary: #a1a1a6;
+      --text-muted: #6e6e73;
+      --border: #222225;
+      --link: #2997ff;
+      --code-bg: #18181b;
+      --max-w: 980px;
     }
 
     *, *::before, *::after {
@@ -155,16 +108,17 @@
 
     body {
       margin: 0;
-      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background-color: var(--bg);
-      color: var(--ink);
-      font-size: 16px;
-      line-height: 1.7;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 17px;
+      line-height: 1.65;
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
     }
 
     a {
-      color: var(--accent);
+      color: var(--link);
       text-decoration: none;
     }
 
@@ -179,14 +133,14 @@
       padding: 0 24px;
     }
 
-    /* Sticky frosted navigation */
+    /* Navigation */
     header {
       position: sticky;
       top: 0;
-      z-index: 40;
-      background-color: var(--nav-bg);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      z-index: 50;
+      background-color: rgba(0, 0, 0, 0.8);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
       border-bottom: 1px solid var(--border);
     }
 
@@ -194,19 +148,18 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 64px;
-      gap: 16px;
+      height: 56px;
+      gap: 20px;
     }
 
     .brand {
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      font-weight: 700;
       font-size: 15px;
+      font-weight: 600;
       letter-spacing: -0.01em;
-      color: var(--ink);
-      text-decoration: none;
+      color: var(--text);
     }
 
     .brand:hover {
@@ -214,573 +167,207 @@
     }
 
     .brand img {
-      width: 28px;
-      height: 28px;
-      border-radius: 7px;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
       display: block;
-    }
-
-    .nav-right {
-      display: flex;
-      align-items: center;
-      gap: 24px;
     }
 
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 22px;
-      font-size: 14px;
-      font-weight: 500;
+      gap: 28px;
+      font-size: 13.5px;
+      font-weight: 400;
     }
 
     .nav-links a {
-      color: var(--ink-secondary);
+      color: var(--text-secondary);
       transition: color 0.15s ease;
     }
 
     .nav-links a:hover {
-      color: var(--ink);
-      text-decoration: none;
-    }
-
-    .nav-cta {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background-color: var(--ink);
-      color: var(--bg);
-      font-size: 13px;
-      font-weight: 600;
-      padding: 8px 14px;
-      border-radius: 999px;
-      text-decoration: none;
-      transition: transform 0.15s ease, opacity 0.15s ease;
-    }
-
-    .nav-cta:hover {
-      opacity: 0.9;
-      transform: translateY(-1px);
+      color: var(--text);
       text-decoration: none;
     }
 
     /* Hero */
     .hero {
-      padding: 68px 0 56px;
-      display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
-      gap: 56px;
-      align-items: center;
+      padding: 112px 0 96px;
+      text-align: center;
+      max-width: 740px;
+      margin: 0 auto;
     }
 
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--ink-secondary);
-      background-color: var(--surface);
-      border: 1px solid var(--border);
-      padding: 5px 12px;
-      border-radius: 999px;
-      margin-bottom: 22px;
-      box-shadow: var(--shadow-sm);
-    }
-
-    .pill-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background-color: var(--accent);
-      flex-shrink: 0;
+    .hero-kicker {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin: 0 0 18px;
     }
 
     h1 {
-      font-size: clamp(2.4rem, 4.8vw, 3.6rem);
-      line-height: 1.08;
-      letter-spacing: -0.03em;
+      font-size: clamp(2.75rem, 6.5vw, 4.5rem);
+      line-height: 1.05;
+      letter-spacing: -0.035em;
       font-weight: 700;
-      margin: 0 0 20px;
+      margin: 0 0 24px;
+      color: var(--text);
     }
 
-    h1 em {
-      font-family: "Instrument Serif", Georgia, serif;
-      font-style: italic;
+    .hero-lead {
+      font-size: clamp(1.1rem, 2.2vw, 1.32rem);
+      line-height: 1.55;
+      color: var(--text-secondary);
+      margin: 0 auto 40px;
+      max-width: 620px;
       font-weight: 400;
-      font-size: 1.1em;
-      letter-spacing: -0.01em;
-      color: var(--accent);
-    }
-
-    .lead {
-      font-size: 17.5px;
-      line-height: 1.68;
-      color: var(--ink-secondary);
-      margin: 0 0 30px;
-      max-width: 540px;
     }
 
     .hero-actions {
       display: flex;
+      justify-content: center;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 18px;
+      gap: 14px;
+      margin-bottom: 22px;
     }
 
     .btn-primary {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background-color: var(--accent);
-      color: #ffffff;
-      font-weight: 600;
+      display: inline-block;
+      background-color: #ffffff;
+      color: #000000;
       font-size: 15px;
-      padding: 13px 22px;
-      border-radius: 10px;
-      text-decoration: none;
-      box-shadow: 0 4px 14px rgba(217, 78, 42, 0.25);
-      transition: transform 0.15s ease, filter 0.15s ease;
+      font-weight: 600;
+      padding: 13px 26px;
+      border-radius: 999px;
+      transition: opacity 0.15s ease;
     }
 
     .btn-primary:hover {
-      filter: brightness(1.06);
-      transform: translateY(-1px);
+      opacity: 0.88;
       text-decoration: none;
     }
 
     .btn-secondary {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background-color: var(--surface);
-      color: var(--ink);
-      border: 1px solid var(--border-strong);
-      font-weight: 600;
+      display: inline-block;
+      background-color: transparent;
+      color: var(--text);
+      border: 1px solid #3a3a3f;
       font-size: 15px;
-      padding: 12px 20px;
-      border-radius: 10px;
-      text-decoration: none;
-      box-shadow: var(--shadow-sm);
-      transition: border-color 0.15s ease, transform 0.15s ease;
+      font-weight: 500;
+      padding: 12px 24px;
+      border-radius: 999px;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
     }
 
     .btn-secondary:hover {
-      border-color: var(--ink-muted);
-      transform: translateY(-1px);
+      border-color: var(--text-secondary);
+      background-color: #111113;
       text-decoration: none;
     }
 
     .hero-meta {
       font-size: 13px;
-      color: var(--ink-muted);
+      color: var(--text-muted);
       margin: 0;
     }
 
     .hero-meta a {
-      color: var(--ink-secondary);
-      text-decoration: underline;
-      text-underline-offset: 3px;
+      color: var(--text-secondary);
     }
 
-    /* Tactile Android Phone Preview */
-    .phone-stage {
-      display: flex;
-      justify-content: center;
-      align-items: center;
+    /* Sections */
+    section {
+      padding: 80px 0;
+      border-top: 1px solid var(--border);
     }
 
-    .phone-frame {
-      width: 296px;
-      background-color: #121215;
-      border-radius: 38px;
-      padding: 11px;
-      box-shadow: var(--shadow-phone);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-    }
-
-    .phone-screen {
-      background: linear-gradient(180deg, #1b1b20 0%, #121216 100%);
-      border-radius: 28px;
-      padding: 14px 16px 14px;
-      color: #f3f2ee;
-      display: flex;
-      flex-direction: column;
-      min-height: 492px;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .phone-status {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 11px;
-      font-weight: 600;
-      color: #a1a1aa;
-      margin-bottom: 18px;
-    }
-
-    .phone-camera {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background-color: #09090b;
-      border: 1px solid #27272a;
-    }
-
-    .ntp-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 28px;
-    }
-
-    .ntp-library-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11.5px;
-      font-weight: 600;
-      color: #e4e4e7;
-      background-color: rgba(255, 255, 255, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      padding: 5px 11px;
-      border-radius: 999px;
-    }
-
-    .ntp-shield-pill {
-      font-size: 11px;
-      font-weight: 600;
-      color: #f06a46;
-      background-color: rgba(240, 106, 70, 0.14);
-      padding: 4px 9px;
-      border-radius: 999px;
-    }
-
-    .ntp-clock {
-      text-align: center;
-      margin: 8px 0 28px;
-    }
-
-    .ntp-time {
-      font-size: 40px;
+    .section-title {
+      font-size: clamp(1.9rem, 3.8vw, 2.65rem);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
       font-weight: 700;
-      letter-spacing: -0.04em;
-      line-height: 1;
-      color: #fafaf9;
+      margin: 0 0 16px;
     }
 
-    .ntp-date {
-      font-size: 12px;
-      color: #8e8e93;
-      margin-top: 6px;
-    }
-
-    .ntp-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 10px;
-      margin-bottom: auto;
-    }
-
-    .ntp-tile {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .ntp-icon {
-      width: 46px;
-      height: 46px;
-      border-radius: 13px;
-      background-color: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 13px;
-      font-weight: 700;
-      color: #e4e4e7;
-    }
-
-    .ntp-tile.add .ntp-icon {
-      border-style: dashed;
-      color: #a1a1aa;
-      background: transparent;
-    }
-
-    .ntp-label {
-      font-size: 10px;
-      color: #a1a1aa;
-      white-space: nowrap;
-    }
-
-    .ntp-bar {
-      margin-top: 24px;
-      background-color: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 16px;
-      padding: 9px 11px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .ntp-url {
-      font-size: 12px;
-      color: #a1a1aa;
-      flex: 1;
-    }
-
-    .ntp-tab-count {
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      border: 1.5px solid #d4d4d8;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 10px;
-      font-weight: 700;
-      color: #f4f4f5;
-    }
-
-    .ntp-dots {
-      font-size: 14px;
-      color: #d4d4d8;
-      letter-spacing: 1px;
-      padding: 0 2px;
-    }
-
-    /* Metric strip */
-    .metrics {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      background-color: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      box-shadow: var(--shadow-sm);
-      margin-bottom: 72px;
-      overflow: hidden;
-    }
-
-    .metric {
-      padding: 20px 22px;
-      border-right: 1px solid var(--border);
-    }
-
-    .metric:last-child {
-      border-right: none;
-    }
-
-    .metric-val {
+    .section-intro {
       font-size: 18px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      color: var(--ink);
-      margin-bottom: 3px;
-    }
-
-    .metric-label {
-      font-size: 13px;
-      color: var(--ink-muted);
-    }
-
-    /* Section headers */
-    .section-block {
-      margin-bottom: 76px;
-    }
-
-    .section-head {
-      margin-bottom: 32px;
+      line-height: 1.6;
+      color: var(--text-secondary);
       max-width: 640px;
+      margin: 0 0 48px;
     }
 
-    .eyebrow {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 12px;
-      font-weight: 500;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--accent);
-      margin: 0 0 10px;
-    }
-
-    h2 {
-      font-size: clamp(1.65rem, 3vw, 2.2rem);
-      line-height: 1.2;
-      letter-spacing: -0.025em;
-      font-weight: 700;
-      margin: 0 0 12px;
-    }
-
-    .section-sub {
-      font-size: 16.5px;
-      color: var(--ink-secondary);
-      margin: 0;
-    }
-
-    /* Editorial Feature Cards (Paragraph-based) */
-    .feature-stack {
+    /* Feature Panels */
+    .feature-list {
       display: flex;
       flex-direction: column;
-      gap: 18px;
-    }
-
-    .feature-row {
-      display: grid;
-      grid-template-columns: 76px 1fr;
       gap: 20px;
-      background-color: var(--surface);
+    }
+
+    .panel {
+      background-color: var(--panel);
       border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 28px 30px;
-      box-shadow: var(--shadow-sm);
-      transition: border-color 0.2s ease, transform 0.2s ease;
+      border-radius: 20px;
+      padding: 36px 40px;
     }
 
-    .feature-row:hover {
-      border-color: var(--border-strong);
-      transform: translateY(-2px);
+    .panel h3 {
+      font-size: 22px;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+      font-weight: 600;
+      margin: 0 0 12px;
+      color: var(--text);
     }
 
-    .feature-num {
-      font-family: "Instrument Serif", Georgia, serif;
-      font-size: 34px;
-      line-height: 1;
-      color: var(--accent);
-      padding-top: 2px;
-    }
-
-    .feature-body h3 {
-      font-size: 19px;
-      line-height: 1.35;
-      letter-spacing: -0.015em;
-      font-weight: 700;
-      margin: 0 0 10px;
-    }
-
-    .feature-body p {
+    .panel p {
       margin: 0;
-      color: var(--ink-secondary);
-      font-size: 15.5px;
-      line-height: 1.72;
+      color: var(--text-secondary);
+      font-size: 16.5px;
+      line-height: 1.7;
+      max-width: 72ch;
     }
 
-    .feature-tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 16px;
-    }
-
-    .tag {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 11.5px;
-      color: var(--ink-secondary);
-      background-color: var(--bg-subtle);
-      border: 1px solid var(--border);
-      padding: 3px 9px;
-      border-radius: 6px;
-    }
-
-    /* Inverted 3.1 Release Band */
-    .release-band {
-      background-color: var(--invert-bg);
-      color: var(--invert-ink);
-      border: 1px solid var(--invert-border);
-      border-radius: var(--radius-lg);
-      padding: 40px 42px;
-      box-shadow: var(--shadow-md);
-    }
-
-    .release-band h2 {
-      color: var(--invert-ink);
-    }
-
-    .release-band .section-sub {
-      color: var(--invert-muted);
-    }
-
-    .release-grid {
+    /* Two-column grid for 3.1 release & install */
+    .two-col {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 18px;
-      margin-top: 28px;
+      gap: 20px;
     }
 
-    .release-item {
-      background-color: var(--invert-surface);
-      border: 1px solid var(--invert-border);
-      border-radius: var(--radius-md);
-      padding: 22px 24px;
+    .two-col .panel {
+      padding: 30px 32px;
     }
 
-    .release-item h3 {
-      font-size: 16px;
-      font-weight: 650;
-      margin: 0 0 8px;
-      color: var(--invert-ink);
-    }
-
-    .release-item p {
-      margin: 0;
-      font-size: 14.5px;
-      line-height: 1.65;
-      color: var(--invert-muted);
-    }
-
-    /* Install & Specs split */
-    .install-grid {
-      display: grid;
-      grid-template-columns: 1.1fr 0.9fr;
-      gap: 24px;
-      align-items: start;
-    }
-
-    .card {
-      background-color: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 28px;
-      box-shadow: var(--shadow-sm);
-    }
-
-    .card h3 {
+    .two-col .panel h3 {
       font-size: 18px;
-      font-weight: 700;
-      margin: 0 0 10px;
     }
 
-    .card p {
-      margin: 0 0 16px;
-      font-size: 15px;
-      color: var(--ink-secondary);
-    }
-
-    pre {
-      margin: 0 0 18px;
-      padding: 14px 16px;
-      background-color: var(--bg-subtle);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      overflow-x: auto;
-      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-      font-size: 12.5px;
-      line-height: 1.6;
-      color: var(--ink);
+    .two-col .panel p {
+      font-size: 15.5px;
     }
 
     code {
-      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 0.88em;
-      background-color: var(--bg-subtle);
+      background-color: var(--code-bg);
+      color: #e4e4e7;
       padding: 2px 6px;
       border-radius: 5px;
+    }
+
+    pre {
+      margin: 18px 0 24px;
+      padding: 16px 18px;
+      background-color: #09090b;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #e4e4e7;
     }
 
     pre code {
@@ -792,22 +379,26 @@
     .specs {
       width: 100%;
       border-collapse: collapse;
-      font-size: 14.5px;
+      font-size: 15px;
     }
 
     .specs th,
     .specs td {
       text-align: left;
-      padding: 11px 0;
+      padding: 13px 0;
       border-bottom: 1px solid var(--border);
       vertical-align: top;
     }
 
     .specs th {
       width: 38%;
-      color: var(--ink-muted);
+      color: var(--text-muted);
       font-weight: 500;
-      padding-right: 12px;
+      padding-right: 16px;
+    }
+
+    .specs td {
+      color: var(--text);
     }
 
     .specs tr:last-child th,
@@ -816,13 +407,12 @@
       padding-bottom: 0;
     }
 
-
     /* Footer */
     footer {
       border-top: 1px solid var(--border);
-      padding: 32px 0 48px;
-      font-size: 14px;
-      color: var(--ink-muted);
+      padding: 36px 0 56px;
+      font-size: 13.5px;
+      color: var(--text-muted);
     }
 
     .footer-inner {
@@ -836,58 +426,52 @@
     .footer-links {
       display: flex;
       flex-wrap: wrap;
-      gap: 20px;
+      gap: 24px;
     }
 
     .footer-links a {
-      color: var(--ink-secondary);
-      font-weight: 500;
+      color: var(--text-secondary);
     }
 
     .footer-links a:hover {
-      color: var(--ink);
+      color: var(--text);
     }
 
-    /* Responsive */
-    @media (max-width: 880px) {
+    @media (max-width: 768px) {
       .hero {
-        grid-template-columns: 1fr;
-        gap: 44px;
-        padding: 48px 0 44px;
+        padding: 76px 0 64px;
+        text-align: left;
       }
 
-      .metrics {
-        grid-template-columns: repeat(2, 1fr);
+      .hero-lead {
+        margin-left: 0;
       }
 
-      .metric:nth-child(2) {
-        border-right: none;
+      .hero-actions {
+        justify-content: flex-start;
       }
 
-      .metric:nth-child(1),
-      .metric:nth-child(2) {
-        border-bottom: 1px solid var(--border);
+      section {
+        padding: 56px 0;
       }
 
-      .release-grid,
-      .install-grid {
+      .panel,
+      .two-col .panel {
+        padding: 26px 24px;
+      }
+
+      .two-col {
         grid-template-columns: 1fr;
       }
     }
 
-    @media (max-width: 640px) {
+    @media (max-width: 560px) {
       .nav-links {
+        gap: 16px;
+      }
+
+      .nav-links a:nth-child(2) {
         display: none;
-      }
-
-      .feature-row {
-        grid-template-columns: 1fr;
-        gap: 10px;
-        padding: 22px;
-      }
-
-      .release-band {
-        padding: 28px 22px;
       }
     }
   </style>
@@ -896,245 +480,135 @@
   <header>
     <div class="container nav">
       <a class="brand" href="/Botova-android/">
-        <img src="/Botova-android/favicon-96x96.png" alt="Botova Browser icon" width="28" height="28">
+        <img src="/Botova-android/favicon-96x96.png" alt="Botova Browser icon" width="24" height="24">
         <span>Botova</span>
       </a>
-      <div class="nav-right">
-        <nav class="nav-links" aria-label="Primary navigation">
-          <a href="#features">Features</a>
-          <a href="#whats-new">3.1 Release</a>
-          <a href="#install">Install</a>
-          <a href="https://github.com/busyshubham24-boop/Botova-android" rel="noopener">GitHub</a>
-        </nav>
-        <a class="nav-cta" href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk">Download 3.1</a>
-      </div>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features">Features</a>
+        <a href="#release">3.1 Release</a>
+        <a href="#install">Download</a>
+        <a href="https://github.com/busyshubham24-boop/Botova-android" rel="noopener">GitHub</a>
+      </nav>
     </div>
   </header>
 
   <main class="container">
-    <section class="hero" aria-labelledby="hero-heading">
-      <div>
-        <div class="pill">
-          <span class="pill-dot" aria-hidden="true"></span>
-          <span>Botova 3.1 &middot; GeckoView 162 &middot; Open Source</span>
-        </div>
-        <h1 id="hero-heading">
-          The Android browser built for people who care <em>how it runs.</em>
-        </h1>
-        <p class="lead">
-          Botova is a fast, private, and deeply customizable Android web browser powered directly by Mozilla GeckoView 162 and a native Rust filtering core. Zero Chromium, zero telemetry, and zero cloud accounts.
-        </p>
-        <div class="hero-actions">
-          <a class="btn-primary" href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk">Download v3.1 APK (91.8 MB)</a>
-          <a class="btn-secondary" href="https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1" rel="noopener">Release Notes</a>
-        </div>
-        <p class="hero-meta">
-          Android 8.0–16 (<code>arm64-v8a</code>) &middot; MIT License &middot;
-          <a href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk.sha256">SHA-256 Checksum</a>
-        </p>
+    <div class="hero">
+      <p class="hero-kicker">Botova Browser 3.1 for Android</p>
+      <h1>Fast, private, and yours to shape.</h1>
+      <p class="hero-lead">
+        An open-source Android web browser built directly on Mozilla GeckoView 162 and a native Rust filtering core. No Chromium, no telemetry, and no cloud accounts.
+      </p>
+      <div class="hero-actions">
+        <a class="btn-primary" href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk">Download v3.1 APK</a>
+        <a class="btn-secondary" href="https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1" rel="noopener">Release Notes</a>
       </div>
+      <p class="hero-meta">
+        91.8 MB &middot; Android 8.0–16 (<code>arm64-v8a</code>) &middot; MIT License &middot;
+        <a href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk.sha256">SHA-256</a>
+      </p>
+    </div>
 
-      <div class="phone-stage" aria-hidden="true">
-        <div class="phone-frame">
-          <div class="phone-screen">
-            <div class="phone-status">
-              <span>9:41</span>
-              <span class="phone-camera"></span>
-              <span>5G &middot; 96%</span>
-            </div>
-            <div class="ntp-top">
-              <span class="ntp-library-pill">Library</span>
-              <span class="ntp-shield-pill">Shield On</span>
-            </div>
-            <div class="ntp-clock">
-              <div class="ntp-time">09:41</div>
-              <div class="ntp-date">Botova 3.1 &middot; Private &amp; Fast</div>
-            </div>
-            <div class="ntp-grid">
-              <div class="ntp-tile">
-                <div class="ntp-icon">GH</div>
-                <span class="ntp-label">GitHub</span>
-              </div>
-              <div class="ntp-tile">
-                <div class="ntp-icon">WK</div>
-                <span class="ntp-label">Wikipedia</span>
-              </div>
-              <div class="ntp-tile">
-                <div class="ntp-icon">HN</div>
-                <span class="ntp-label">Hacker News</span>
-              </div>
-              <div class="ntp-tile add">
-                <div class="ntp-icon">+</div>
-                <span class="ntp-label">Add</span>
-              </div>
-            </div>
-            <div class="ntp-bar">
-              <span class="ntp-url">Search or enter address</span>
-              <span class="ntp-tab-count">4</span>
-              <span class="ntp-dots">&hellip;</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+    <section id="features" aria-labelledby="features-heading">
+      <h2 id="features-heading" class="section-title">Built without compromise.</h2>
+      <p class="section-intro">
+        Every layer of Botova runs locally on your phone, designed for speed, privacy, and everyday reliability.
+      </p>
 
-    <section class="metrics" aria-label="Key technical highlights">
-      <div class="metric">
-        <div class="metric-val">GeckoView 162</div>
-        <div class="metric-label">Independent rendering engine</div>
-      </div>
-      <div class="metric">
-        <div class="metric-val">Rust + C Core</div>
-        <div class="metric-label">Native JNI ad &amp; URL filtering</div>
-      </div>
-      <div class="metric">
-        <div class="metric-val">0 Trackers</div>
-        <div class="metric-label">No Play Services or telemetry</div>
-      </div>
-      <div class="metric">
-        <div class="metric-val">115 Tests</div>
-        <div class="metric-label">Automated JUnit &amp; R8 hardening</div>
-      </div>
-    </section>
-
-    <section id="features" class="section-block" aria-labelledby="features-heading">
-      <div class="section-head">
-        <p class="eyebrow">Architecture &amp; Features</p>
-        <h2 id="features-heading">Everything a daily browser needs, without corporate baggage.</h2>
-        <p class="section-sub">
-          Built from the ground up in Kotlin and Rust so speed, privacy, and customization stay completely under your control.
-        </p>
-      </div>
-
-      <div class="feature-stack">
-        <article class="feature-row">
-          <div class="feature-num">01</div>
-          <div class="feature-body">
-            <h3>Independent Engine and Native Filtering Core</h3>
-            <p>
-              Most independent Android browsers are thin shells over Android System WebView, which ties them to Chromium's limits and Google's update cycle. Botova embeds Mozilla GeckoView 162 directly alongside a compiled Rust and C JNI library (<code>libbotova_core.so</code>). The native core handles host-list ad blocking and RFC 3986-safe tracking-parameter stripping before pages finish loading, while deferred engine warmup keeps cold launches fast.
-            </p>
-            <div class="feature-tags">
-              <span class="tag">GeckoView 162</span>
-              <span class="tag">libbotova_core.so</span>
-              <span class="tag">Deferred Warmup</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="feature-row">
-          <div class="feature-num">02</div>
-          <div class="feature-body">
-            <h3>Privacy, Ad Blocking, and Per-Site Google Auth Isolation</h3>
-            <p>
-              Botova ships a built-in ad and tracker shield (<code>botova_shield</code>) with custom HTTPS filter list sync, WebRTC IP-leak protection, Total Cookie Protection, and HTTPS-Only mode. There are zero Google Play Services, Firebase SDKs, analytics trackers, or Mozilla telemetry endpoints anywhere in the app. When you sign into a third-party site with Google, per-site Google Auth isolation lets the OAuth flow settle on that site and then clears <code>accounts.google.com</code> and <code>google.com</code> session cookies automatically so Google cannot link your logins across other sites.
-            </p>
-            <div class="feature-tags">
-              <span class="tag">botova_shield</span>
-              <span class="tag">Google Auth Isolation</span>
-              <span class="tag">Total Cookie Protection</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="feature-row">
-          <div class="feature-num">03</div>
-          <div class="feature-body">
-            <h3>Calm New Tab, Chrome-Style Settings, and Live JSON UI Packs</h3>
-            <p>
-              Botova opens to a clean New Tab Page featuring a centered clock, a slide-out Library side tab for Bookmarks, History, and one-tap Quick Clear, and a neat 4-column shortcut grid. Settings are organized into a clear 12-row drill-down list. You can switch the toolbar between the top and bottom of the screen, drag to reorder browser menu items, or edit and import live JSON UI packs (<code>UiThemeSpec</code>) to reshape color tokens, corner radii, density, and glassy Minimal mode without restarting.
-            </p>
-            <div class="feature-tags">
-              <span class="tag">Top / Bottom Toolbar</span>
-              <span class="tag">JSON UI Packs</span>
-              <span class="tag">12-Row Settings</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="feature-row">
-          <div class="feature-num">04</div>
-          <div class="feature-body">
-            <h3>Firefox WebExtensions and Semantic Force Dark</h3>
-            <p>
-              Because Botova runs on GeckoView, it supports Firefox WebExtensions such as uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, and Violentmonkey alongside its own built-in shields. For bright websites that still lack a native dark theme, Semantic Force Dark uses perceptual HSL lightness remapping to darken backgrounds and text while leaving photographs, videos, SVGs, and canvas elements untouched.
-            </p>
-            <div class="feature-tags">
-              <span class="tag">Firefox Add-ons</span>
-              <span class="tag">Perceptual HSL Dark Mode</span>
-              <span class="tag">Custom Error Pages</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="feature-row">
-          <div class="feature-num">05</div>
-          <div class="feature-body">
-            <h3>On-Device Mobile DevTools and Local Encrypted Password Vault</h3>
-            <p>
-              Inspect live websites directly on your phone with zero USB debugging or desktop browser required. The lazy-mounted DevTools sheet includes a JavaScript Console and REPL with level filters, a Network Inspector, a tap-to-inspect DOM viewer, and a Storage and Cookies viewer. Saved logins stay strictly on your device inside a local vault encrypted with Android Keystore <code>AES-256-GCM</code> and an optional <code>PBKDF2-HMAC-SHA256</code> Master Key.
-            </p>
-            <div class="feature-tags">
-              <span class="tag">JS Console &amp; Filters</span>
-              <span class="tag">Network &amp; DOM Inspector</span>
-              <span class="tag">AES-256-GCM Vault</span>
-            </div>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <section id="whats-new" class="section-block" aria-labelledby="whats-new-heading">
-      <div class="release-band">
-        <p class="eyebrow">Release 3.1</p>
-        <h2 id="whats-new-heading">What changed in Botova 3.1</h2>
-        <p class="section-sub">
-          A focused stability, speed, and polish release built directly from real-world daily testing against 3.0.
-        </p>
-
-        <div class="release-grid">
-          <div class="release-item">
-            <h3>Popup, Redirect, and OAuth Stability</h3>
-            <p>Eliminated <code>GeckoSession</code> attach-race crashes on <code>target="_blank"</code> popups and Cloudflare redirects, fixed Android 11+ external app auth handoffs, and removed hardware-layer render glitches on GeckoView.</p>
-          </div>
-          <div class="release-item">
-            <h3>Google Search Click Reliability</h3>
-            <p>Preserved in-page <code>javascript:</code> links and excluded Google <code>/url?</code> and <code>/aclk?</code> redirect endpoints from tracking-parameter stripping so search results open reliably on the first tap.</p>
-          </div>
-          <div class="release-item">
-            <h3>Calm New Tab and 12-Row Settings</h3>
-            <p>Replaced the heavy drag-widget Home screen with a clean New Tab Page, rebuilt Settings into a Chrome-style drill-down list, and added a top-level History and Quick Clear shortcut in the menu.</p>
-          </div>
-          <div class="release-item">
-            <h3>Faster Page Loads and Hardening</h3>
-            <p>Narrowed <code>botova_shield</code> request filters to skip static CSS, fonts, media, and WebSockets, made page-hook injection lazy, added smooth TTFB progress feedback, and added Android 13–16+ predictive back support.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="install" class="section-block" aria-labelledby="install-heading">
-      <div class="section-head">
-        <p class="eyebrow">Download &amp; Verify</p>
-        <h2 id="install-heading">Install Botova 3.1</h2>
-        <p class="section-sub">
-          Every release is built with R8 shrinking enabled and published directly on GitHub Releases with a verifiable SHA-256 checksum.
-        </p>
-      </div>
-
-      <div class="install-grid">
-        <div class="card">
-          <h3>Direct APK Download</h3>
+      <div class="feature-list">
+        <article class="panel">
+          <h3>Independent Engine and Native Rust Core</h3>
           <p>
-            Download <a href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk">V3.1.apk</a> (91.8 MB) and verify its SHA-256 checksum before installing:
+            Most independent Android browsers wrap Android System WebView, inheriting Chromium's limits and Google's update cycle. Botova ships Mozilla GeckoView 162 directly alongside a compiled Rust and C JNI library (<code>libbotova_core.so</code>). The native core handles host-list ad blocking and RFC 3986-safe tracking-parameter stripping before pages finish loading, while deferred engine warmup keeps startup fast.
+          </p>
+        </article>
+
+        <article class="panel">
+          <h3>Privacy, Ad Blocking, and Google Auth Isolation</h3>
+          <p>
+            Botova includes a built-in ad and tracker shield (<code>botova_shield</code>) with custom HTTPS filter list sync, WebRTC IP-leak protection, Total Cookie Protection, and HTTPS-Only mode. There are zero Google Play Services, Firebase SDKs, analytics trackers, or Mozilla telemetry endpoints. When you sign into a third-party website with Google, per-site Google Auth isolation lets the login settle on that site and then clears <code>accounts.google.com</code> and <code>google.com</code> session cookies automatically so Google cannot link your sessions across other sites.
+          </p>
+        </article>
+
+        <article class="panel">
+          <h3>Calm New Tab, 12-Row Settings, and Live UI Packs</h3>
+          <p>
+            Botova opens to a quiet New Tab Page with a centered clock, a slide-out Library side tab for Bookmarks, History, and one-tap Quick Clear, and a clean 4-column shortcut grid. Settings are organized into a straightforward 12-row drill-down list. You can switch the toolbar between top and bottom placement, drag to reorder browser menu items, or edit and import live JSON UI packs (<code>UiThemeSpec</code>) to customize colors, corner radii, density, and glassy Minimal mode without restarting.
+          </p>
+        </article>
+
+        <article class="panel">
+          <h3>Firefox WebExtensions and Semantic Force Dark</h3>
+          <p>
+            Powered by GeckoView, Botova supports Firefox WebExtensions including uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, and Violentmonkey alongside its own built-in shields. For bright websites without a native dark theme, Semantic Force Dark uses perceptual HSL lightness remapping to darken backgrounds and text while leaving photos, videos, SVGs, and canvas elements untouched.
+          </p>
+        </article>
+
+        <article class="panel">
+          <h3>On-Device DevTools and Local Password Vault</h3>
+          <p>
+            Inspect live pages directly on Android without a laptop or USB debugging. The lazy-mounted DevTools sheet provides a JavaScript Console and REPL with level filters, a Network Inspector, a tap-to-inspect DOM viewer, and a Storage and Cookies viewer. Saved logins never leave your device, encrypted locally with Android Keystore <code>AES-256-GCM</code> and an optional <code>PBKDF2-HMAC-SHA256</code> Master Key.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="release" aria-labelledby="release-heading">
+      <h2 id="release-heading" class="section-title">What's new in 3.1.</h2>
+      <p class="section-intro">
+        Focused stability, speed, and usability improvements built from real-world daily testing against 3.0.
+      </p>
+
+      <div class="two-col">
+        <div class="panel">
+          <h3>Popup, Redirect, and OAuth Stability</h3>
+          <p>
+            Eliminated <code>GeckoSession</code> attach-race crashes on <code>target="_blank"</code> popups and Cloudflare redirects, fixed Android 11+ external app auth handoffs, and removed hardware-layer render glitches on GeckoView.
+          </p>
+        </div>
+
+        <div class="panel">
+          <h3>Google Search Click Reliability</h3>
+          <p>
+            Preserved in-page <code>javascript:</code> links and excluded Google <code>/url?</code> and <code>/aclk?</code> redirect endpoints from tracking-parameter stripping so search results open on the first tap.
+          </p>
+        </div>
+
+        <div class="panel">
+          <h3>Calm New Tab and 12-Row Settings</h3>
+          <p>
+            Replaced the heavy drag-widget Home screen with a clean New Tab Page, rebuilt Settings into a Chrome-style drill-down list, and added a top-level History and Quick Clear shortcut in the menu.
+          </p>
+        </div>
+
+        <div class="panel">
+          <h3>Faster Page Loads and Hardening</h3>
+          <p>
+            Narrowed <code>botova_shield</code> request filters to skip static CSS, fonts, media, and WebSockets, made page-hook injection lazy, added smooth TTFB progress feedback, and added Android 13–16+ predictive back support.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" aria-labelledby="install-heading">
+      <h2 id="install-heading" class="section-title">Download and verify.</h2>
+      <p class="section-intro">
+        Built with R8 shrinking enabled and published directly on GitHub Releases with a verifiable SHA-256 checksum.
+      </p>
+
+      <div class="two-col">
+        <div class="panel">
+          <h3>Botova 3.1 APK</h3>
+          <p>
+            Download <a href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk">V3.1.apk</a> (91.8 MB) and verify the checksum before installing:
           </p>
           <pre><code>sha256sum V3.1.apk
 # 602fb3c952c129bad68b34803648e559d7eaf7f72d11509d0f8a655bea7627a6</code></pre>
           <a class="btn-primary" href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk">Download V3.1.apk</a>
         </div>
 
-        <div class="card">
-          <h3>Technical Specifications</h3>
+        <div class="panel">
+          <h3>Specifications</h3>
           <table class="specs" aria-label="Technical specifications">
             <tbody>
               <tr>
@@ -1144,6 +618,10 @@
               <tr>
                 <th scope="row">Engine</th>
                 <td>Mozilla GeckoView 162</td>
+              </tr>
+              <tr>
+                <th scope="row">Native Core</th>
+                <td>Rust + C JNI (<code>libbotova_core.so</code>)</td>
               </tr>
               <tr>
                 <th scope="row">Architecture</th>
@@ -1170,7 +648,7 @@
 
   <footer>
     <div class="container footer-inner">
-      <span>Botova Browser &middot; Open Source under the MIT License</span>
+      <span>Botova Browser &middot; MIT License</span>
       <div class="footer-links">
         <a href="https://github.com/busyshubham24-boop/Botova-android" rel="noopener">Source Code</a>
         <a href="https://github.com/busyshubham24-boop/Botova-android/blob/main/CHANGELOG.md" rel="noopener">Changelog</a>
