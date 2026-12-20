@@ -46,13 +46,19 @@
       {
         "@type": "WebSite",
         "name": "Botova Browser",
-        "alternateName": ["Botova Browser for Android", "Botova"],
+        "alternateName": [
+          "Botova Browser for Android",
+          "Botova"
+        ],
         "url": "https://busyshubham24-boop.github.io/Botova-android/"
       },
       {
         "@type": "SoftwareApplication",
         "name": "Botova Browser",
-        "alternateName": ["Botova Browser 3.1", "Botova Android"],
+        "alternateName": [
+          "Botova Browser 3.1",
+          "Botova Android"
+        ],
         "applicationCategory": "BrowserApplication",
         "applicationSubCategory": "Privacy Web Browser",
         "operatingSystem": "Android 8.0 - Android 16 (API 26-36)",
@@ -82,51 +88,6 @@
           "price": "0",
           "priceCurrency": "USD"
         }
-      },
-      {
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "What makes Botova 3.1 different from Chrome or Brave on Android?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Botova 3.1 runs on the independent Mozilla GeckoView 162 engine instead of Chromium or Android System WebView. It contains zero telemetry or cloud accounts, ships built-in on-device mobile DevTools, supports Firefox WebExtensions, filters trackers through a native Rust core, and isolates Google OAuth sign-ins per website."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How does per-site Google Auth isolation work in Botova 3.1?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "When you sign into a third-party website with Google, Botova lets the OAuth redirect complete and settle on the destination site, then clears accounts.google.com and google.com session cookies automatically. You remain logged into that site without allowing Google to auto-sign you into unrelated sites."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does Botova 3.1 support Firefox extensions like uBlock Origin?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. Because Botova 3.1 is built on Mozilla GeckoView, it includes a built-in ad and tracker shield and supports installing Firefox WebExtensions such as uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, and Violentmonkey."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does Botova Browser collect telemetry or upload passwords to the cloud?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No. Botova contains zero Google Play Services, Firebase, analytics SDKs, or Mozilla telemetry. Saved passwords stay strictly on your device, encrypted with Android Keystore AES-256-GCM and an optional PBKDF2-HMAC-SHA256 Master Key."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Which Android devices are supported by Botova 3.1?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Botova 3.1 supports 64-bit ARM (arm64-v8a) devices running Android 8.0 Oreo through Android 16 (API 26 to 36), including Android 13 to 16+ predictive back navigation."
-            }
-          }
-        ]
       }
     ]
   }
@@ -855,60 +816,6 @@
       padding-bottom: 0;
     }
 
-    /* FAQ */
-    .faq-list {
-      background-color: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 6px 28px;
-      box-shadow: var(--shadow-sm);
-    }
-
-    details {
-      border-bottom: 1px solid var(--border);
-      padding: 18px 0;
-    }
-
-    details:last-of-type {
-      border-bottom: none;
-    }
-
-    summary {
-      cursor: pointer;
-      font-weight: 600;
-      font-size: 16px;
-      list-style: none;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px;
-    }
-
-    summary::-webkit-details-marker {
-      display: none;
-    }
-
-    summary::after {
-      content: "+";
-      font-weight: 400;
-      color: var(--ink-muted);
-      font-size: 20px;
-      flex-shrink: 0;
-      transition: transform 0.15s ease;
-    }
-
-    details[open] summary::after {
-      content: "−";
-      color: var(--accent);
-    }
-
-    details p {
-      margin: 12px 0 0;
-      color: var(--ink-secondary);
-      font-size: 15px;
-      line-height: 1.7;
-      max-width: 72ch;
-    }
 
     /* Footer */
     footer {
@@ -982,10 +889,6 @@
       .release-band {
         padding: 28px 22px;
       }
-
-      .faq-list {
-        padding: 4px 20px;
-      }
     }
   </style>
 </head>
@@ -1001,7 +904,6 @@
           <a href="#features">Features</a>
           <a href="#whats-new">3.1 Release</a>
           <a href="#install">Install</a>
-          <a href="#faq">FAQ</a>
           <a href="https://github.com/busyshubham24-boop/Botova-android" rel="noopener">GitHub</a>
         </nav>
         <a class="nav-cta" href="https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk">Download 3.1</a>
@@ -1262,40 +1164,6 @@
             </tbody>
           </table>
         </div>
-      </div>
-    </section>
-
-    <section id="faq" class="section-block" aria-labelledby="faq-heading">
-      <div class="section-head">
-        <p class="eyebrow">FAQ</p>
-        <h2 id="faq-heading">Common Questions</h2>
-      </div>
-
-      <div class="faq-list">
-        <details>
-          <summary>What makes Botova 3.1 different from Chrome or Brave on Android?</summary>
-          <p>Botova runs on Mozilla GeckoView 162 rather than Chromium or Android System WebView. It includes zero telemetry or cloud accounts, ships built-in on-device mobile DevTools, supports Firefox WebExtensions, blocks ads and tracking parameters through a native Rust core, and isolates Google OAuth sign-ins per website.</p>
-        </details>
-
-        <details>
-          <summary>How does per-site Google Auth isolation work?</summary>
-          <p>When you sign into a third-party website with Google, Botova lets the OAuth redirect finish on that site and then clears <code>accounts.google.com</code> and <code>google.com</code> session cookies automatically. You stay signed into the site you chose without Google linking your sessions across other sites.</p>
-        </details>
-
-        <details>
-          <summary>Does Botova 3.1 support Firefox extensions like uBlock Origin?</summary>
-          <p>Yes. Alongside its built-in ad and tracker shield, Botova supports installing Gecko/Firefox WebExtensions such as uBlock Origin, Dark Reader, Privacy Badger, SponsorBlock, and Violentmonkey.</p>
-        </details>
-
-        <details>
-          <summary>Does Botova collect telemetry or sync passwords to the cloud?</summary>
-          <p>No. Botova contains zero Google Play Services, Firebase, Crashlytics, or Mozilla telemetry. Saved credentials remain strictly on your phone, encrypted with Android Keystore AES-256-GCM and an optional Master Key.</p>
-        </details>
-
-        <details>
-          <summary>Which Android devices are supported?</summary>
-          <p>Botova 3.1 supports 64-bit ARM (<code>arm64-v8a</code>) devices running Android 8.0 Oreo through Android 16 (API 26–36), including Android 13–16+ predictive back gestures.</p>
-        </details>
       </div>
     </section>
   </main>
