@@ -9,7 +9,7 @@ Botova Browser is an open-source, privacy-focused, and customizable Android web 
 [![Engine](https://img.shields.io/badge/Engine-Mozilla%20GeckoView%20162-FF7139?style=flat-square)](https://mozilla.github.io/geckoview/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0EA5E9?style=flat-square)](LICENSE)
 
-[Download Botova 3.1 APK](https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk) | [Official Website](https://busyshubham24-boop.github.io/Botova-android/) | [Release Notes](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
+[Download Botova 3.1 APK](https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk) | [Official Website](https://botovabrowser.github.io/) | [Release Notes](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
 
 ## Overview
 
@@ -82,6 +82,6 @@ export ANDROID_HOME=/path/to/android-sdk
 
 ## Documentation and License
 
-[Website](https://busyshubham24-boop.github.io/Botova-android/) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security Policy](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Third-Party Notices](THIRD_PARTY_NOTICES.md)
+[Website](https://botovabrowser.github.io/) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security Policy](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 
 Licensed under the [MIT License](LICENSE).
