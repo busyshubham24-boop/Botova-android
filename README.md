@@ -1,5 +1,7 @@
 # Botova Browser — Open-Source Fast and Private Android Browser
 
+**Live Website:** [https://botovabrowser.github.io/](https://botovabrowser.github.io/)
+
 Botova Browser is an open-source, privacy-focused, and customizable Android web browser built directly on **Mozilla GeckoView 162** (`arm64-v8a`) instead of Chromium or Android System WebView. Paired with a native Rust and C JNI filtering core (`libbotova_core.so`), Botova delivers fast page loads, built-in ad and tracker blocking, per-site Google Auth isolation, Firefox WebExtensions, live JSON UI packs, on-device mobile DevTools, and a local hardware-backed password vault—with zero telemetry and zero cloud accounts.
 
 [![Android CI](https://github.com/busyshubham24-boop/Botova-android/actions/workflows/ci.yml/badge.svg)](https://github.com/busyshubham24-boop/Botova-android/actions/workflows/ci.yml)
