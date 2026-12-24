@@ -1,8 +1,8 @@
-# Botova Browser V2 Privacy Policy
+# Botova Browser v3.1 Privacy Policy
 
-*Last updated: 12 December 2026*
+*Last updated: 25 December 2026*
 
-Botova Browser **V2** is an open-source Android browser designed to keep your browsing data on your device. This document describes what data Botova stores locally, what network connections it makes, and what it does not collect.
+Botova Browser **v3.1** is an open-source Android browser designed to keep your browsing data on your device. This document describes what data Botova stores locally, what network connections it makes, and what it does not collect.
 
 ---
 
@@ -20,7 +20,7 @@ All user data stays in private app storage on your Android device, and Android c
 
 - **Browsing preferences, bookmarks, non-private history, download list, saved non-private tab URLs/titles, and UI/menu customization**: Stored locally in `SharedPreferences`.
 - **Site permissions**: Per-origin Allow/Deny decisions (never saved for Private tabs) are stored locally in `SitePermissionStore` and can be reset individually or per site from the Shield menu.
-- **Per-site Google Auth isolation**: When enabled (default in **V2**), Botova clears `accounts.google.com` and `google.com` session cookies once a Google OAuth redirect settles on a third-party website, keeping that site's own session intact while preventing cross-site Google SSO.
+- **Per-site Google Auth isolation**: When enabled (default since V2 and active in **v3.1**), Botova clears `accounts.google.com` and `google.com` session cookies once a Google OAuth redirect settles on a third-party website, keeping that site's own session intact while preventing cross-site Google SSO.
 - **Local Password Vault**: Encrypted on-device using Android Keystore (`AES-256-GCM`) with an optional user-defined Master Key (`PBKDF2-HMAC-SHA256`, 210,000 iterations, minimum 8 characters). Credentials are never synced to any cloud service.
 - **Cached blocklists**: Downloaded ad/tracker host lists are cached locally in app storage for offline blocking.
 
@@ -59,6 +59,6 @@ Botova enforces `cleartextTrafficPermitted="false"` globally via `network_securi
 
 ## 6. Contact & Source Verification
 
-Botova Browser **V2** is open source under the MIT License. You can audit the full source code or report privacy and security concerns at:
+Botova Browser **v3.1** is open source under the MIT License. You can audit the full source code or report privacy and security concerns at:
 - Repository: https://github.com/busyshubham24-boop/Botova-android
 - Security policy: [SECURITY.md](SECURITY.md)

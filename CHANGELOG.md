@@ -2,6 +2,31 @@
 
 All notable changes to **Botova Browser for Android** are documented in this file.
 
+## [3.1] - 2026-12-20
+
+**Release**: `v3.1` · **Version**: `3.1` (`versionCode = 6`) · **Target SDK**: `36` (Android 16) · **Asset**: `V3.1.apk` (91.8 MB)
+
+**Full Changelog**: https://github.com/busyshubham24-boop/Botova-android/compare/v3.0...v3.1
+
+### Added
+- **Clean New Tab Page & Chrome-Style Settings**: Replaced the multi-widget drag Home screen with a calm New Tab Page (Library pill, centered clock, 4-column shortcut grid + inline `+`), rebuilt Settings into a 12-row drill-down list, and added a top-level **History & clear data** shortcut in the menu.
+- **Smart Focus Pinning & Notice Placement**: Tab count (and `+ New tab`) now stay visible while typing in the address bar; `SlideNotice` sits cleanly below the top toolbar.
+- **Predictive Back & TTFB Progress**: Added Android 13–16+ predictive back (`OnBackInvokedDispatcher`) and smooth TTFB progress bar feedback in `MainActivity`.
+
+### Changed
+- **Faster Page Loads**: Narrowed `botova_shield` `onBeforeRequest` filters (skipping CSS, fonts, media, WebSockets, and `main_frame` when Clean Links is off) and made `botova_shield/content.js` page-hook injection lazy (injected only when DevTools, Forced Dark, or Google SSO blocking is enabled).
+
+### Fixed
+- **Popup, Redirect & OAuth Crash Fixes**: Eliminated `GeckoSession` attach-race crashes on `target="_blank"` / popup / Cloudflare redirect flows, fixed Android 11+ external app auth handoff, and removed `LAYER_TYPE_HARDWARE` / `RenderEffect` on `GeckoView`.
+- **Google Search Click Reliability**: Fixed unresponsive clicks on Google Search results by preserving in-page `javascript:` links and excluding Google `/url?` and `/aclk?` redirect endpoints from tracking-param stripping.
+- **Downloads & History Cleanup**: Removed broken leftover sub-tab pills in Downloads/History and resolved all Android Lint errors (`0 errors`, `115/115` unit tests passing).
+
+### Signing Note
+- `V3.1.apk` is signed with the debug keystore (APK Signature Scheme v2 + v3 verified) because GitHub Actions (`ci.yml`) currently runs debug builds only and has no stored release keystore. Users upgrading from an older `v3.0` install signed with a different private release key must uninstall `v3.0` first before installing `V3.1.apk`.
+- **SHA-256 (`V3.1.apk`)**: `602fb3c952c129bad68b34803648e559d7eaf7f72d11509d0f8a655bea7627a6`
+
+---
+
 ## [Unreleased]
 
 ### Added
