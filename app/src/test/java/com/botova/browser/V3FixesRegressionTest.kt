@@ -55,15 +55,25 @@ class V3FixesRegressionTest {
         assertEquals(0xFFFFFFFF.toInt(), UiThemeSpec.parseColorOrNull("#FFFFFF"))
     }
 
+    private fun firefoxMajor(ua: String): String? =
+        Regex("Firefox/(\\d+)\\.0").find(ua)?.groupValues?.get(1)
+
     @Test
     fun standardFirefoxUserAgentsConfiguredForMobileAndDesktop() {
         val mobile = BotovaApp.resolveUserAgent(desktopMode = false)
         assertTrue(mobile.contains("Android"))
         assertTrue(mobile.contains("Mobile"))
-        assertTrue(mobile.contains("Firefox/162.0"))
+        val mobileMajor = firefoxMajor(mobile)
+        assertNotNull(mobileMajor)
+        assertTrue(mobile.contains("rv:${mobileMajor!!}.0"))
+        assertTrue(mobile.contains("Gecko/${mobileMajor}.0"))
 
         val desktop = BotovaApp.resolveUserAgent(desktopMode = true)
         assertTrue(desktop.contains("Linux x86_64"))
-        assertTrue(desktop.contains("Firefox/162.0"))
+        val desktopMajor = firefoxMajor(desktop)
+        assertNotNull(desktopMajor)
+        assertTrue(desktop.contains("rv:${desktopMajor!!}.0"))
+        assertTrue(desktop.contains("Gecko/20100101"))
+        assertEquals(mobileMajor, desktopMajor)
     }
 }

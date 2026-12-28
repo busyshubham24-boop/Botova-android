@@ -2,9 +2,14 @@ name: GeckoView Auto-Update & APK Release
 
 # Polls maven.mozilla.org for the newest geckoview-arm64-v8a build.
 # When a newer version exists, this workflow:
-#   1. bumps the dependency and versionCode in app/build.gradle.kts
+#   1. bumps the dependency, versionCode, versionName, and User-Agent major
+#      in app/build.gradle.kts and BotovaApp.kt
 #   2. runs the static UI audit, JUnit suite, and a signed release build
 #   3. commits the bump, pushes a tag, and publishes a signed GitHub release
+#
+# The publish step is safe to re-run: if a previous run already committed or
+# tagged the version but failed before the release was created, a new run
+# detects the missing release for that version and finishes it.
 #
 # Required repository secrets for release signing:
 #   BOTOVA_RELEASE_STORE_BASE64   - base64 of the release keystore (.jks)
@@ -61,9 +66,10 @@ jobs:
         with:
           cache-provider: basic
 
-      - name: Resolve latest GeckoView version
+      - name: Resolve target GeckoView version
         id: version
         env:
+          GH_TOKEN: ${{ github.token }}
           GECKO_INPUT: ${{ inputs.gecko_version }}
         shell: bash
         run: |
@@ -108,21 +114,44 @@ jobs:
           print(latest)
           PY
           )
-          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
 
           CURRENT=$(grep -oE 'geckoview-arm64-v8a:[^"]+' app/build.gradle.kts | head -1 | cut -d: -f2)
-          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
-          echo "Current GeckoView: $CURRENT"
-          echo "Latest GeckoView:  $LATEST"
-          if [ "$CURRENT" = "$LATEST" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Already on the latest GeckoView version. Nothing to do."
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+          TARGET_TAG="gecko-${LATEST}"
+
+          RELEASE_EXISTS=false
+          if gh release view "$TARGET_TAG" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
           fi
 
+          echo "Current GeckoView: $CURRENT"
+          echo "Target GeckoView:  $LATEST"
+          echo "Release gecko-${LATEST} exists: $RELEASE_EXISTS"
+
+          if [ "$CURRENT" = "$LATEST" ]; then
+            if [ "$RELEASE_EXISTS" = "true" ]; then
+              echo "Already on the latest GeckoView and the release exists. Nothing to do."
+              echo "needed=false" >> "$GITHUB_OUTPUT"
+              echo "bump=false" >> "$GITHUB_OUTPUT"
+            else
+              # Previous run committed/tagged this version but did not finish the release.
+              echo "GeckoView is already at $LATEST but release $TARGET_TAG is missing. Re-running build and release."
+              echo "needed=true" >> "$GITHUB_OUTPUT"
+              echo "bump=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            if [ "$RELEASE_EXISTS" = "true" ]; then
+              echo "::error::Release $TARGET_TAG already exists but app/build.gradle.kts uses $CURRENT. Pick another gecko_version or delete the tag/release."
+              exit 1
+            fi
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "bump=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "target=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+
       - name: Prepare release signing
-        if: steps.version.outputs.changed == 'true'
+        if: steps.version.outputs.needed == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.BOTOVA_RELEASE_STORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
@@ -139,10 +168,10 @@ jobs:
           done
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
 
-      - name: Bump GeckoView dependency
-        if: steps.version.outputs.changed == 'true'
+      - name: Bump GeckoView dependency, version, and User-Agent
+        if: steps.version.outputs.needed == 'true' && steps.version.outputs.bump == 'true'
         env:
-          NEW_VERSION: ${{ steps.version.outputs.latest }}
+          NEW_VERSION: ${{ steps.version.outputs.target }}
         shell: bash
         run: |
           set -euo pipefail
@@ -150,9 +179,16 @@ jobs:
           import os
           import re
 
-          path = "app/build.gradle.kts"
           new_version = os.environ["NEW_VERSION"]
-          with open(path, encoding="utf-8") as fh:
+          parts = new_version.split(".")
+          if len(parts) < 2 or not parts[0].isdigit():
+              raise SystemExit(f"Unexpected GeckoView version format: {new_version}")
+          major = parts[0]
+          stamp = ".".join(parts[1:])
+
+          # 1. app/build.gradle.kts: GeckoView version, versionCode, versionName.
+          gradle_path = "app/build.gradle.kts"
+          with open(gradle_path, encoding="utf-8") as fh:
               text = fh.read()
 
           text, count = re.subn(
@@ -169,18 +205,49 @@ jobs:
           next_code = int(match.group(1)) + 1
           text = text[: match.start(1)] + str(next_code) + text[match.end(1) :]
 
-          with open(path, "w", encoding="utf-8") as fh:
+          name_match = re.search(r'versionName\s*=\s*"([^"]+)"', text)
+          if not name_match:
+              raise SystemExit("versionName not found in app/build.gradle.kts")
+          base_name = name_match.group(1).split("-gecko", 1)[0]
+          new_name = f"{base_name}-gecko.{major}.{stamp}"
+          text = text[: name_match.start(1)] + new_name + text[name_match.end(1) :]
+
+          with open(gradle_path, "w", encoding="utf-8") as fh:
               fh.write(text)
-          print(f"GeckoView -> {new_version}, versionCode -> {next_code}")
+          print(f"GeckoView -> {new_version}, versionCode -> {next_code}, versionName -> {new_name}")
+
+          # 2. BotovaApp.kt: User-Agent major for mobile and desktop strings.
+          ua_path = "app/src/main/java/com/botova/browser/BotovaApp.kt"
+          with open(ua_path, encoding="utf-8") as fh:
+              ua_text = fh.read()
+
+          ua_lines = ua_text.splitlines(keepends=True)
+          ua_changed = 0
+          for index, line in enumerate(ua_lines):
+              if "Mozilla/5.0 (" not in line:
+                  continue
+              updated = re.sub(
+                  r"(rv:|Gecko/|Firefox/)(\d+)\.0\b",
+                  lambda m: f"{m.group(1)}{major}.0",
+                  line,
+              )
+              if updated != line:
+                  ua_lines[index] = updated
+                  ua_changed += 1
+          if ua_changed != 2:
+              raise SystemExit(f"Expected to update 2 User-Agent lines, updated {ua_changed}")
+          with open(ua_path, "w", encoding="utf-8") as fh:
+              fh.write("".join(ua_lines))
+          print(f"User-Agent major -> {major}.0")
           PY
-          git diff -- app/build.gradle.kts
+          git diff -- app/build.gradle.kts app/src/main/java/com/botova/browser/BotovaApp.kt
 
       - name: Run static UI audit
-        if: steps.version.outputs.changed == 'true'
+        if: steps.version.outputs.needed == 'true'
         run: python3 tools/ui_audit.py
 
       - name: Run JUnit suite and build signed release APK
-        if: steps.version.outputs.changed == 'true'
+        if: steps.version.outputs.needed == 'true'
         env:
           BOTOVA_RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
           BOTOVA_RELEASE_STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
@@ -189,7 +256,7 @@ jobs:
         run: ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
 
       - name: Verify release APK is signed
-        if: steps.version.outputs.changed == 'true'
+        if: steps.version.outputs.needed == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -207,36 +274,54 @@ jobs:
           fi
 
       - name: Commit bump, tag, and publish signed release
-        if: steps.version.outputs.changed == 'true'
+        if: steps.version.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          NEW_VERSION: ${{ steps.version.outputs.latest }}
+          TARGET_VERSION: ${{ steps.version.outputs.target }}
           PREVIOUS_VERSION: ${{ steps.version.outputs.current }}
           BRANCH: ${{ github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
-          TAG="gecko-${NEW_VERSION}"
+          TAG="gecko-${TARGET_VERSION}"
           APK="app/build/outputs/apk/release/app-release.apk"
-          ASSET="Botova-gecko-${NEW_VERSION}.apk"
+          ASSET="Botova-gecko-${TARGET_VERSION}.apk"
 
           cp "$APK" "$RUNNER_TEMP/$ASSET"
           (cd "$RUNNER_TEMP" && sha256sum "$ASSET" > "${ASSET}.sha256")
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/build.gradle.kts
-          git commit -m "Auto-update GeckoView to ${NEW_VERSION}"
-          git tag -a "$TAG" -m "GeckoView ${NEW_VERSION}"
+          # Commit the bump only when there is an uncommitted change (re-runs skip this).
+          COMMITTED=false
+          if ! git diff --quiet -- app/build.gradle.kts app/src/main/java/com/botova/browser/BotovaApp.kt; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add app/build.gradle.kts app/src/main/java/com/botova/browser/BotovaApp.kt
+            git commit -m "Auto-update GeckoView to ${TARGET_VERSION}"
+            COMMITTED=true
+          fi
+          if [ "$COMMITTED" = "true" ]; then
+            git push origin "HEAD:${BRANCH}"
+          else
+            echo "Bump already committed; skipping commit and branch push."
+          fi
 
-          git push origin "HEAD:${BRANCH}"
-          git push origin "refs/tags/${TAG}"
+          # Reuse an existing tag on the remote, or create and push a new one.
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists on origin."
+            git fetch --no-tags origin "refs/tags/${TAG}:refs/tags/${TAG}" || true
+          else
+            git tag -a "$TAG" -m "GeckoView ${TARGET_VERSION}"
+            git push origin "refs/tags/${TAG}"
+          fi
 
+          VERSION_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)"/\1/')
+          COMMIT_SHA=$(git rev-parse HEAD)
           NOTES=$(cat <<EOF
           Automated GeckoView engine update.
 
-          - GeckoView: \`${PREVIOUS_VERSION}\` → \`${NEW_VERSION}\`
-          - Built from commit \`${GITHUB_SHA}\`
+          - App version: \`${VERSION_NAME}\`
+          - GeckoView: \`${PREVIOUS_VERSION}\` → \`${TARGET_VERSION}\`
+          - Built from commit \`${COMMIT_SHA}\`
           - Unit tests passed (\`./gradlew testDebugUnitTest\`)
           - Release APK signed with the repository release keystore
 
@@ -244,12 +329,25 @@ jobs:
           EOF
           )
 
-          gh release create "$TAG" \
-            "$RUNNER_TEMP/$ASSET" \
-            "$RUNNER_TEMP/${ASSET}.sha256" \
-            --title "Botova GeckoView ${NEW_VERSION}" \
-            --notes "$NOTES" \
-            --latest
+          # Create the release, or update it if a previous run left it incomplete.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; refreshing assets and notes."
+            gh release upload "$TAG" \
+              "$RUNNER_TEMP/$ASSET" \
+              "$RUNNER_TEMP/${ASSET}.sha256" \
+              --clobber
+            gh release edit "$TAG" \
+              --title "Botova ${VERSION_NAME} (GeckoView ${TARGET_VERSION})" \
+              --notes "$NOTES" \
+              --latest
+          else
+            gh release create "$TAG" \
+              "$RUNNER_TEMP/$ASSET" \
+              "$RUNNER_TEMP/${ASSET}.sha256" \
+              --title "Botova ${VERSION_NAME} (GeckoView ${TARGET_VERSION})" \
+              --notes "$NOTES" \
+              --latest
+          fi
 
       - name: Upload test report on failure
         if: failure()
