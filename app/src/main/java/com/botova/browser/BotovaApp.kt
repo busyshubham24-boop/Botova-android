@@ -193,12 +193,18 @@ class BotovaApp : Application() {
             override fun onActivityStopped(activity: Activity) {
                 startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
                 if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
+                    // The app left the foreground (Home, Recents swipe, or kill): wipe history
+                    // now, because Android may skip onDestroy when the task is swiped or killed.
+                    clearHistoryOnExitIfNeeded()
                     applyPendingAppIconIfNeeded()
                 }
             }
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {
                 if (currentActivityRef?.get() === activity) currentActivityRef = null
+                if (activity.isFinishing && !activity.isChangingConfigurations) {
+                    clearHistoryOnExitIfNeeded()
+                }
             }
         })
     }
@@ -404,6 +410,9 @@ class BotovaApp : Application() {
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
+                if (::prefs.isInitialized && prefs.clearHistoryOnExit) prefs.clearHistory()
+            } catch (_: Exception) {}
+            try {
                 File(filesDir, "last_crash.txt").writeText(
                     "Thread: ${thread.name}\n${throwable.stackTraceToString()}"
                 )
@@ -448,6 +457,12 @@ class BotovaApp : Application() {
         }
     }
 
+
+    fun clearHistoryOnExitIfNeeded() {
+        try {
+            if (::prefs.isInitialized && prefs.clearHistoryOnExit) prefs.clearHistory()
+        } catch (_: Exception) {}
+    }
 
     fun scheduleAppIconSwitch(chosen: AppIconOption) {
         pendingAppIcon = chosen

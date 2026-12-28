@@ -1385,7 +1385,6 @@ class BrowserMenuDialog(
                     rows.add(makeRow("code", "Developer tools") { closeThen(onOpenDevTools) })
                     rows.add(makeRow("extensions", "Firefox add-ons") { closeThen(onOpenExtensions) })
                     rows.add(makeRow("edit", "Customize home screen") { closeThen(onEditHomeLayout) })
-                    rows.add(makeRow("settings", "Settings") { closeThen { onOpenSettings(0) } })
                     rows.add(makeRow("sliders", "Classic menu layout", badge = "Switch") {
                         app.prefs.compactMenu = false
                         closeThen {

@@ -3081,7 +3081,7 @@ class ControlCenterDialog(
         statusCard.addView(UiKit.label(context, "Active blocklists", 14f, UiKit.TEXT_PRIMARY, bold = true))
         statusCard.addView(UiKit.label(context, "${st.domainCount} rules active  |  Updated $lastStr", 12f, accent, bold = true))
         if (UiKit.showDescriptions) {
-            statusCard.addView(UiKit.label(context, "${st.summary}. Updates automatically every 10 minutes while open.", 11.5f, UiKit.TEXT_SECONDARY).apply {
+            statusCard.addView(UiKit.label(context, "${st.summary}. Updates automatically once a day, or tap Sync now.", 11.5f, UiKit.TEXT_SECONDARY).apply {
                 setPadding(0, UiKit.dp(context, 3), 0, 0)
             })
         }

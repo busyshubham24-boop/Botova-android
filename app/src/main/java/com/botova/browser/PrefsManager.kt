@@ -1895,7 +1895,8 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putBoolean("clear_history_on_exit", v).apply()
 
     fun clearHistory() {
-        prefs.edit().putString("history_json", "[]").apply()
+        // commit() so the wipe is on disk before the process can be killed.
+        prefs.edit().putString("history_json", "[]").commit()
     }
 
     fun getDownloads(): MutableList<DownloadRecord> {
