@@ -27,14 +27,15 @@ data class SyncStatus(
 
 /**
  * Foreground-only GitHub ad-block filter list synchronizer powered by Rust + C (libbotova_core.so).
- * Syncs automatically when opening the app every 10 minutes (zero background services).
+ * Syncs automatically when opening the app at most once a day (zero background services).
+ * The user can force a manual refresh anytime with "Sync now".
  */
 class AdBlockSyncManager(
     private val context: Context,
     private val prefs: PrefsManager
 ) {
     companion object {
-        const val SYNC_INTERVAL_MS = 10L * 60L * 1000L // 10 minutes
+        const val SYNC_INTERVAL_MS = 24L * 60L * 60L * 1000L // 24 hours (daily)
         private const val MAX_DOMAINS_CAP = 35_000
         private const val CACHE_FILE = "botova_adblock_domains.txt"
 
