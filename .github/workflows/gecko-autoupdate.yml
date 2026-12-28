@@ -1,0 +1,260 @@
+name: GeckoView Auto-Update & APK Release
+
+# Polls maven.mozilla.org for the newest geckoview-arm64-v8a build.
+# When a newer version exists, this workflow:
+#   1. bumps the dependency and versionCode in app/build.gradle.kts
+#   2. runs the static UI audit, JUnit suite, and a signed release build
+#   3. commits the bump, pushes a tag, and publishes a signed GitHub release
+#
+# Required repository secrets for release signing:
+#   BOTOVA_RELEASE_STORE_BASE64   - base64 of the release keystore (.jks)
+#   BOTOVA_RELEASE_STORE_PASSWORD - keystore password
+#   BOTOVA_RELEASE_KEY_ALIAS      - signing key alias
+#   BOTOVA_RELEASE_KEY_PASSWORD   - signing key password
+#
+# Scheduled runs execute on the default branch (main). Use "Run workflow"
+# on any branch for a manual update.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      gecko_version:
+        description: "Exact GeckoView version to install (optional, default: latest)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gecko-autoupdate
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update GeckoView, test, and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle (with wrapper validation)
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Resolve latest GeckoView version
+        id: version
+        env:
+          GECKO_INPUT: ${{ inputs.gecko_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          LATEST=$(python3 - <<'PY'
+          import os
+          import sys
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          url = "https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a/maven-metadata.xml"
+          root = ET.fromstring(urllib.request.urlopen(url, timeout=60).read())
+          versions = [
+              v.text.strip()
+              for v in root.findall("./versioning/versions/version")
+              if v.text and v.text.strip()
+          ]
+          if not versions:
+              sys.exit("No GeckoView versions found in maven-metadata.xml")
+
+          def sort_key(version):
+              parts = []
+              for piece in version.split("."):
+                  try:
+                      parts.append(int(piece))
+                  except ValueError:
+                      parts.append(-1)
+              return parts
+
+          latest = max(versions, key=sort_key)
+          release = (root.findtext("./versioning/release") or "").strip()
+          if release and release in versions:
+              latest = release
+
+          manual = os.environ.get("GECKO_INPUT", "").strip()
+          if manual:
+              if manual not in versions:
+                  sys.exit(f"Requested GeckoView version {manual} is not published on maven.mozilla.org")
+              latest = manual
+
+          print(latest)
+          PY
+          )
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+
+          CURRENT=$(grep -oE 'geckoview-arm64-v8a:[^"]+' app/build.gradle.kts | head -1 | cut -d: -f2)
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+          echo "Current GeckoView: $CURRENT"
+          echo "Latest GeckoView:  $LATEST"
+          if [ "$CURRENT" = "$LATEST" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Already on the latest GeckoView version. Nothing to do."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare release signing
+        if: steps.version.outputs.changed == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BOTOVA_RELEASE_STORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.BOTOVA_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BOTOVA_RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing release signing secret: $name. Add the BOTOVA_RELEASE_* repository secrets."
+              exit 1
+            fi
+          done
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+
+      - name: Bump GeckoView dependency
+        if: steps.version.outputs.changed == 'true'
+        env:
+          NEW_VERSION: ${{ steps.version.outputs.latest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+
+          path = "app/build.gradle.kts"
+          new_version = os.environ["NEW_VERSION"]
+          with open(path, encoding="utf-8") as fh:
+              text = fh.read()
+
+          text, count = re.subn(
+              r'(geckoview-arm64-v8a:)[^"]+',
+              lambda m: m.group(1) + new_version,
+              text,
+          )
+          if count != 1:
+              raise SystemExit(f"Expected exactly one GeckoView dependency line, found {count}")
+
+          match = re.search(r"versionCode\s*=\s*(\d+)", text)
+          if not match:
+              raise SystemExit("versionCode not found in app/build.gradle.kts")
+          next_code = int(match.group(1)) + 1
+          text = text[: match.start(1)] + str(next_code) + text[match.end(1) :]
+
+          with open(path, "w", encoding="utf-8") as fh:
+              fh.write(text)
+          print(f"GeckoView -> {new_version}, versionCode -> {next_code}")
+          PY
+          git diff -- app/build.gradle.kts
+
+      - name: Run static UI audit
+        if: steps.version.outputs.changed == 'true'
+        run: python3 tools/ui_audit.py
+
+      - name: Run JUnit suite and build signed release APK
+        if: steps.version.outputs.changed == 'true'
+        env:
+          BOTOVA_RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
+          BOTOVA_RELEASE_STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
+          BOTOVA_RELEASE_KEY_ALIAS: ${{ secrets.BOTOVA_RELEASE_KEY_ALIAS }}
+          BOTOVA_RELEASE_KEY_PASSWORD: ${{ secrets.BOTOVA_RELEASE_KEY_PASSWORD }}
+        run: ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
+
+      - name: Verify release APK is signed
+        if: steps.version.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/release -maxdepth 1 -name 'app-release.apk' -print -quit)
+          if [ -z "$APK" ]; then
+            echo "::error::Signed release APK not found. Check BOTOVA_RELEASE_* secrets."
+            ls -la app/build/outputs/apk/release || true
+            exit 1
+          fi
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK"
+          else
+            echo "apksigner not found; skipping signature verification"
+          fi
+
+      - name: Commit bump, tag, and publish signed release
+        if: steps.version.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_VERSION: ${{ steps.version.outputs.latest }}
+          PREVIOUS_VERSION: ${{ steps.version.outputs.current }}
+          BRANCH: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="gecko-${NEW_VERSION}"
+          APK="app/build/outputs/apk/release/app-release.apk"
+          ASSET="Botova-gecko-${NEW_VERSION}.apk"
+
+          cp "$APK" "$RUNNER_TEMP/$ASSET"
+          (cd "$RUNNER_TEMP" && sha256sum "$ASSET" > "${ASSET}.sha256")
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/build.gradle.kts
+          git commit -m "Auto-update GeckoView to ${NEW_VERSION}"
+          git tag -a "$TAG" -m "GeckoView ${NEW_VERSION}"
+
+          git push origin "HEAD:${BRANCH}"
+          git push origin "refs/tags/${TAG}"
+
+          NOTES=$(cat <<EOF
+          Automated GeckoView engine update.
+
+          - GeckoView: \`${PREVIOUS_VERSION}\` → \`${NEW_VERSION}\`
+          - Built from commit \`${GITHUB_SHA}\`
+          - Unit tests passed (\`./gradlew testDebugUnitTest\`)
+          - Release APK signed with the repository release keystore
+
+          Verify the download with \`sha256sum -c ${ASSET}.sha256\`.
+          EOF
+          )
+
+          gh release create "$TAG" \
+            "$RUNNER_TEMP/$ASSET" \
+            "$RUNNER_TEMP/${ASSET}.sha256" \
+            --title "Botova GeckoView ${NEW_VERSION}" \
+            --notes "$NOTES" \
+            --latest
+
+      - name: Upload test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
