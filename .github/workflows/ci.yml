@@ -87,11 +87,14 @@ jobs:
           cache-provider: basic
 
       - name: Decode release keystore from secret
-        if: ${{ secrets.BOTOVA_RELEASE_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.BOTOVA_RELEASE_KEYSTORE_BASE64 }}
         shell: bash
         run: |
-          echo "${{ secrets.BOTOVA_RELEASE_KEYSTORE_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/botova-release.jks"
-          echo "BOTOVA_RELEASE_STORE_FILE=$RUNNER_TEMP/botova-release.jks" >> "$GITHUB_ENV"
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/botova-release.jks"
+            echo "BOTOVA_RELEASE_STORE_FILE=$RUNNER_TEMP/botova-release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Assemble release APK
         env:
