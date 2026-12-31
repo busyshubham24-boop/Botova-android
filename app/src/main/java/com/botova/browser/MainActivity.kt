@@ -2656,8 +2656,8 @@ class MainActivity : Activity() {
                             .setTitle(element.title?.takeIf { it.isNotBlank() } ?: element.altText?.takeIf { it.isNotBlank() } ?: "Image")
                             .setItems(actions) { _, which ->
                                 when (which) {
-                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", false) { openControlCenter(3, "downloads") }
-                                    1 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", true) { openControlCenter(3, "downloads") }
+                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
+                                    1 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = true) { openControlCenter(3, "downloads") }
                                 }
                             }.show()
                     }
@@ -2666,7 +2666,7 @@ class MainActivity : Activity() {
                             .setTitle("Video")
                             .setItems(arrayOf("Download video", "Copy video URL")) { _, which ->
                                 when (which) {
-                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "video/*", false) { openControlCenter(3, "downloads") }
+                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "video/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
                                     1 -> {
                                         val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                         clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Video URL", mediaUrl))
