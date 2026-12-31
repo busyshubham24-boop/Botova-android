@@ -88,8 +88,9 @@ class TabManager(
                 ?: return false
             val active = manager.activeNetwork ?: return false
             val capabilities = manager.getNetworkCapabilities(active) ?: return false
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            // NET_CAPABILITY_VALIDATED only reflects Android's connectivity probe. A usable
+            // mobile/VPN network may carry traffic before that probe succeeds.
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } catch (_: Exception) {
             false
         }
@@ -179,6 +180,13 @@ class TabManager(
         delegateBinder: (TabItem, GeckoSession) -> Unit,
         deferSession: Boolean = false
     ): TabItem {
+        if (select) {
+            // Only the selected tab should stay active. GeckoView says inactive sessions
+            // significantly reduce their memory footprint while preserving session state.
+            getActiveTab()?.session?.let { oldSession ->
+                try { oldSession.setActive(false) } catch (_: Exception) {}
+            }
+        }
         if (select && prefs.autoHibernateTabs) {
             hibernateBackgroundTabs(exceptId = null)
         }
@@ -217,6 +225,11 @@ class TabManager(
         deferSession: Boolean = false
     ): TabItem? {
         val target = tabs.firstOrNull { it.id == tabId } ?: return null
+        if (activeTabId != target.id) {
+            getActiveTab()?.session?.let { oldSession ->
+                try { oldSession.setActive(false) } catch (_: Exception) {}
+            }
+        }
         if (prefs.autoHibernateTabs) {
             hibernateBackgroundTabs(exceptId = tabId)
         }
