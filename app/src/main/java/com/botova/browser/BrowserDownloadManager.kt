@@ -71,7 +71,8 @@ class BrowserDownloadManager(
         private val notifIdGen = AtomicInteger(9000)
     }
 
-    private val executor = Executors.newCachedThreadPool()
+    // Cap concurrent streams so several large downloads cannot spawn an unbounded number of workers.
+    private val executor = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private fun ensureNotificationChannel() {
