@@ -935,7 +935,17 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        activityRoot = GestureChromeLayout(this) { dir -> handleLayoutGesture(dir) }.apply {
+        activityRoot = GestureChromeLayout(
+            this,
+            onSwipe = { dir -> handleLayoutGesture(dir) },
+            onPullToRefresh = {
+                val tab = app.tabManager.getActiveTab()
+                if (tab != null && !tab.isHome && lastScrollY <= 0) {
+                    if (tab.isLoading) tab.session?.stop() else tab.session?.reload()
+                    true
+                } else false
+            }
+        ).apply {
             setBackgroundColor(UiKit.BG_BAR)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
