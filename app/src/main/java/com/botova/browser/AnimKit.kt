@@ -250,6 +250,7 @@ object AnimKit {
             root.alpha = 1f
             root.translationY = 0f
             root.scaleY = 1f
+            root.pivotY = root.height / 2f
             return
         }
         root.pivotY = 0f
@@ -276,6 +277,7 @@ object AnimKit {
             root.alpha = 1f
             root.translationY = 0f
             root.scaleY = 1f
+            root.pivotY = root.height / 2f
             onEnd()
             return
         }
