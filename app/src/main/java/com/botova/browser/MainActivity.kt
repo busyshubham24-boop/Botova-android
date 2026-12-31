@@ -3192,8 +3192,18 @@ class MainActivity : Activity() {
                 fun addAction(label: String, action: () -> Unit) {
                     actions.add(label to action)
                 }
+                fun openInNewTab(url: String) {
+                    captureActiveThumbnail()
+                    app.tabManager.createTab(
+                        url = url,
+                        isPrivate = tab.isPrivate,
+                        select = true,
+                        delegateBinder = ::bindSessionDelegates
+                    )
+                    attachActiveTab(forceResume = true, animateKind = "create")
+                }
                 fun addLinkActions(url: String, prefix: String = "link") {
-                    addAction("Open $prefix in new tab") { openExtensionUrlInNewTab(url) }
+                    addAction("Open $prefix in new tab") { openInNewTab(url) }
                     addAction("Copy $prefix address") { copyTextToClipboard("$prefix address", url) }
                     addAction("Share $prefix") { shareUrl(url, "Share $prefix") }
                 }
@@ -3201,7 +3211,7 @@ class MainActivity : Activity() {
                 when (element.type) {
                     GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> {
                         if (mediaUrl != null) {
-                            addAction("Open image in new tab") { openExtensionUrlInNewTab(mediaUrl) }
+                            addAction("Open image in new tab") { openInNewTab(mediaUrl) }
                             addAction("Download image") {
                                 downloadManager.startFromMediaUrl(
                                     mediaUrl, "image/*", isPrivate = tab.isPrivate,
@@ -3229,7 +3239,7 @@ class MainActivity : Activity() {
                     }
                     GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> {
                         if (mediaUrl != null) {
-                            addAction("Open video in new tab") { openExtensionUrlInNewTab(mediaUrl) }
+                            addAction("Open video in new tab") { openInNewTab(mediaUrl) }
                             addAction("Download video") {
                                 downloadManager.startFromMediaUrl(
                                     mediaUrl, "video/*", isPrivate = tab.isPrivate,
@@ -3245,12 +3255,12 @@ class MainActivity : Activity() {
                         }
                         // GeckoView exposes the rendered surface, not the target video element's
                         // crop rectangle. Save/copy the visible frame as a viewport image.
-                        addAction("Save current video frame") { saveVisibleVideoFrame("video") }
-                        addAction("Copy current video-frame screenshot") { copyVisiblePageSnapshot() }
+                        addAction("Save video frame screenshot") { saveVisibleVideoFrame("video") }
+                        addAction("Copy video-frame screenshot") { copyVisiblePageSnapshot() }
                     }
                     GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO -> {
                         if (mediaUrl != null) {
-                            addAction("Open audio in new tab") { openExtensionUrlInNewTab(mediaUrl) }
+                            addAction("Open audio in new tab") { openInNewTab(mediaUrl) }
                             addAction("Download audio") {
                                 downloadManager.startFromMediaUrl(
                                     mediaUrl, "audio/*", isPrivate = tab.isPrivate,
