@@ -591,6 +591,111 @@ object UiKit {
     }
 
     /**
+     * Themed action sheet for browser-owned context actions. Avoids leaking Android's
+     * platform AlertDialog styling into media and link menus.
+     */
+    fun showActionMenuDialog(
+        context: Context,
+        title: String,
+        actions: List<Pair<String, () -> Unit>>,
+        accentColor: Int
+    ): Dialog {
+        val dialog = Dialog(context, R.style.BotovaSheetDialog)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val screenHeight = context.resources.displayMetrics.heightPixels
+        val maxListHeight = minOf(dp(context, 420), (screenHeight * 0.52f).toInt())
+            .coerceAtLeast(dp(context, 160))
+        val listHeight = minOf(dp(context, 48) * actions.size, maxListHeight)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(context, BG_SURFACE, 18, accentColor, 1)
+            setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 12))
+        }
+        root.addView(label(context, title, 15.5f, TEXT_PRIMARY, bold = true).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        root.addView(spacer(context, 12))
+
+        val scroll = android.widget.ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                listHeight
+            )
+        }
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        actions.forEachIndexed { index, item ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                background = roundedBg(context, BG_CARD, 11, BORDER_LIGHT)
+                setPadding(dp(context, 12), dp(context, 9), dp(context, 12), dp(context, 9))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(context, 46)
+                ).apply {
+                    if (index < actions.lastIndex) bottomMargin = dp(context, 6)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    item.second.invoke()
+                }
+            }
+            row.addView(View(context).apply {
+                background = roundedBg(context, accentColor, 2)
+                layoutParams = LinearLayout.LayoutParams(dp(context, 3), dp(context, 22)).apply {
+                    marginEnd = dp(context, 12)
+                }
+            })
+            row.addView(label(context, item.first, 13f, TEXT_PRIMARY).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            rows.addView(row)
+        }
+        scroll.addView(rows)
+        root.addView(scroll)
+        root.addView(spacer(context, 12))
+        val footer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        footer.addView(pillButton(context, "Cancel", BG_CARD, accentColor, BORDER_LIGHT) {
+            dialog.dismiss()
+        })
+        root.addView(footer)
+
+        dialog.setContentView(root)
+        dialog.window?.setLayout(
+            (context.resources.displayMetrics.widthPixels * 0.88f).toInt().coerceAtMost(dp(context, 400)),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        dialog.window?.setGravity(Gravity.CENTER)
+        dialog.window?.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        )
+        dialog.setOnShowListener {
+            SlideNotice.bindDialogWindow(dialog.window)
+            AnimKit.animateSheetEntry(root)
+        }
+        dialog.setOnDismissListener { SlideNotice.unbindDialogWindow(dialog.window) }
+        dialog.show()
+        animateSheetEntry(root)
+        return dialog
+    }
+
+    /**
      * Makes a dialog panel freely draggable anywhere inside its full-screen FrameLayout host,
      * clamping to screen bounds and persisting the exact (x, y) coordinates.
      */
