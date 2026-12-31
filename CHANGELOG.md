@@ -2,6 +2,40 @@
 
 All notable changes to **Botova Browser for Android** are documented in this file.
 
+## [4.0] - 2026-12-31
+
+### Added
+- **Runtime UI Packs (`UiThemeSpec`)**: Load the whole UI look and layout at runtime from data-only JSON packs. Customize every palette color (dark and light), corner radius scale, spacing density, text size scale, toolbar position, menu style, settings style, description visibility and DevTools pin. Built-in UI modes: **Classic** (full 6-tab Settings and full menu), **Developer** (DevTools pinned, dense, sharp corners, descriptions off) and **Minimal** (rounded, soft palette, descriptions off). Open **Settings → Design → UI Packs & Modes** to switch modes, edit the JSON, copy/export the pack, or reset.
+- **DevTools Terminal**: New **Terminal** tab in the developer kit. Runs JavaScript in the current page with a shell-style prompt. Built-in commands: `help`, `clear`, `about`, `history`. Output lines animate in.
+- **More Animations and Reduced-Motion Guards**: New `AnimKit.animatePanelPop`, `animateSelectionPop`, `animateTerminalLine` and `animateChipEnter`. Every AnimKit entry point now honours the system reduced-motion setting, with safe end states for exits and tabs.
+- **Press Animation on Every Click Target**: All 102 `setOnClickListener` sites now have press feedback (`AnimKit.animateTap` or `animateSelectionPop`). Static audit: 100% coverage, 0 raw listeners.
+- **Compact 4-button Settings and Menu**: Settings opens with 4 category buttons (Privacy, Design, Library, More). Tap one and its options pop out, with a back row to return. The Browser Menu opens with 4 buttons (Navigate, Privacy, Library, Tools). Tap one and its option panel pops out. Classic 6-tab Settings and the full menu stay available.
+
+### Fixed
+- **DevTools sizing crash**: preserve the host-created layout-parameter subtype and clamp sheet height safely on small windows.
+- **Fingerprint protection and identity consistency**: GeckoView Fingerprinting Protection is now on by default for normal and Private tabs with a hardened target set (Privacy → Fingerprint protection). User agent is pinned to the engine version, the page locale matches `Accept-Language`, and desktop mode is renamed to "Desktop user agent" with a warning that the phone is still detectable. Known limits: WebGL, audio, and voices are not hidden.
+- **DevTools Terminal layout**: reserve a visible input row with an explicit minimum height while the output scroll view takes remaining space.
+- **Compact Settings navigation**: Back returns from More categories to the More panel before returning to the category launcher.
+- **Classic first-run layout**: new installs and UI-pack resets now use the full Classic menu and Settings layout.
+- **Runtime UI pack colors**: replace fixed screen colors with editable semantic palette tokens across DevTools, menus, Settings, wallpaper overlays, tab badges, and selection states.
+
+### Significant changes since 3.1
+- **Firefox WebExtensions manager:** added dedicated extension discovery/search, management UI, permission-aware install flows, and keyboard-safe search/settings layouts.
+- **Visual and text input:** paste images directly into the omnibar, combine image search with a typed query, use Botova-styled image context actions, and upload text files as page input.
+- **Tab and navigation upgrades:** added tab page-state previews, improved session restoration, a search overlay, pull-to-refresh, and an extension sidebar.
+- **Developer tools:** expanded the on-device inspector with a shell-style JavaScript terminal and improved console/network/DOM/storage workflows.
+- **Fingerprint and network privacy:** added a real GeckoView fingerprint-protection policy, consistent browser identity/locale handling, and network privacy controls.
+- **Native and UI improvements:** expanded the Rust/C native filtering core, introduced a runtime JSON UI-pack system and Layout Studio, improved motion/press feedback, and respected reduced-motion settings.
+- **Release/update security:** added persistent local-midnight checks, APK digest/package/version/signer validation, fail-closed approval and revocation policy, staged rollout, cached-candidate revalidation, GeckoView candidate quarantine with human approval, and explicit rollback handling.
+- **Regression coverage:** added focused JVM tests for layout schemas, fingerprint policy, network/extensions, tab-page records, update safety, and user-agent consistency.
+
+### Release compatibility
+- `v4.0` is versionCode `7`, arm64-v8a, minSdk `26`, targetSdk `36`.
+- `v4.0` retains the GeckoView 162.0 engine dependency currently embedded in the reviewed source. GeckoView candidate promotion remains separately gated; this release does not silently install an unreviewed engine update.
+
+### Upgrade warning
+**Botova 3.1 cannot be updated in place to 4.0.** The 3.1 APK was signed using a GitHub Actions debug keystore, not the long-lived release key used for 4.0. Android will reject an update signed by a different certificate. Back up anything important, uninstall 3.1, then install 4.0. Uninstalling may remove local app data.
+
 ## [3.1] - 2026-12-20
 
 **Release**: `v3.1` · **Version**: `3.1` (`versionCode = 6`) · **Target SDK**: `36` (Android 16) · **Asset**: `V3.1.apk` (91.8 MB)
@@ -26,23 +60,6 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 - **SHA-256 (`V3.1.apk`)**: `602fb3c952c129bad68b34803648e559d7eaf7f72d11509d0f8a655bea7627a6`
 
 ---
-
-## [Unreleased]
-
-### Added
-- **Runtime UI Packs (`UiThemeSpec`)**: Load the whole UI look and layout at runtime from data-only JSON packs. Customize every palette color (dark and light), corner radius scale, spacing density, text size scale, toolbar position, menu style, settings style, description visibility and DevTools pin. Built-in UI modes: **Classic** (full 6-tab Settings and full menu), **Developer** (DevTools pinned, dense, sharp corners, descriptions off) and **Minimal** (rounded, soft palette, descriptions off). Open **Settings → Design → UI Packs & Modes** to switch modes, edit the JSON, copy/export the pack, or reset.
-- **DevTools Terminal**: New **Terminal** tab in the developer kit. Runs JavaScript in the current page with a shell-style prompt. Built-in commands: `help`, `clear`, `about`, `history`. Output lines animate in.
-- **More Animations and Reduced-Motion Guards**: New `AnimKit.animatePanelPop`, `animateSelectionPop`, `animateTerminalLine` and `animateChipEnter`. Every AnimKit entry point now honours the system reduced-motion setting, with safe end states for exits and tabs.
-- **Press Animation on Every Click Target**: All 102 `setOnClickListener` sites now have press feedback (`AnimKit.animateTap` or `animateSelectionPop`). Static audit: 100% coverage, 0 raw listeners.
-- **Compact 4-button Settings and Menu**: Settings opens with 4 category buttons (Privacy, Design, Library, More). Tap one and its options pop out, with a back row to return. The Browser Menu opens with 4 buttons (Navigate, Privacy, Library, Tools). Tap one and its option panel pops out. Classic 6-tab Settings and the full menu stay available.
-
-### Fixed
-- **DevTools sizing crash**: preserve the host-created layout-parameter subtype and clamp sheet height safely on small windows.
-- **Fingerprint protection and identity consistency**: GeckoView Fingerprinting Protection is now on by default for normal and Private tabs with a hardened target set (Privacy → Fingerprint protection). User agent is pinned to the engine version, the page locale matches `Accept-Language`, and desktop mode is renamed to "Desktop user agent" with a warning that the phone is still detectable. Known limits: WebGL, audio, and voices are not hidden.
-- **DevTools Terminal layout**: reserve a visible input row with an explicit minimum height while the output scroll view takes remaining space.
-- **Compact Settings navigation**: Back returns from More categories to the More panel before returning to the category launcher.
-- **Classic first-run layout**: new installs and UI-pack resets now use the full Classic menu and Settings layout.
-- **Runtime UI pack colors**: replace fixed screen colors with editable semantic palette tokens across DevTools, menus, Settings, wallpaper overlays, tab badges, and selection states.
 
 ## [V2.1] - 2026-12-12
 
