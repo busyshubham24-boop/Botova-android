@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
@@ -397,6 +398,7 @@ class ControlCenterDialog(
 
         val bodyScroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
+            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -408,6 +410,22 @@ class ControlCenterDialog(
             setPadding(0, UiKit.sdp(context, 6), 0, UiKit.sdp(context, 22))
         }
         bodyScroll.addView(body)
+
+        fun keepFocusedSettingsControlVisible() {
+            val focused = (context as? android.app.Activity)?.currentFocus ?: return
+            var parent: android.view.ViewParent? = focused.parent
+            while (parent != null && parent !== bodyScroll) {
+                parent = (parent as? View)?.parent
+            }
+            if (parent !== bodyScroll || focused.width <= 0 || focused.height <= 0) return
+            focused.post {
+                if (!focused.isAttachedToWindow || bodyScroll.height <= 0) return@post
+                focused.requestRectangleOnScreen(
+                    Rect(0, 0, focused.width, focused.height),
+                    true
+                )
+            }
+        }
 
         // Corner Resize Handle (visible in Floating Mode)
         val resizeHandle = ImageView(context).apply {
@@ -532,6 +550,13 @@ class ControlCenterDialog(
             if (nextImeBottom != imeBottomInset) {
                 imeBottomInset = nextImeBottom
                 applyWindowModeLayout(animateTransition = false)
+                if (nextImeBottom > 0) {
+                    // Keep the active extension/search field inside the resized sheet;
+                    // let the inner ScrollView move instead of panning the full window.
+                    panelWrap.post {
+                        bodyScroll.post { keepFocusedSettingsControlVisible() }
+                    }
+                }
             }
             insets
         }
