@@ -45,7 +45,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
-import androidx.core.view.ContentInfoCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -648,6 +647,7 @@ class MainActivity : Activity() {
             app = app,
             selectedProvider = app.prefs.activeSearchProvider,
             initialQuery = initialQuery,
+            autoPickImage = clipboardImageUri != null,
             onPickFromGallery = { onReady ->
                 pendingVisualCallback = onReady
                 if (clipboardImageUri != null) {
