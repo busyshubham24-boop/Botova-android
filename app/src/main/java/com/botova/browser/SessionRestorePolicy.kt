@@ -90,7 +90,9 @@ object SessionRestorePolicy {
                     previewFileName = sanitizePreviewFileName(rec.previewFileName, tabId),
                     pageStatus = restoredStatus.storageValue,
                     pendingNavigationUrl = pending,
-                    hasRecordedPage = rec.hasRecordedPage
+                    hasRecordedPage = rec.hasRecordedPage,
+                    previewUrl = if (isPersistableUrl(rec.previewUrl)) rec.previewUrl else cleanUrl,
+                    previewTitle = sanitizeTitle(rec.previewTitle, cleanUrl)
                 )
             )
         }
@@ -129,7 +131,9 @@ object SessionRestorePolicy {
                     previewFileName = sanitizePreviewFileName(tab.previewFileName, tabId),
                     pageStatus = status.storageValue,
                     pendingNavigationUrl = pending,
-                    hasRecordedPage = tab.hasRecordedPage
+                    hasRecordedPage = tab.hasRecordedPage,
+                    previewUrl = tab.previewUrl,
+                    previewTitle = tab.previewTitle
                 )
             )
         }
@@ -174,7 +178,9 @@ data class PersistableTabCandidate(
     val previewFileName: String? = null,
     val pageStatus: String = TabPageStatus.IDLE.storageValue,
     val pendingNavigationUrl: String? = null,
-    val hasRecordedPage: Boolean = false
+    val hasRecordedPage: Boolean = false,
+    val previewUrl: String = "",
+    val previewTitle: String = ""
 )
 
 
