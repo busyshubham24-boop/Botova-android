@@ -45,6 +45,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.ContentInfoCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -641,11 +642,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun launchVisualSearch() {
+    private fun launchVisualSearch(initialQuery: String = "") {
         VisualSearchDialog(
             context = this,
             app = app,
             selectedProvider = app.prefs.activeSearchProvider,
+            initialQuery = initialQuery,
             onPickFromGallery = { onReady ->
                 pendingVisualCallback = onReady
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -669,7 +671,7 @@ class MainActivity : Activity() {
                     SlideNotice.show(this, "Camera is unavailable", "lens", UiKit.COLOR_WARN)
                 }
             },
-            onOpenPrivateSearch = { url, stagedFile ->
+            onOpenPrivateSearch = { url, stagedFile, searchQuery ->
                 captureActiveThumbnail()
                 val visualTab = app.tabManager.createTab(
                     url = url,
@@ -679,6 +681,7 @@ class MainActivity : Activity() {
                 )
                 visualTab.stagedVisualUploadFile = stagedFile
                 visualTab.stagedVisualUploadHost = if (stagedFile != null) Uri.parse(url).host?.lowercase() else null
+                visualTab.stagedVisualSearchQuery = searchQuery
                 attachActiveTab(forceResume = true, animateKind = "create")
                 if (stagedFile != null) {
                     SlideNotice.show(this, "Private visual search ready — tap upload to use stripped photo", "lens")
@@ -1422,6 +1425,29 @@ class MainActivity : Activity() {
                 }
             })
         }
+
+        // Accept image content from the Android clipboard and compatible keyboards.
+        // Text content remains handled by EditText's normal paste implementation.
+        ViewCompat.setOnReceiveContentListener(
+            urlInput,
+            arrayOf("image/*"),
+            androidx.core.view.OnReceiveContentListener { _, payload ->
+                val clip = payload.clip
+                var handled = false
+                for (index in 0 until clip.itemCount) {
+                    val item = clip.getItemAt(index)
+                    val uri = item.uri
+                    if (uri != null) {
+                        handled = true
+                        launchVisualSearch(urlInput.text?.toString().orEmpty())
+                        // The image is handed to Visual Search through its normal document
+                        // picker path; don't silently consume unsupported clipboard items.
+                        break
+                    }
+                }
+                if (handled) null else payload
+            }
+        )
 
         hideBarBtn = ImageView(this).apply {
             setImageDrawable(UiKit.iconDrawable("hide_down", UiKit.TEXT_SECONDARY))
