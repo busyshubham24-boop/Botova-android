@@ -626,6 +626,7 @@ class MainActivity : Activity() {
         VisualSearchDialog(
             context = this,
             app = app,
+            selectedProvider = app.prefs.activeSearchProvider,
             onPickFromGallery = { onReady ->
                 pendingVisualCallback = onReady
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
