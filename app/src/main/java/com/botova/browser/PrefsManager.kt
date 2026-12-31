@@ -639,6 +639,9 @@ class PrefsManager(private val appContext: Context) {
             .commit()
     }
 
+    val lastUpdateCheckLocalDay: String?
+        get() = prefs.getString("last_update_check_local_day", null)
+
     var pendingUpdateReleaseJson: String?
         get() = prefs.getString("pending_update_release_json", null)
         set(value) {
