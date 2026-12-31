@@ -352,6 +352,36 @@ object AnimKit {
         startManagedTransition(root, set, onEnd)
     }
 
+    fun animatePressFeedback(view: View, pressed: Boolean) {
+        if (reducedMotionEnabled) {
+            cancelManagedTransition(view)
+            view.scaleX = 1f
+            view.scaleY = 1f
+            return
+        }
+        view.animate().cancel()
+        view.animate()
+            .scaleX(if (pressed) 0.92f else 1f)
+            .scaleY(if (pressed) 0.92f else 1f)
+            .setDuration(if (pressed) 80L else 140L)
+            .setInterpolator(if (pressed) FAST_EFFECTS else EXPRESSIVE_FAST_SPATIAL)
+            .start()
+    }
+
+    fun animateFadeOut(view: View, durationMs: Long = 180L, onEnd: () -> Unit = {}) {
+        if (reducedMotionEnabled) {
+            cancelManagedTransition(view)
+            view.alpha = 0f
+            onEnd()
+            return
+        }
+        val animator = ObjectAnimator.ofFloat(view, View.ALPHA, view.alpha, 0f).apply {
+            duration = durationMs
+            interpolator = DEFAULT_EFFECTS
+        }
+        startManagedTransition(view, animator, onEnd)
+    }
+
     fun animateToolbarCompress(
         toolbar: View,
         restoreButton: View,
