@@ -126,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, re
+          import json, os, re
           version = os.environ["NEW_VERSION"]
           if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version):
               raise SystemExit("Invalid GeckoView version")
@@ -144,8 +144,8 @@ jobs:
           base = name.group(1).split("-gecko", 1)[0]
           replacement = f"{base}-gecko.{version}"
           text = text[:name.start(1)] + replacement + text[name.end(1):]
-          field = r'buildConfigField\("String",\s*"GECKOVIEW_VERSION",\s*"[^"]*"\)'
-          text, field_count = re.subn(field, lambda m: 'buildConfigField("String", "GECKOVIEW_VERSION", "\\"' + version + '\\"")', text)
+          field = r'buildConfigField\("String",\s*"GECKOVIEW_VERSION",\s*"[^)]*"\)'
+          text, field_count = re.subn(field, lambda m: 'buildConfigField("String", "GECKOVIEW_VERSION", ' + json.dumps('"' + version + '"') + ')', text)
           if field_count != 1:
               raise SystemExit(f"Expected one GECKOVIEW_VERSION field, found {field_count}")
           with open(path, "w", encoding="utf-8") as file:
@@ -261,7 +261,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, re
+          import json, os, re
           version = os.environ["NEW_VERSION"]
           if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version):
               raise SystemExit("Invalid GeckoView version")
@@ -279,8 +279,8 @@ jobs:
           base = name.group(1).split("-gecko", 1)[0]
           replacement = f"{base}-gecko.{version}"
           text = text[:name.start(1)] + replacement + text[name.end(1):]
-          field = r'buildConfigField\("String",\s*"GECKOVIEW_VERSION",\s*"[^"]*"\)'
-          text, field_count = re.subn(field, lambda m: 'buildConfigField("String", "GECKOVIEW_VERSION", "\\"' + version + '\\"")', text)
+          field = r'buildConfigField\("String",\s*"GECKOVIEW_VERSION",\s*"[^)]*"\)'
+          text, field_count = re.subn(field, lambda m: 'buildConfigField("String", "GECKOVIEW_VERSION", ' + json.dumps('"' + version + '"') + ')', text)
           if field_count != 1:
               raise SystemExit(f"Expected one GECKOVIEW_VERSION field, found {field_count}")
           with open(path, "w", encoding="utf-8") as file:
