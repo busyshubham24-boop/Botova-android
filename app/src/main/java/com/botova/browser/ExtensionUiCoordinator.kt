@@ -43,9 +43,10 @@ class ExtensionUiCoordinator(
         background = UiKit.roundedBg(activity, Color.TRANSPARENT, 9)
         alpha = 0.48f
         contentDescription = "Extension status"
-        addView(ImageView(activity).apply {
-            setImageDrawable(UiKit.iconDrawable("extensions", UiKit.TEXT_SECONDARY))
-            layoutParams = FrameLayout.LayoutParams(UiKit.dp(activity, 18), UiKit.dp(activity, 18), Gravity.CENTER)
+        addView(UiKit.label(activity, "↓", 18f, UiKit.TEXT_SECONDARY, bold = true).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            layoutParams = FrameLayout.LayoutParams(UiKit.dp(activity, 22), UiKit.dp(activity, 24), Gravity.CENTER)
         })
         setOnClickListener { openExtensionSidebar() }
     }
@@ -361,20 +362,22 @@ class ExtensionUiCoordinator(
         popupHost.addView(scrim)
         popupHost.bringToFront()
         extensionSidebar = scrim
-        panel.translationX = panelWidth.toFloat()
-        panel.alpha = 0.75f
-        panel.animate().translationX(0f).alpha(1f).setDuration(210L)
-            .setInterpolator(AnimKit.EMPHASIZED_DECEL).start()
+        AnimKit.animateDrawerEntry(panel, fromRight = true)
     }
 
     fun closeExtensionSidebar() {
         val overlay = extensionSidebar ?: return
         extensionSidebar = null
         val panel = (overlay as? FrameLayout)?.getChildAt(0)
-        panel?.animate()?.translationX((panel.width + UiKit.dp(activity, 24)).toFloat())
-            ?.alpha(0f)?.setDuration(160L)?.withEndAction {
+        if (panel != null) {
+            AnimKit.animateDrawerExit(
+                panel,
+                toRight = true,
+                shiftDistancePx = (panel.width + UiKit.dp(activity, 24)).toFloat()
+            ) {
                 try { (overlay.parent as? android.view.ViewGroup)?.removeView(overlay) } catch (_: Exception) {}
-            }?.start()
+            }
+        }
         if (panel == null) {
             try { (overlay.parent as? android.view.ViewGroup)?.removeView(overlay) } catch (_: Exception) {}
         }
