@@ -90,14 +90,14 @@ jobs:
 
       - name: Require and decode release signing secrets
         env:
-          KEYSTORE_B64: ${{ secrets.BOTOVA_RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_B64: ${{ secrets.BOTOVA_RELEASE_KEYSTORE_BASE64 || secrets.BOTOVA_RELEASE_STORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.BOTOVA_RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.BOTOVA_RELEASE_KEY_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$KEYSTORE_B64" || { echo "::error::BOTOVA_RELEASE_KEYSTORE_BASE64 is missing."; exit 1; }
+          test -n "$KEYSTORE_B64" || { echo "::error::BOTOVA_RELEASE_KEYSTORE_BASE64 (or legacy BOTOVA_RELEASE_STORE_BASE64) is missing."; exit 1; }
           test -n "$STORE_PASSWORD" || { echo "::error::BOTOVA_RELEASE_STORE_PASSWORD is missing."; exit 1; }
           test -n "$KEY_ALIAS" || { echo "::error::BOTOVA_RELEASE_KEY_ALIAS is missing."; exit 1; }
           test -n "$KEY_PASSWORD" || { echo "::error::BOTOVA_RELEASE_KEY_PASSWORD is missing."; exit 1; }
