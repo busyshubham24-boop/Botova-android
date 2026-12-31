@@ -20,7 +20,9 @@ data class SavedTabRecord(
     val previewFileName: String? = null,
     val pageStatus: String = TabPageStatus.IDLE.storageValue,
     val pendingNavigationUrl: String? = null,
-    val hasRecordedPage: Boolean = false
+    val hasRecordedPage: Boolean = false,
+    val previewUrl: String = "",
+    val previewTitle: String = ""
 )
 
 data class HomeWidgetItem(
@@ -1946,6 +1948,8 @@ class PrefsManager(private val appContext: Context) {
                     .put("status", it.pageStatus)
                     .put("pending", it.pendingNavigationUrl)
                     .put("recorded", it.hasRecordedPage)
+                    .put("previewUrl", it.previewUrl)
+                    .put("previewTitle", it.previewTitle)
             )
         }
         prefs.edit()
@@ -1970,7 +1974,9 @@ class PrefsManager(private val appContext: Context) {
                         previewFileName = o.optString("preview").takeIf { it.isNotBlank() },
                         pageStatus = o.optString("status", TabPageStatus.IDLE.storageValue),
                         pendingNavigationUrl = o.optString("pending").takeIf { it.isNotBlank() },
-                        hasRecordedPage = o.optBoolean("recorded", false)
+                        hasRecordedPage = o.optBoolean("recorded", false),
+                        previewUrl = o.optString("previewUrl", ""),
+                        previewTitle = o.optString("previewTitle", "")
                     )
                 )
             }
