@@ -473,7 +473,10 @@ class TabSwitcherDialog(
             clipToOutline = true
         }
 
-        val thumb = tab.thumbnail
+        val thumb = tab.thumbnail?.takeUnless { it.isRecycled }
+            ?: if (!tab.isPrivate && !tab.isHome) {
+                TabPreviewStore.load(context, tab.id, tab.previewFileName)?.also { tab.thumbnail = it }
+            } else null
         when {
             tab.isPrivate && !tab.isHome -> {
                 val privCol = LinearLayout(context).apply {
@@ -576,9 +579,11 @@ class TabSwitcherDialog(
                     ellipsize = TextUtils.TruncateAt.END
                 })
                 val placeholderSub = when {
+                    tab.pendingNavigationUrl != null || tab.pageStatus == TabPageStatus.WAITING_FOR_NETWORK.storageValue -> "Waiting for internet · page saved"
                     tab.isCrashed -> "Crashed · Tap to reload"
-                    tab.session == null -> "Sleeping"
-                    else -> "Loading"
+                    tab.isHibernated || tab.session == null -> "Sleeping · preview saved"
+                    tab.isLoading -> "Loading"
+                    else -> "Page recorded"
                 }
                 placeholder.addView(UiKit.label(context, placeholderSub, 9.5f, if (tab.isCrashed) UiKit.COLOR_WARN else UiKit.TEXT_MUTED).apply {
                     setPadding(0, UiKit.dp(context, 2), 0, 0)
@@ -587,10 +592,18 @@ class TabSwitcherDialog(
             }
         }
 
-        val stateBadgeText = BrowserUiLabels.tabStateBadge(isActive, tab.isPrivate, tab.isHibernated, tab.isCrashed)
+        val stateBadgeText = BrowserUiLabels.tabStateBadge(
+            isActive = isActive,
+            isPrivate = tab.isPrivate,
+            isHibernated = tab.isHibernated,
+            isCrashed = tab.isCrashed,
+            isWaitingForNetwork = tab.pendingNavigationUrl != null ||
+                tab.pageStatus == TabPageStatus.WAITING_FOR_NETWORK.storageValue
+        )
         if (stateBadgeText != null) {
             val badgeColor = when {
                 tab.isCrashed -> UiKit.COLOR_DANGER
+                tab.pendingNavigationUrl != null || tab.pageStatus == TabPageStatus.WAITING_FOR_NETWORK.storageValue -> UiKit.COLOR_WARN
                 tab.isPrivate -> UiKit.COLOR_WARN
                 tab.isHibernated -> UiKit.TEXT_SECONDARY
                 else -> accent
