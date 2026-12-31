@@ -114,6 +114,20 @@ object AnimKit {
         view.setLayerType(View.LAYER_TYPE_NONE, null); clearMotionBlur(view)
     }
 
+    /** Position a floating UI surface with blur sampled from its actual per-frame velocity. */
+    fun animateFloatingPanelTo(view: View, x: Float, y: Float, durationMs: Long, interpolator: android.animation.TimeInterpolator) {
+        view.animate().cancel()
+        clearMotionBlur(view)
+        beginMotionBlur(view)
+        view.animate()
+            .setUpdateListener { updateMotionBlur(view) }
+            .x(x).y(y)
+            .setDuration(durationMs)
+            .setInterpolator(interpolator)
+            .withEndAction { clearMotionBlur(view) }
+            .start()
+    }
+
     /** Legacy signature retained for source compatibility; managed transitions drive blur per frame. */
     fun applyTransientMotionBlur(view: View, radiusX: Float, radiusY: Float, durationMs: Long = 170L) {
         if (motionBlurEnabled && !reducedMotionEnabled) beginMotionBlur(view)
