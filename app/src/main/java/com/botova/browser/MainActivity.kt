@@ -3296,13 +3296,12 @@ class MainActivity : Activity() {
                     GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO -> "Audio"
                     else -> element.linkText?.takeIf { it.isNotBlank() } ?: "Link"
                 }
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(title)
-                    .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
-                        actions.getOrNull(which)?.second?.invoke()
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                UiKit.showActionMenuDialog(
+                    context = this@MainActivity,
+                    title = title,
+                    actions = actions,
+                    accentColor = app.prefs.accent.hex
+                )
             }
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 runOnUiThread {
@@ -3955,6 +3954,29 @@ class MainActivity : Activity() {
     }
 
     private fun openBrowserMenu() {
+        val decor = window.decorView
+        val imeVisible = ViewCompat.getRootWindowInsets(decor)
+            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        urlInput.clearFocus()
+        if (!imeVisible) {
+            showBrowserMenuDialogNow()
+            return
+        }
+
+        hideKeyboard()
+        fun showAfterImeCloses(attempt: Int) {
+            val stillVisible = ViewCompat.getRootWindowInsets(decor)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            if (stillVisible && attempt < 12) {
+                decor.postDelayed({ showAfterImeCloses(attempt + 1) }, 40L)
+            } else {
+                showBrowserMenuDialogNow()
+            }
+        }
+        decor.post { showAfterImeCloses(0) }
+    }
+
+    private fun showBrowserMenuDialogNow() {
         val tab = app.tabManager.getActiveTab()
         BrowserMenuDialog(
             context = this,
