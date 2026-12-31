@@ -17,6 +17,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.webkit.URLUtil
 import androidx.core.app.NotificationCompat
+import org.mozilla.geckoview.GeckoWebExecutor
+import org.mozilla.geckoview.WebRequest
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.io.FileOutputStream
@@ -101,7 +103,8 @@ class BrowserDownloadManager(
 
     fun startFromWebResponse(
         response: WebResponse,
-        onOpenDownloadsUi: () -> Unit
+        onOpenDownloadsUi: () -> Unit,
+        copyToClipboard: Boolean = false
     ) {
         val url = response.uri
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
@@ -118,9 +121,11 @@ class BrowserDownloadManager(
         val bodyStream = response.body
 
         if (bodyStream != null) {
-            streamAuthenticatedBody(url, fileName, mimeType, totalBytes, bodyStream, onOpenDownloadsUi)
-        } else {
+            streamAuthenticatedBody(url, fileName, mimeType, totalBytes, bodyStream, onOpenDownloadsUi, copyToClipboard)
+        } else if (!copyToClipboard) {
             enqueueSystemDownloadManager(url, fileName, mimeType, onOpenDownloadsUi)
+        } else {
+            mainHandler.post { SlideNotice.show(context, "The image response could not be copied", "close", UiKit.COLOR_WARN) }
         }
     }
 
@@ -130,7 +135,8 @@ class BrowserDownloadManager(
         mimeType: String,
         totalBytes: Long,
         body: InputStream,
-        onOpenDownloadsUi: () -> Unit
+        onOpenDownloadsUi: () -> Unit,
+        copyToClipboard: Boolean = false
     ) {
         val notifId = notifIdGen.incrementAndGet()
         mainHandler.post {
@@ -236,6 +242,9 @@ class BrowserDownloadManager(
                         .setOngoing(false)
                         .apply { if (openPending != null) setContentIntent(openPending) }
                 )
+                if (copyToClipboard && savedUri != null) {
+                    copySavedUriToClipboard(savedUri, fileName, mimeType)
+                }
                 mainHandler.post {
                     SlideNotice.show(context, "Downloaded $fileName", "check", onClick = onOpenDownloadsUi)
                 }
@@ -259,53 +268,104 @@ class BrowserDownloadManager(
         }
     }
 
-    fun startFromMediaUrl(url: String, mimeType: String, copyToClipboard: Boolean = false, onOpenDownloadsUi: () -> Unit) {
-        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+    fun startFromMediaUrl(
+        url: String,
+        mimeType: String,
+        isPrivate: Boolean,
+        copyToClipboard: Boolean = false,
+        onOpenDownloadsUi: () -> Unit
+    ) {
+        val parsed = Uri.parse(url)
+        if ((parsed.scheme != "https" && parsed.scheme != "http") || parsed.host.isNullOrBlank()) {
             SlideNotice.show(context, "This media URL cannot be downloaded", "close", UiKit.COLOR_WARN)
             return
         }
-        val fileName = DownloadFilenameSanitizer.sanitize(URLUtil.guessFileName(url, null, mimeType))
+        val accept = when {
+            mimeType.startsWith("image/") -> "image/*"
+            mimeType.startsWith("video/") -> "video/*"
+            else -> "*/*"
+        }
+        val request = try {
+            WebRequest.Builder(url)
+                .header("Accept", accept)
+                .build()
+        } catch (_: Exception) {
+            SlideNotice.show(context, "Invalid media URL", "close", UiKit.COLOR_WARN)
+            return
+        }
+        val flags = if (isPrivate) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE
         try {
-            val request = DownloadManager.Request(Uri.parse(url)).apply {
-                setTitle(fileName)
-                setDescription("Downloading with Botova")
-                setMimeType(mimeType)
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-            }
-            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val id = manager.enqueue(request)
-            app.prefs.recordDownload(fileName, url, id)
-            mainHandler.post { SlideNotice.show(context, "Downloading $fileName", "download", onClick = onOpenDownloadsUi) }
-            if (copyToClipboard) {
-                executor.execute {
-                    val query = DownloadManager.Query().setFilterById(id)
-                    var status = DownloadManager.STATUS_PENDING
-                    var attempts = 0
-                    while (attempts++ < 300 && status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) {
-                        try {
-                            manager.query(query)?.use { cursor ->
-                                if (cursor.moveToFirst()) status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                            }
-                        } catch (_: Exception) { break }
-                        if (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) Thread.sleep(400L)
-                    }
-                    if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                        val uri = manager.getUriForDownloadedFile(id)
-                        if (uri != null) mainHandler.post {
-                            try {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, fileName, uri))
-                                SlideNotice.show(context, "Image copied to clipboard", "copy")
-                            } catch (_: Exception) { SlideNotice.show(context, "Could not copy image", "close", UiKit.COLOR_WARN) }
+            GeckoWebExecutor(app.geckoRuntime).fetch(request, flags).accept(
+                { response ->
+                    if (response.statusCode !in 200..299) {
+                        try { response.body?.close() } catch (_: Exception) {}
+                        mainHandler.post {
+                            SlideNotice.show(context, "Media download failed (HTTP ${response.statusCode})", "close", UiKit.COLOR_WARN)
                         }
+                        return@accept
+                    }
+                    startFromWebResponse(
+                        response = response,
+                        onOpenDownloadsUi = onOpenDownloadsUi,
+                        copyToClipboard = copyToClipboard
+                    )
+                },
+                { error ->
+                    mainHandler.post {
+                        SlideNotice.show(
+                            context,
+                            "Media download failed: ${error.message ?: "network error"}",
+                            "close",
+                            UiKit.COLOR_DANGER
+                        )
                     }
                 }
+            )
+        } catch (error: Exception) {
+            mainHandler.post {
+                SlideNotice.show(
+                    context,
+                    "Media download failed: ${error.message ?: "network error"}",
+                    "close",
+                    UiKit.COLOR_DANGER
+                )
             }
-        } catch (e: Exception) {
-            SlideNotice.show(context, "Download failed: ${e.message ?: "error"}", "close", UiKit.COLOR_DANGER)
         }
     }
+
+    private fun copySavedUriToClipboard(uri: Uri, fileName: String, mimeType: String) {
+        val shareUri = if (uri.scheme == "file" && mimeType.startsWith("image/")) {
+            try {
+                val inserted = MediaStore.Images.Media.insertImage(
+                    context.contentResolver,
+                    uri.path,
+                    fileName,
+                    "Downloaded with Botova"
+                )
+                inserted?.let(Uri::parse)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            uri.takeIf { it.scheme == "content" }
+        }
+        if (shareUri == null) {
+            mainHandler.post {
+                SlideNotice.show(context, "Image downloaded, but a shareable clipboard URI was unavailable", "close", UiKit.COLOR_WARN)
+            }
+            return
+        }
+        mainHandler.post {
+            try {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, fileName, shareUri))
+                SlideNotice.show(context, "Image copied to clipboard", "copy")
+            } catch (_: Exception) {
+                SlideNotice.show(context, "Could not copy image", "close", UiKit.COLOR_WARN)
+            }
+        }
+    }
+
     private fun enqueueSystemDownloadManager(
         url: String,
         fileName: String,
