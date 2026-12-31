@@ -201,7 +201,7 @@ class GestureChromeLayout(
                 refreshIndicator.setPull(0f, refreshThreshold)
             }
             MotionEvent.ACTION_MOVE -> {
-                if (tracking && !refreshIndicator.isShown) {
+                if (tracking) {
                     val dx = ev.rawX - downX
                     val dy = ev.rawY - downY
                     if (dy > 0f && dy > abs(dx) && downY <= height * 0.92f) {
