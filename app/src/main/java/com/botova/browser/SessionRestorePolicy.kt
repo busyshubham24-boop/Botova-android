@@ -175,6 +175,7 @@ data class PersistableTabCandidate(
     val title: String,
     val isPrivate: Boolean,
     val isHomePage: Boolean,
+    val isLoading: Boolean = false,
     val previewFileName: String? = null,
     val pageStatus: String = TabPageStatus.IDLE.storageValue,
     val pendingNavigationUrl: String? = null,
