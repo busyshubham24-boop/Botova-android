@@ -5,7 +5,7 @@ name: GeckoView Candidate Verification & Approved Release
 # "gecko-release-approval" GitHub Environment. Configure required reviewers in Settings.
 #
 # Required signing secrets:
-# BOTOVA_RELEASE_STORE_BASE64, BOTOVA_RELEASE_STORE_PASSWORD,
+# BOTOVA_RELEASE_KEYSTORE_BASE64, BOTOVA_RELEASE_STORE_PASSWORD,
 # BOTOVA_RELEASE_KEY_ALIAS, BOTOVA_RELEASE_KEY_PASSWORD
 
 on:
@@ -306,14 +306,14 @@ jobs:
 
       - name: Prepare release signing material
         env:
-          KEYSTORE_BASE64: ${{ secrets.BOTOVA_RELEASE_STORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.BOTOVA_RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.BOTOVA_RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.BOTOVA_RELEASE_KEY_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$KEYSTORE_BASE64" || { echo "::error::Missing BOTOVA_RELEASE_STORE_BASE64"; exit 1; }
+          test -n "$KEYSTORE_BASE64" || { echo "::error::Missing BOTOVA_RELEASE_KEYSTORE_BASE64"; exit 1; }
           test -n "$STORE_PASSWORD" || { echo "::error::Missing BOTOVA_RELEASE_STORE_PASSWORD"; exit 1; }
           test -n "$KEY_ALIAS" || { echo "::error::Missing BOTOVA_RELEASE_KEY_ALIAS"; exit 1; }
           test -n "$KEY_PASSWORD" || { echo "::error::Missing BOTOVA_RELEASE_KEY_PASSWORD"; exit 1; }
@@ -402,6 +402,7 @@ jobs:
 
       - name: Publish staged release with explicit approval markers
         env:
+          GH_TOKEN: ${{ github.token }}
           TARGET_VERSION: ${{ steps.version.outputs.target }}
           ROLLOUT_PERCENT: ${{ inputs.rollout_percent }}
           ROLLBACK_APPROVED: ${{ steps.version.outputs.rollback }}
