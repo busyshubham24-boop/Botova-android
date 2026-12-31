@@ -38,6 +38,8 @@ data class TabItem(
     var pendingNavigationUrl: String? = null,
     var pageStatus: String = TabPageStatus.IDLE.storageValue,
     var hasRecordedPage: Boolean = false,
+    var previewUrl: String = "",
+    var previewTitle: String = "",
     var snapshotGeneration: Long = 0L,
     // Visual Search staging belongs to this tab and is never persisted.
     var stagedVisualUploadFile: File? = null,
@@ -99,7 +101,9 @@ class TabManager(
                 previewFileName = it.previewFileName,
                 pageStatus = it.pageStatus,
                 pendingNavigationUrl = it.pendingNavigationUrl,
-                hasRecordedPage = it.hasRecordedPage
+                hasRecordedPage = it.hasRecordedPage,
+                previewUrl = it.previewUrl,
+                previewTitle = it.previewTitle
             )
         }
         val (records, activeIdx) = SessionRestorePolicy.filterPersistableTabs(candidates, activeTabId)
@@ -133,7 +137,9 @@ class TabManager(
                             ?: if (!isHomeRec && !networkAvailable) rec.url else null,
                         pageStatus = if (!isHomeRec && !networkAvailable && rec.pendingNavigationUrl.isNullOrBlank())
                             TabPageStatus.WAITING_FOR_NETWORK.storageValue else rec.pageStatus,
-                        hasRecordedPage = rec.hasRecordedPage
+                        hasRecordedPage = rec.hasRecordedPage,
+                        previewUrl = rec.previewUrl,
+                        previewTitle = rec.previewTitle
                     )
                 )
             }
