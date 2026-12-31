@@ -3329,6 +3329,14 @@ class MainActivity : Activity() {
         tab.isHibernated = false
         tab.url = ""
         tab.title = if (tab.isPrivate) "Private tab" else "New tab"
+        tab.pendingNavigationUrl = null
+        tab.pageStatus = TabPageStatus.IDLE.storageValue
+        tab.hasRecordedPage = false
+        tab.previewUrl = ""
+        tab.previewTitle = ""
+        tab.snapshotGeneration++
+        TabPreviewStore.delete(this, tab.id, tab.previewFileName)
+        tab.previewFileName = null
         tab.blockedOnTab = 0
         tab.canGoBack = false
         tab.canGoForward = false
@@ -3402,6 +3410,31 @@ class MainActivity : Activity() {
         } else {
             currentTab ?: app.tabManager.createTab(delegateBinder = ::bindSessionDelegates)
         }
+        val blockedByNsfw = app.prefs.nsfwFilterEnabled && NsfwFilter.isBlockedUrl(targetUrl)
+        val online = isInternetAvailable()
+        app.tabManager.setNetworkAvailable(online)
+
+        // Record the requested destination before creating or attaching a GeckoSession.
+        // Offline navigation therefore creates a visible tab record, not a doomed request.
+        tab.isHomePage = false
+        tab.url = targetUrl
+        tab.blockedOnTab = 0
+        if (!online && !blockedByNsfw) {
+            tab.pendingNavigationUrl = targetUrl
+            tab.isLoading = false
+            tab.isHibernated = tab.session == null || tab.isHibernated
+            tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            try { tab.session?.setActive(false) } catch (_: Exception) {}
+            app.tabManager.persistTabs()
+            expandToolbar(animated = true)
+            updateChrome()
+            return
+        }
+
+        tab.pendingNavigationUrl = null
+        tab.isLoading = true
+        tab.pageStatus = if (blockedByNsfw) TabPageStatus.LOADED.storageValue
+            else TabPageStatus.LOADING.storageValue
         val session = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
         safeSetGeckoSession(session)
         if (PopupSessionPolicy.shouldClearAwaitingFlag(tab.awaitingGeckoOpen, session.isOpen)) {
@@ -3410,11 +3443,8 @@ class MainActivity : Activity() {
         if (PopupSessionPolicy.shouldOpenSessionInApp(session.isOpen, tab.awaitingGeckoOpen)) {
             try { session.open(app.geckoRuntime) } catch (_: Exception) {}
         }
-        tab.isHomePage = false
-        tab.isLoading = true
-        tab.url = targetUrl
-        tab.blockedOnTab = 0
         geckoView.visibility = View.VISIBLE
+        recordedPreviewOverlay.visibility = View.GONE
         AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
         AnimKit.animateTabSwitch(geckoView, direction = 1)
         session.setActive(true)
@@ -3422,14 +3452,13 @@ class MainActivity : Activity() {
         progressBar.alpha = 1f
         progressBar.visibility = View.VISIBLE
 
-        if (app.prefs.nsfwFilterEnabled && NsfwFilter.isBlockedUrl(targetUrl)) {
-            tab.pendingNavigationUrl = null
-            tab.pageStatus = TabPageStatus.LOADED.storageValue
+        if (blockedByNsfw) {
             session.loadUri(NsfwFilter.buildBlockedPageDataUri(targetUrl))
             SlideNotice.show(this, "Blocked by NSFW filter", "filter", UiKit.COLOR_DANGER)
         } else {
             session.loadUri(targetUrl)
         }
+        app.tabManager.persistTabs()
         expandToolbar(animated = true)
         updateChrome()
     }
