@@ -235,7 +235,7 @@ object GitHubUpdateManager {
         SlideNotice.show(activity, "Downloading Botova ${release.displayVersion}...", "download")
         downloadAndInstallApk(
             activity = activity,
-            asset = apk,
+            release = release,
             onProgress = { _, _ -> },
             onReady = {
                 SlideNotice.show(activity, "Botova ${release.displayVersion} ready to install", "check")
@@ -540,7 +540,7 @@ object GitHubUpdateManager {
 
             downloadAndInstallApk(
                 activity = activity,
-                asset = apk,
+                release = release,
                 onProgress = { pct, label ->
                     progress.isIndeterminate = pct < 0
                     if (pct >= 0) progress.progress = pct
@@ -574,11 +574,15 @@ object GitHubUpdateManager {
 
     private fun downloadAndInstallApk(
         activity: Activity,
-        asset: ReleaseApkAsset,
+        release: GitHubReleaseInfo,
         onProgress: (percent: Int, status: String) -> Unit,
         onReady: () -> Unit,
         onError: (String) -> Unit
     ) {
+        val asset = release.apkAsset ?: run {
+            onError("Release has no APK asset")
+            return
+        }
         val expectedSha = UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest)
         if (!UpdateVersionPolicy.isAllowedDownloadUrl(asset.downloadUrl)) {
             onError("Blocked untrusted download host")
@@ -590,6 +594,10 @@ object GitHubUpdateManager {
         }
 
         ioExecutor.execute {
+            if (!isReleaseStillApproved(activity.applicationContext, release)) {
+                mainHandler.post { onError("Release was revoked or is no longer approved") }
+                return@execute
+            }
             val updatesDir = File(activity.filesDir, "updates")
             val tempFile = File(updatesDir, "botova-update-$expectedSha.apk.part")
             val finalFile = File(updatesDir, "botova-update-$expectedSha.apk")
@@ -690,6 +698,9 @@ object GitHubUpdateManager {
                 // Match package ID, monotonically increasing versionCode, and the installed
                 // signing certificate before the installer is ever launched.
                 verifyApkForInstalledApp(activity.applicationContext, tempFile)
+                if (!isReleaseStillApproved(activity.applicationContext, release)) {
+                    throw SecurityException("Release approval was revoked during download")
+                }
 
                 if (!tempFile.renameTo(finalFile)) {
                     throw IllegalStateException("Could not atomically finalize verified APK")
@@ -706,6 +717,24 @@ object GitHubUpdateManager {
             } finally {
                 conn?.disconnect()
             }
+        }
+    }
+
+    private fun isReleaseStillApproved(context: Context, release: GitHubReleaseInfo): Boolean {
+        return try {
+            val approval = release.approvalMetadata ?: return false
+            val policy = fetchRemotePolicyBlocking(currentVersionName(context))
+            val prefs = PrefsManager(context)
+            UpdateSecurityPolicy.isReleaseAllowed(
+                policy = policy,
+                tagName = release.tagName,
+                publishedAtMs = release.publishedAtMs,
+                approval = approval,
+                nowMs = System.currentTimeMillis(),
+                installationCohortId = prefs.getOrCreateUpdateRolloutCohortId()
+            )
+        } catch (_: Exception) {
+            false
         }
     }
 
