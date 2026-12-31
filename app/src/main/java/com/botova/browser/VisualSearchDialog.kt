@@ -35,9 +35,10 @@ class VisualSearchDialog(
     private val context: Context,
     private val app: BotovaApp,
     private val selectedProvider: SearchProvider,
+    private val initialQuery: String = "",
     private val onPickFromGallery: (onReady: (File, Bitmap) -> Unit) -> Unit,
     private val onCaptureFromCamera: (onReady: (File, Bitmap) -> Unit) -> Unit,
-    private val onOpenPrivateSearch: (url: String, stagedImageFile: File?) -> Unit
+    private val onOpenPrivateSearch: (url: String, stagedImageFile: File?, searchQuery: String) -> Unit
 ) {
     private var stagedFile: File? = null
     private var stagedPreview: Bitmap? = null
@@ -198,6 +199,16 @@ class VisualSearchDialog(
         body.addView(UiKit.spacer(context, 10))
 
         // Direct Image URL lookup
+        body.addView(UiKit.sectionHeader(context, "Add text to your image search"))
+        val queryInput = UiKit.styledEditText(context, "Describe what to find (optional)").apply {
+            setText(initialQuery)
+            setSingleLine(false)
+            minLines = 1
+            maxLines = 3
+        }
+        body.addView(queryInput)
+        body.addView(UiKit.spacer(context, 10))
+
         body.addView(UiKit.sectionHeader(context, "Or paste image URL"))
         val urlRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -214,7 +225,7 @@ class VisualSearchDialog(
                 val target = "https://tineye.com/search?url=${Uri.encode(raw)}"
                 AnimKit.animateSheetExit(root) {
                     dialog.dismiss()
-                    onOpenPrivateSearch(target, null)
+                    onOpenPrivateSearch(target, null, queryInput.text.toString().trim())
                 }
             } else {
                 SlideNotice.show(context, "Enter a valid image URL", "lens", UiKit.COLOR_WARN)
@@ -253,7 +264,7 @@ class VisualSearchDialog(
                         val file = stagedFile
                         AnimKit.animateSheetExit(root) {
                             dialog.dismiss()
-                            onOpenPrivateSearch(eng.url, file)
+                            onOpenPrivateSearch(eng.url, file, queryInput.text.toString().trim())
                         }
                     }
                 }
