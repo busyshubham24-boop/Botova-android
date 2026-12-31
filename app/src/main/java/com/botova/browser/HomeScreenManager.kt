@@ -69,8 +69,9 @@ class HomeScreenManager(
     private var builtKey: String = ""
     private var clockTv: TextView? = null
     private var dateTv: TextView? = null
-    private var cachedWallpaperBitmap: Bitmap? = null
-    private var cachedWallpaperTs: Long = -1L
+    @Volatile private var cachedWallpaperBitmap: Bitmap? = null
+    @Volatile private var cachedWallpaperTs: Long = -1L
+    @Volatile private var wallpaperDecodeTsInFlight: Long = -1L
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val uiHandler = Handler(Looper.getMainLooper())
     private var destroyed = false
@@ -474,48 +475,65 @@ class HomeScreenManager(
                 return
             }
             homeOverlay.setBackgroundResource(WallpaperOption.OBSIDIAN_DUSK.drawableRes)
-            if (file.exists()) {
+            if (file.exists() && wallpaperDecodeTsInFlight != ts) {
+                wallpaperDecodeTsInFlight = ts
                 bgExecutor.execute {
                     val bmp = try {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(file.absolutePath, bounds)
-                        val dm = context.resources.displayMetrics
-                        val reqW = dm.widthPixels.coerceAtLeast(1)
-                        val reqH = dm.heightPixels.coerceAtLeast(1)
-                        // Decode close to the actual cover size. A fixed 2x width AND
-                        // height budget can retain ~4x the pixels needed for the screen.
-                        val screenAspect = reqW.toFloat() / reqH.toFloat()
-                        val imageAspect = bounds.outWidth.toFloat() / bounds.outHeight.toFloat()
-                        val coverW: Float
-                        val coverH: Float
-                        if (imageAspect > screenAspect) {
-                            coverH = reqH.toFloat()
-                            coverW = coverH * imageAspect
+                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                            null
                         } else {
-                            coverW = reqW.toFloat()
-                            coverH = coverW / imageAspect
+                            val dm = context.resources.displayMetrics
+                            val reqW = dm.widthPixels.coerceAtLeast(1)
+                            val reqH = dm.heightPixels.coerceAtLeast(1)
+                            // Decode close to the actual cover size. A fixed 2x width AND
+                            // height budget can retain ~4x the pixels needed for the screen.
+                            val screenAspect = reqW.toFloat() / reqH.toFloat()
+                            val imageAspect = bounds.outWidth.toFloat() / bounds.outHeight.toFloat()
+                            val coverW: Float
+                            val coverH: Float
+                            if (imageAspect > screenAspect) {
+                                coverH = reqH.toFloat()
+                                coverW = coverH * imageAspect
+                            } else {
+                                coverW = reqW.toFloat()
+                                coverH = coverW / imageAspect
+                            }
+                            val decodeW = coverW * 1.20f
+                            val decodeH = coverH * 1.20f
+                            var sample = 1
+                            while ((bounds.outWidth / sample) > decodeW ||
+                                (bounds.outHeight / sample) > decodeH
+                            ) {
+                                sample *= 2
+                            }
+                            BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+                                inSampleSize = sample
+                                inPreferredConfig = Bitmap.Config.RGB_565
+                            })
                         }
-                        val decodeW = coverW * 1.20f
-                        val decodeH = coverH * 1.20f
-                        var sample = 1
-                        while ((bounds.outWidth / sample) > decodeW ||
-                            (bounds.outHeight / sample) > decodeH
-                        ) {
-                            sample *= 2
-                        }
-                        BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
-                            inSampleSize = sample
-                            inPreferredConfig = Bitmap.Config.RGB_565
-                        })
                     } catch (_: Exception) { null }
                     if (bmp != null && !destroyed) {
+                        val previous = cachedWallpaperBitmap
                         cachedWallpaperBitmap = bmp
                         cachedWallpaperTs = ts
                         uiHandler.post {
-                            if (!destroyed && app.prefs.wallpaper == WallpaperOption.CUSTOM) {
+                            if (!destroyed && app.prefs.wallpaper == WallpaperOption.CUSTOM &&
+                                file.exists() && file.lastModified() == ts
+                            ) {
                                 homeOverlay.background = BitmapDrawable(context.resources, bmp)
+                                if (previous != null && previous !== bmp && !previous.isRecycled) {
+                                    previous.recycle()
+                                }
+                            } else {
+                                if (bmp !== cachedWallpaperBitmap && !bmp.isRecycled) bmp.recycle()
+                                if (wallpaperDecodeTsInFlight == ts) wallpaperDecodeTsInFlight = -1L
                             }
                         }
+                    } else {
+                        bmp?.let { if (!it.isRecycled) it.recycle() }
+                        if (wallpaperDecodeTsInFlight == ts) wallpaperDecodeTsInFlight = -1L
                     }
                 }
             }
