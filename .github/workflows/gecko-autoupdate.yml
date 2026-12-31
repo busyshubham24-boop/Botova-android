@@ -118,6 +118,70 @@ jobs:
               output.write(f"rollback={'true' if rollback else 'false'}\n")
           PY
 
+      - name: Capture Mozilla security advisories for human review
+        if: steps.version.outputs.needed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p security-review
+          python3 - <<'PY'
+          from datetime import datetime, timezone
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import urlparse
+          from urllib.request import Request, urlopen
+
+          sources = {
+              "mozilla-advisories.html": "https://www.mozilla.org/en-US/security/advisories/",
+              "firefox-known-vulnerabilities.html": "https://www.mozilla.org/en-US/security/known-vulnerabilities/firefox/",
+          }
+
+          class TextExtractor(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.parts = []
+              def handle_data(self, data):
+                  if data.strip():
+                      self.parts.append(data.strip())
+
+          report = [
+              "# GeckoView candidate security review",
+              "",
+              f"Snapshot time (UTC): {datetime.now(timezone.utc).isoformat()}",
+              "",
+              "These official Mozilla pages are evidence for the human reviewer, not an automated safety verdict.",
+              "Firefox version and GeckoView build-number mapping must be checked against the exact candidate build.",
+              "Unknown or ambiguous applicability must remain HOLD.",
+              "",
+          ]
+          for filename, url in sources.items():
+              parsed = urlparse(url)
+              if parsed.scheme != "https" or parsed.hostname != "www.mozilla.org":
+                  raise SystemExit(f"Untrusted security source: {url}")
+              request = Request(url, headers={"User-Agent": "Botova-Gecko-Security-Review/1.0", "Cache-Control": "no-cache"})
+              with urlopen(request, timeout=30) as response:
+                  final = urlparse(response.geturl())
+                  if final.scheme != "https" or final.hostname != "www.mozilla.org":
+                      raise SystemExit(f"Security source redirected outside Mozilla: {response.geturl()}")
+                  payload = response.read(2_000_001)
+              if len(payload) > 2_000_000 or b"<html" not in payload[:8192].lower():
+                  raise SystemExit(f"Security source response is invalid or oversized: {url}")
+              Path("security-review", filename).write_bytes(payload)
+              parser = TextExtractor()
+              parser.feed(payload.decode("utf-8", errors="strict"))
+              text = " ".join(parser.parts)
+              if len(text) < 500:
+                  raise SystemExit(f"Security source has insufficient readable content: {url}")
+              report.extend([
+                  f"## {filename}",
+                  f"Source: {url}",
+                  "",
+                  text[:100000],
+                  "",
+              ])
+          Path("security-review/REPORT.md").write_text("\n".join(report), encoding="utf-8")
+          PY
+
       - name: Apply candidate in temporary workspace only
         if: steps.version.outputs.needed == 'true'
         env:
@@ -163,7 +227,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: geckoview-candidate-${{ steps.version.outputs.target }}
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            security-review/
           if-no-files-found: error
           retention-days: 14
 
