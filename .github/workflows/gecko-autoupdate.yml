@@ -47,6 +47,8 @@ concurrency:
 
 jobs:
   candidate:
+    outputs:
+      base_sha: ${{ steps.base.outputs.sha }}
     name: Discover and test candidate only (no publishing)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -55,9 +57,14 @@ jobs:
       contents: read
     steps:
       - name: Checkout default branch
+        id: checkout
         uses: actions/checkout@v6
         with:
           ref: main
+
+      - name: Record candidate base revision
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -247,7 +254,20 @@ jobs:
       - name: Checkout main
         uses: actions/checkout@v6
         with:
-          ref: main
+          ref: ${{ needs.candidate.outputs.base_sha }}
+
+      - name: Confirm reviewed base is still current
+        env:
+          REVIEWED_BASE: ${{ needs.candidate.outputs.base_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          CURRENT_MAIN=$(git rev-parse origin/main)
+          if [ "$CURRENT_MAIN" != "$REVIEWED_BASE" ]; then
+            echo "::error::main changed after candidate review; rebuild and review a fresh candidate."
+            exit 1
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
