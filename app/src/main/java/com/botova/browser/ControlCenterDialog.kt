@@ -294,6 +294,7 @@ class ControlCenterDialog(
         val hostW = overlayHost.width.takeIf { it > 0 } ?: dm.widthPixels
         val hostH = overlayHost.height.takeIf { it > 0 } ?: dm.heightPixels
         var imeBottomInset = 0
+        var standardPanelTop = Float.NaN
 
         val scrim = View(context).apply {
             setBackgroundColor(UiKit.SCRIM_MODAL)
@@ -486,16 +487,24 @@ class ControlCenterDialog(
                 panelWrap.translationX = 0f
                 panelWrap.translationY = 0f
                 if (imeBottomInset > 0) {
-                    // Keep the settings sheet above the keyboard instead of letting the
-                    // window pan the entire overlay upward. The weighted body scroll area
-                    // naturally contracts with the panel.
+                    // Keep the sheet's top edge stable while the keyboard is visible.
+                    // Only its lower edge contracts, leaving the search field in place
+                    // instead of translating the whole settings panel upward.
+                    val bottomGap = UiKit.dp(context, 12)
+                    val maxTop = (curHostH - UiKit.dp(context, 260) - bottomGap).coerceAtLeast(0)
+                    val top = if (standardPanelTop.isFinite()) {
+                        standardPanelTop.toInt().coerceIn(0, maxTop)
+                    } else {
+                        (curHostH - h - bottomGap).coerceIn(0, maxTop)
+                    }
+                    val imeAwareHeight = (curHostH - top - bottomGap)
+                        .coerceAtLeast(UiKit.dp(context, 260))
                     panelWrap.layoutParams = FrameLayout.LayoutParams(
                         w,
-                        h,
+                        imeAwareHeight,
                         Gravity.TOP or Gravity.CENTER_HORIZONTAL
                     )
-                    panelWrap.y = (curHostH - h - UiKit.dp(context, 12))
-                        .coerceAtLeast(UiKit.dp(context, 8)).toFloat()
+                    panelWrap.y = top.toFloat()
                 } else {
                     panelWrap.y = 0f
                     panelWrap.layoutParams = FrameLayout.LayoutParams(
@@ -505,6 +514,8 @@ class ControlCenterDialog(
                     ).apply {
                         bottomMargin = UiKit.dp(context, 12)
                     }
+                    standardPanelTop = (curHostH - h - UiKit.dp(context, 12))
+                        .coerceAtLeast(0).toFloat()
                 }
                 panelWrap.requestLayout()
                 if (animateTransition) {
