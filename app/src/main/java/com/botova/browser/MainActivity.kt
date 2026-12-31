@@ -149,6 +149,9 @@ class MainActivity : Activity() {
     private lateinit var hideBarBtn: ImageView
     private lateinit var progressBar: ProgressBar
     private lateinit var suggestionsPanel: LinearLayout
+    private var searchOverlayOpen = false
+    private var searchOverlayReturnUrl = ""
+    private var suppressSearchOverlayWatcher = false
     private lateinit var suggestionsHeaderTv: TextView
     private lateinit var suggestionsEnginePill: TextView
     private lateinit var suggestionsListContainer: LinearLayout
@@ -1292,8 +1295,12 @@ class MainActivity : Activity() {
 
         backBtn = barIconButton("back", UiKit.TEXT_SECONDARY,
             onClick = {
-                val tab = app.tabManager.getActiveTab() ?: return@barIconButton
-                handleSmartBack(tab)
+                if (searchOverlayOpen) {
+                    dismissSearchOverlay(restoreUrl = true)
+                } else {
+                    val tab = app.tabManager.getActiveTab() ?: return@barIconButton
+                    handleSmartBack(tab)
+                }
             },
             onLongRemove = {
                 app.prefs.showBarBackBtn = false
@@ -1339,7 +1346,20 @@ class MainActivity : Activity() {
             }
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    showFocusedAddressBarHelper(text?.toString().orEmpty())
+                    val activeTab = app.tabManager.getActiveTab()
+                    if (activeTab != null && !activeTab.isHome) {
+                        searchOverlayReturnUrl = activeTab.url
+                        searchOverlayOpen = true
+                        suppressSearchOverlayWatcher = true
+                        setText("")
+                        setSelection(0)
+                        suppressSearchOverlayWatcher = false
+                        renderRecentSearchOverlay()
+                    } else {
+                        showFocusedAddressBarHelper(text?.toString().orEmpty())
+                    }
+                } else if (searchOverlayOpen) {
+                    dismissSearchOverlay(restoreUrl = true)
                 } else {
                     hideAddressBarSuggestions()
                 }
@@ -1349,7 +1369,7 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
-                    if (hasFocus()) {
+                    if (hasFocus() && !suppressSearchOverlayWatcher) {
                         showFocusedAddressBarHelper(s?.toString().orEmpty())
                     }
                 }
@@ -1855,12 +1875,21 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
-        panel.addView(suggestionsListContainer)
+        val suggestionsScroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(suggestionsListContainer)
+        }
+        panel.addView(suggestionsScroll)
         return panel
     }
 
     private fun showFocusedAddressBarHelper(rawText: String) {
         if (!::suggestionsPanel.isInitialized) return
+        if (searchOverlayOpen && rawText.isBlank()) {
+            renderRecentSearchOverlay()
+            return
+        }
         val provider = app.prefs.activeSearchProvider
         val activeTab = app.tabManager.getActiveTab()
         val isPrivateCtx = activeTab?.isPrivate == true || app.prefs.privateSearchMode
@@ -1923,7 +1952,84 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun renderRecentSearchOverlay() {
+        if (!::suggestionsPanel.isInitialized || !searchOverlayOpen) return
+        searchSuggestionClient.cancel()
+        suggestionsHeaderTv.visibility = View.VISIBLE
+        suggestionsHeaderTv.text = "Recent searches"
+        suggestionsEnginePill.text = "Engine: ${app.prefs.activeSearchProvider.displayName}"
+        suggestionsListContainer.removeAllViews()
+        val items = if (app.tabManager.getActiveTab()?.isPrivate == true) emptyList() else app.prefs.getRecentSearches()
+        if (items.isEmpty()) {
+            suggestionsListContainer.addView(UiKit.label(this, "No recent searches yet", 13f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 18), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 18))
+            })
+        } else {
+            items.take(10).forEachIndexed { index, query ->
+                if (index > 0) suggestionsListContainer.addView(UiKit.divider(this, 8))
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 11), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 11))
+                    setOnClickListener {
+                        AnimKit.animateTap(this) {
+                            searchOverlayOpen = false
+                            urlInput.setText(query)
+                            urlInput.clearFocus()
+                            navigateInput(query)
+                        }
+                    }
+                }
+                row.addView(ImageView(this).apply {
+                    setImageDrawable(UiKit.iconDrawable("history", UiKit.TEXT_SECONDARY))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 17), UiKit.dp(this@MainActivity, 17)).apply { marginEnd = UiKit.dp(this@MainActivity, 12) }
+                })
+                row.addView(UiKit.label(this, query, 13.5f, UiKit.TEXT_PRIMARY).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                })
+                suggestionsListContainer.addView(row)
+            }
+        }
+        val imageRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 13))
+            setOnClickListener { AnimKit.animateTap(this) { launchVisualSearch() } }
+        }
+        imageRow.addView(ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("lens", app.prefs.accent.hex))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 18), UiKit.dp(this@MainActivity, 18)).apply { marginEnd = UiKit.dp(this@MainActivity, 12) }
+        })
+        imageRow.addView(UiKit.label(this, "Search with an image", 13f, UiKit.TEXT_PRIMARY))
+        suggestionsListContainer.addView(UiKit.divider(this, 10))
+        suggestionsListContainer.addView(imageRow)
+        suggestionsPanel.visibility = View.VISIBLE
+        val available = (rootLayout.height - omnibarContainer.height - UiKit.dp(this, 12)).coerceAtLeast(UiKit.dp(this, 220))
+        suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = available }
+        AnimKit.animateSheetEntry(suggestionsPanel)
+    }
+
+    private fun dismissSearchOverlay(restoreUrl: Boolean) {
+        if (!searchOverlayOpen) return
+        searchOverlayOpen = false
+        searchSuggestionClient.cancel()
+        suggestionsPanel.visibility = View.GONE
+        suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = LinearLayout.LayoutParams.WRAP_CONTENT }
+        if (restoreUrl) {
+            val restored = app.tabManager.getActiveTab()?.url?.takeIf { it.startsWith("http") } ?: searchOverlayReturnUrl
+            suppressSearchOverlayWatcher = true
+            urlInput.setText(restored)
+            urlInput.setSelection(urlInput.text.length)
+            suppressSearchOverlayWatcher = false
+        }
+        urlInput.clearFocus()
+        hideKeyboard()
+    }
+
     private fun hideAddressBarSuggestions() {
+        searchOverlayOpen = false
         searchSuggestionClient.cancel()
         if (::suggestionsPanel.isInitialized) {
             suggestionsListContainer.removeAllViews()
@@ -2835,6 +2941,9 @@ class MainActivity : Activity() {
         hideAddressBarSuggestions()
         val action = AddressInputClassifier.classify(rawInput)
         if (action is AddressInputAction.Empty) return
+        if (action is AddressInputAction.Search && app.tabManager.getActiveTab()?.isPrivate != true && !app.prefs.privateSearchMode) {
+            app.prefs.recordRecentSearch(action.query)
+        }
         hideKeyboard()
         if (homeManager.isEditing) homeManager.exitEditMode()
 
@@ -3520,6 +3629,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleBackNavigation() {
+        if (searchOverlayOpen) {
+            dismissSearchOverlay(restoreUrl = true)
+            return
+        }
         if (isVideoFullscreen) {
             app.tabManager.getActiveTab()?.session?.exitFullScreen()
             setVideoFullscreenUi(false)
