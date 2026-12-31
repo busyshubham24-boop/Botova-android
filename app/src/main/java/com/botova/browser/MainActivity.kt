@@ -2336,8 +2336,10 @@ class MainActivity : Activity() {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            // INTERNET means Android believes this network can carry internet traffic.
+            // VALIDATED is only a platform probe result; requiring it rejects usable mobile
+            // networks, VPNs and networks that are still validating.
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } catch (_: Exception) {
             false
         }
@@ -2886,7 +2888,8 @@ class MainActivity : Activity() {
                 error: WebRequestError
             ): GeckoResult<String>? {
                 val failed = uri ?: tab.url
-                if (!isInternetAvailable() && failed == tab.url && SessionRestorePolicy.isPersistableUrl(tab.url)) {
+                val trulyOffline = error.code == WebRequestError.ERROR_OFFLINE || !isInternetAvailable()
+                if (trulyOffline && failed == tab.url && SessionRestorePolicy.isPersistableUrl(tab.url)) {
                     app.tabManager.setNetworkAvailable(false)
                     tab.pendingNavigationUrl = tab.url
                     tab.isLoading = false
@@ -2897,8 +2900,11 @@ class MainActivity : Activity() {
                             updateChrome()
                         }
                     }
-                    return GeckoResult.fromValue("about:blank")
+                    // Never substitute about:blank: that hides the real failure as an empty page.
+                    // Return an explanatory local page while preserving the destination for retry.
+                    return GeckoResult.fromValue(buildErrorPageDataUri(failed, error.code, forceOffline = true))
                 }
+                // Timeouts, resets and DNS errors stay distinct from a device-wide disconnect.
                 return GeckoResult.fromValue(buildErrorPageDataUri(failed, error.code))
             }
 
