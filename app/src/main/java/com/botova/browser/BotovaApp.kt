@@ -87,7 +87,7 @@ class BotovaApp : Application() {
                 shieldBridge.pushDomains(domains)
             }
         }
-        tabManager = TabManager(::ensureGeckoRuntime, prefs)
+        tabManager = TabManager(::ensureGeckoRuntime, prefs, this)
         isMainProcessInitialized = true
     }
 

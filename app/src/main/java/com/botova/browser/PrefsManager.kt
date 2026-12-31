@@ -13,7 +13,17 @@ data class BookmarkItem(val title: String, val url: String, val addedAt: Long)
 data class HistoryItem(val title: String, val url: String, val visitedAt: Long)
 data class UrlShortcutItem(val title: String, val url: String)
 data class DownloadRecord(val fileName: String, val url: String, val downloadId: Long, val addedAt: Long)
-data class SavedTabRecord(val url: String, val title: String)
+data class SavedTabRecord(
+    val url: String,
+    val title: String,
+    val id: String = "",
+    val previewFileName: String? = null,
+    val pageStatus: String = TabPageStatus.IDLE.storageValue,
+    val pendingNavigationUrl: String? = null,
+    val hasRecordedPage: Boolean = false,
+    val previewUrl: String = "",
+    val previewTitle: String = ""
+)
 
 data class HomeWidgetItem(
     val id: String,
@@ -1929,7 +1939,18 @@ class PrefsManager(private val appContext: Context) {
         val safeActive = if (capped.isEmpty()) 0 else activeIndex.coerceIn(0, capped.lastIndex)
         val arr = JSONArray()
         capped.forEach {
-            arr.put(JSONObject().put("u", it.url).put("t", it.title))
+            arr.put(
+                JSONObject()
+                    .put("u", it.url)
+                    .put("t", it.title)
+                    .put("id", it.id)
+                    .put("preview", it.previewFileName)
+                    .put("status", it.pageStatus)
+                    .put("pending", it.pendingNavigationUrl)
+                    .put("recorded", it.hasRecordedPage)
+                    .put("previewUrl", it.previewUrl)
+                    .put("previewTitle", it.previewTitle)
+            )
         }
         prefs.edit()
             .putString("saved_session_tabs", arr.toString())
@@ -1945,7 +1966,19 @@ class PrefsManager(private val appContext: Context) {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                out.add(SavedTabRecord(o.optString("u"), o.optString("t")))
+                out.add(
+                    SavedTabRecord(
+                        url = o.optString("u"),
+                        title = o.optString("t"),
+                        id = o.optString("id", ""),
+                        previewFileName = o.optString("preview").takeIf { it.isNotBlank() },
+                        pageStatus = o.optString("status", TabPageStatus.IDLE.storageValue),
+                        pendingNavigationUrl = o.optString("pending").takeIf { it.isNotBlank() },
+                        hasRecordedPage = o.optBoolean("recorded", false),
+                        previewUrl = o.optString("previewUrl", ""),
+                        previewTitle = o.optString("previewTitle", "")
+                    )
+                )
             }
         } catch (_: Exception) {}
         return out to activeIdx
@@ -2015,6 +2048,27 @@ class PrefsManager(private val appContext: Context) {
             arr.put(JSONObject().put("t", it.title).put("u", it.url).put("a", it.addedAt))
         }
         prefs.edit().putString("bookmarks_json", arr.toString()).apply()
+    }
+
+    fun getRecentSearches(): List<String> {
+        val raw = prefs.getString("recent_searches_json", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { value -> value.isNotEmpty() } }.distinct().take(10)
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun recordRecentSearch(query: String) {
+        val clean = query.trim().take(256)
+        if (clean.isEmpty()) return
+        val updated = (listOf(clean) + getRecentSearches().filterNot { it.equals(clean, ignoreCase = true) }).take(10)
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit().putString("recent_searches_json", arr.toString()).apply()
+    }
+
+    fun clearRecentSearches() {
+        prefs.edit().putString("recent_searches_json", "[]").apply()
     }
 
     fun getHistory(): MutableList<HistoryItem> {

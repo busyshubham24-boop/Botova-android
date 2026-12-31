@@ -2,6 +2,7 @@ package com.botova.browser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -10,10 +11,15 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.speech.RecognizerIntent
 import android.text.TextUtils
@@ -27,7 +33,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.URLUtil
@@ -38,6 +43,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -94,6 +100,11 @@ class MainActivity : Activity() {
     private lateinit var restoreBarBtn: FrameLayout
     private lateinit var restoreDotInner: View
     private lateinit var homeOverlay: FrameLayout
+    private lateinit var recordedPreviewOverlay: FrameLayout
+    private lateinit var recordedPreviewImage: ImageView
+    private lateinit var recordedPreviewTitle: TextView
+    private lateinit var recordedPreviewUrl: TextView
+    private lateinit var recordedPreviewStatus: TextView
     private lateinit var homeManager: HomeScreenManager
     private var _settingsController: ControlCenterDialog? = null
     private var pendingLayoutExportJson: String? = null
@@ -149,6 +160,11 @@ class MainActivity : Activity() {
     private lateinit var hideBarBtn: ImageView
     private lateinit var progressBar: ProgressBar
     private lateinit var suggestionsPanel: LinearLayout
+    private lateinit var clearRecentSearchesBtn: ImageView
+    private var searchOverlayOpen = false
+    private var searchPanelExitPending = false
+    private var searchOverlayReturnUrl = ""
+    private var suppressSearchOverlayWatcher = false
     private lateinit var suggestionsHeaderTv: TextView
     private lateinit var suggestionsEnginePill: TextView
     private lateinit var suggestionsListContainer: LinearLayout
@@ -170,7 +186,7 @@ class MainActivity : Activity() {
             app = app,
             onClose = { updateChrome() },
             onSettingChanged = {
-                app.tabManager.getActiveTab()?.session?.reload()
+                app.tabManager.getActiveTab()?.let { requestTabReload(it) }
                 updateChrome()
             },
             getCurrentHost = { extractHost(app.tabManager.getActiveTab()?.url ?: "") }
@@ -187,7 +203,6 @@ class MainActivity : Activity() {
     private var pendingWallpaperCallback: (() -> Unit)? = null
     private var pendingPasswordImportCallback: (() -> Unit)? = null
     private var pendingVisualCallback: ((File, Bitmap) -> Unit)? = null
-    private var stagedVisualUploadFile: File? = null
     private var pendingFilePromptResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
     private var pendingFilePromptObj: GeckoSession.PromptDelegate.FilePrompt? = null
     private var pendingAndroidPermCallback: GeckoSession.PermissionDelegate.Callback? = null
@@ -196,6 +211,9 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     private var backInvokedCallback: Any? = null
     private var progressTrickleAnim: android.animation.ObjectAnimator? = null
+    private val networkStateHandler = Handler(Looper.getMainLooper())
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var pendingNetworkSync: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -213,6 +231,7 @@ class MainActivity : Activity() {
             )
         }
         app = BotovaApp.instance
+        app.tabManager.setNetworkAvailable(isInternetAvailable())
         downloadManager = BrowserDownloadManager(this, app)
         UiKit.syncTheme(this, app.prefs)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(UiKit.BG_BASE))
@@ -407,6 +426,8 @@ class MainActivity : Activity() {
         super.onResume()
         SlideNotice.bindActivityWindow(window)
         applyImmersiveMode()
+        registerNetworkCallback()
+        syncNetworkAvailability()
         if (skipFirstResumeRefresh) {
             skipFirstResumeRefresh = false
             return
@@ -420,6 +441,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        unregisterNetworkCallback()
         super.onPause()
         captureActiveThumbnail()
         app.tabManager.persistTabs()
@@ -429,6 +451,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkCallback()
         if (isFinishing && app.prefs.clearHistoryOnExit) {
             app.prefs.clearHistory()
         }
@@ -622,6 +645,7 @@ class MainActivity : Activity() {
         VisualSearchDialog(
             context = this,
             app = app,
+            selectedProvider = app.prefs.activeSearchProvider,
             onPickFromGallery = { onReady ->
                 pendingVisualCallback = onReady
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -646,14 +670,15 @@ class MainActivity : Activity() {
                 }
             },
             onOpenPrivateSearch = { url, stagedFile ->
-                stagedVisualUploadFile = stagedFile
                 captureActiveThumbnail()
-                app.tabManager.createTab(
+                val visualTab = app.tabManager.createTab(
                     url = url,
                     isPrivate = true,
                     select = true,
                     delegateBinder = ::bindSessionDelegates
                 )
+                visualTab.stagedVisualUploadFile = stagedFile
+                visualTab.stagedVisualUploadHost = if (stagedFile != null) Uri.parse(url).host?.lowercase() else null
                 attachActiveTab(forceResume = true, animateKind = "create")
                 if (stagedFile != null) {
                     SlideNotice.show(this, "Private visual search ready — tap upload to use stripped photo", "lens")
@@ -696,7 +721,6 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    stagedVisualUploadFile = cleanFile
                     pendingVisualCallback?.invoke(cleanFile, bmp)
                     pendingVisualCallback = null
                 }
@@ -935,7 +959,17 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        activityRoot = GestureChromeLayout(this) { dir -> handleLayoutGesture(dir) }.apply {
+        activityRoot = GestureChromeLayout(
+            this,
+            onSwipe = { dir -> handleLayoutGesture(dir) },
+            onPullToRefresh = {
+                val tab = app.tabManager.getActiveTab()
+                if (tab != null && !tab.isHome && lastScrollY <= 0) {
+                    if (tab.isLoading) tab.session?.stop() else requestTabReload(tab)
+                    true
+                } else false
+            }
+        ).apply {
             setBackgroundColor(UiKit.BG_BAR)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -999,6 +1033,55 @@ class MainActivity : Activity() {
             onOpenSideTab = { initialTab -> sideTabController.open(initialTab) }
         )
         viewportContainer.addView(homeOverlay)
+
+        recordedPreviewImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        recordedPreviewOverlay = FrameLayout(this).apply {
+            visibility = View.GONE
+            isClickable = true
+            setBackgroundColor(UiKit.BG_BASE)
+            addView(recordedPreviewImage)
+            val shade = View(this@MainActivity).apply {
+                setBackgroundColor(0x66000000)
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            addView(shade)
+            val details = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiKit.roundedBg(this@MainActivity, UiKit.BG_SURFACE, 16, UiKit.BORDER_SUBTLE)
+                setPadding(UiKit.dp(this@MainActivity, 16), UiKit.dp(this@MainActivity, 14),
+                    UiKit.dp(this@MainActivity, 16), UiKit.dp(this@MainActivity, 14))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM
+                ).apply {
+                    setMargins(UiKit.dp(this@MainActivity, 16), 0, UiKit.dp(this@MainActivity, 16), UiKit.dp(this@MainActivity, 18))
+                }
+            }
+            recordedPreviewTitle = UiKit.label(this@MainActivity, "Saved page", 16f, UiKit.TEXT_PRIMARY, bold = true)
+            recordedPreviewUrl = UiKit.label(this@MainActivity, "", 11f, UiKit.TEXT_SECONDARY).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, UiKit.dp(this@MainActivity, 3), 0, 0)
+            }
+            recordedPreviewStatus = UiKit.label(this@MainActivity, "Waiting for internet", 12f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(0, UiKit.dp(this@MainActivity, 8), 0, 0)
+            }
+            details.addView(recordedPreviewTitle)
+            details.addView(recordedPreviewUrl)
+            details.addView(recordedPreviewStatus)
+            addView(details)
+        }
+        viewportContainer.addView(recordedPreviewOverlay)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(this@MainActivity, 2))
@@ -1094,7 +1177,7 @@ class MainActivity : Activity() {
                     dragging = false
                     longPressed = false
                     v.postDelayed(longPressRunnable, 420L)
-                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80L).start()
+                    AnimKit.animatePressFeedback(v, pressed = true)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -1114,7 +1197,7 @@ class MainActivity : Activity() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(longPressRunnable)
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                    AnimKit.animatePressFeedback(v, pressed = false)
                     if (dragging) {
                         app.prefs.barDotX = v.x
                         app.prefs.barDotY = v.y
@@ -1166,37 +1249,25 @@ class MainActivity : Activity() {
     }
 
     private fun compressToolbar(force: Boolean = false) {
-        if (isVideoFullscreen) return
-        if (isBarCompressed) return
+        if (isVideoFullscreen || isBarCompressed) return
         val tab = app.tabManager.getActiveTab()
         if (!force && (tab == null || tab.isHome || urlInput.isFocused)) return
         isBarCompressed = true
 
-        val shift = if (app.prefs.bottomOmnibar) omnibarContainer.height.toFloat().coerceAtLeast(120f) else -omnibarContainer.height.toFloat().coerceAtLeast(120f)
-        AnimKit.applyTransientMotionBlur(omnibarContainer, 0.5f, 8f, 180L)
-        omnibarContainer.animate()
-            .translationY(shift)
-            .alpha(0f)
-            .scaleY(0.92f)
-            .setDuration(200L)
-            .setInterpolator(AnimKit.EMPHASIZED_ACCEL)
-            .withEndAction {
-                if (isBarCompressed) omnibarContainer.visibility = View.GONE
-            }
-            .start()
-
-        restoreBarBtn.alpha = 0f
-        restoreBarBtn.scaleX = 0.75f
-        restoreBarBtn.scaleY = 0.75f
-        restoreBarBtn.visibility = View.VISIBLE
+        val shift = if (app.prefs.bottomOmnibar) {
+            omnibarContainer.height.toFloat().coerceAtLeast(120f)
+        } else {
+            -omnibarContainer.height.toFloat().coerceAtLeast(120f)
+        }
         restoreBarBtn.bringToFront()
-        restoreBarBtn.animate()
-            .alpha(app.prefs.barDotOpacity / 100f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(230L)
-            .setInterpolator(AnimKit.SPRING_OVERSHOOT)
-            .start()
+        AnimKit.animateToolbarCompress(
+            toolbar = omnibarContainer,
+            restoreButton = restoreBarBtn,
+            shiftPx = shift,
+            restoreAlpha = app.prefs.barDotOpacity / 100f
+        ) {
+            if (isBarCompressed) omnibarContainer.visibility = View.GONE
+        }
     }
 
     private fun expandToolbar(animated: Boolean = true) {
@@ -1204,28 +1275,17 @@ class MainActivity : Activity() {
         isBarCompressed = false
         omnibarContainer.visibility = View.VISIBLE
         if (animated) {
-            AnimKit.applyTransientMotionBlur(omnibarContainer, 0.5f, 8f, 190L)
-            omnibarContainer.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .scaleY(1f)
-                .setDuration(220L)
-                .setInterpolator(AnimKit.EMPHASIZED_DECEL)
-                .start()
+            AnimKit.animateToolbarExpand(omnibarContainer, restoreBarBtn) {}
         } else {
+            AnimKit.cancelManagedTransition(omnibarContainer)
             omnibarContainer.translationY = 0f
             omnibarContainer.alpha = 1f
             omnibarContainer.scaleY = 1f
+            restoreBarBtn.visibility = View.GONE
+            restoreBarBtn.alpha = 0f
+            restoreBarBtn.scaleX = 0.75f
+            restoreBarBtn.scaleY = 0.75f
         }
-        restoreBarBtn.animate()
-            .alpha(0f)
-            .scaleX(0.75f)
-            .scaleY(0.75f)
-            .setDuration(150L)
-            .withEndAction {
-                restoreBarBtn.visibility = View.GONE
-            }
-            .start()
     }
 
     private fun assembleLayoutOrder() {
@@ -1282,8 +1342,12 @@ class MainActivity : Activity() {
 
         backBtn = barIconButton("back", UiKit.TEXT_SECONDARY,
             onClick = {
-                val tab = app.tabManager.getActiveTab() ?: return@barIconButton
-                handleSmartBack(tab)
+                if (searchOverlayOpen) {
+                    dismissSearchOverlay(restoreUrl = true)
+                } else {
+                    val tab = app.tabManager.getActiveTab() ?: return@barIconButton
+                    handleSmartBack(tab)
+                }
             },
             onLongRemove = {
                 app.prefs.showBarBackBtn = false
@@ -1329,7 +1393,20 @@ class MainActivity : Activity() {
             }
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    showFocusedAddressBarHelper(text?.toString().orEmpty())
+                    val activeTab = app.tabManager.getActiveTab()
+                    if (activeTab != null && !activeTab.isHome) {
+                        searchOverlayReturnUrl = activeTab.url
+                        searchOverlayOpen = true
+                        suppressSearchOverlayWatcher = true
+                        setText("")
+                        setSelection(0)
+                        suppressSearchOverlayWatcher = false
+                        renderRecentSearchOverlay()
+                    } else {
+                        showFocusedAddressBarHelper(text?.toString().orEmpty())
+                    }
+                } else if (searchOverlayOpen) {
+                    dismissSearchOverlay(restoreUrl = true)
                 } else {
                     hideAddressBarSuggestions()
                 }
@@ -1339,7 +1416,7 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
-                    if (hasFocus()) {
+                    if (hasFocus() && !suppressSearchOverlayWatcher) {
                         showFocusedAddressBarHelper(s?.toString().orEmpty())
                     }
                 }
@@ -1368,7 +1445,7 @@ class MainActivity : Activity() {
                 when {
                     tab.isHome -> homeManager.refresh(forceRebuild = true)
                     tab.isLoading -> tab.session?.stop()
-                    else -> tab.session?.reload()
+                    else -> requestTabReload(tab)
                 }
             },
             onLongRemove = {
@@ -1460,7 +1537,7 @@ class MainActivity : Activity() {
         UiKit.setA11yLabel(newTabBtn, "New tab")
         UiKit.setA11yLabel(menuBtn, "Browser menu")
         outer.addView(bar)
-        outer.addView(extensionUi.actionStrip)
+        bar.addView(extensionUi.indicatorButton)
         outer.addView(secondaryActionBar)
         return outer
     }
@@ -1535,7 +1612,7 @@ class MainActivity : Activity() {
                 secondaryActionBar.addView(v)
             }
         }
-        extensionUi.actionStrip.visibility = if (barSchema.showExtensions) extensionUi.actionStrip.visibility else View.GONE
+        extensionUi.indicatorButton.visibility = if (barSchema.showExtensions) extensionUi.indicatorButton.visibility else View.GONE
 
         // Toggle visibility only on focus transitions so addressPill keeps focus & IME without crashing.
         addressPill.visibility = View.VISIBLE
@@ -1839,18 +1916,68 @@ class MainActivity : Activity() {
         }
         headerRow.addView(suggestionsHeaderTv)
         headerRow.addView(suggestionsEnginePill)
+        headerRow.addView(ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("refresh", UiKit.TEXT_SECONDARY))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 30), UiKit.dp(this@MainActivity, 30)).apply {
+                marginStart = UiKit.dp(this@MainActivity, 7)
+            }
+            setPadding(UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6))
+            contentDescription = "Refresh recent searches"
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    if (searchOverlayOpen) renderRecentSearchOverlay()
+                    else showFocusedAddressBarHelper(urlInput.text.toString())
+                }
+            }
+        })
+        clearRecentSearchesBtn = ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("trash", UiKit.TEXT_SECONDARY))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 30), UiKit.dp(this@MainActivity, 30)).apply {
+                marginStart = UiKit.dp(this@MainActivity, 3)
+            }
+            setPadding(UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6))
+            contentDescription = "Clear recent searches"
+            visibility = View.GONE
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    UiKit.showModalDialog(
+                        context = this@MainActivity,
+                        title = "Clear recent searches?",
+                        content = UiKit.label(this@MainActivity, "This removes the saved list of your ten recent non-private searches.", 13f, UiKit.TEXT_SECONDARY),
+                        positiveText = "Clear",
+                        negativeText = "Cancel",
+                        accentColor = UiKit.COLOR_DANGER,
+                        onPositive = {
+                            app.prefs.clearRecentSearches()
+                            renderRecentSearchOverlay()
+                        }
+                    )
+                }
+            }
+        }
+        headerRow.addView(clearRecentSearchesBtn)
         panel.addView(headerRow)
 
         suggestionsListContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
-        panel.addView(suggestionsListContainer)
+        val suggestionsScroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            addView(suggestionsListContainer)
+        }
+        panel.addView(suggestionsScroll)
         return panel
     }
 
     private fun showFocusedAddressBarHelper(rawText: String) {
         if (!::suggestionsPanel.isInitialized) return
+        if (searchOverlayOpen && rawText.isBlank()) {
+            renderRecentSearchOverlay()
+            return
+        }
+        if (::clearRecentSearchesBtn.isInitialized) clearRecentSearchesBtn.visibility = View.GONE
         val provider = app.prefs.activeSearchProvider
         val activeTab = app.tabManager.getActiveTab()
         val isPrivateCtx = activeTab?.isPrivate == true || app.prefs.privateSearchMode
@@ -1861,12 +1988,15 @@ class MainActivity : Activity() {
             suggestionsHeaderTv.text = ""
             suggestionsHeaderTv.visibility = View.GONE
             suggestionsListContainer.removeAllViews()
-            suggestionsPanel.visibility = View.GONE
+            hideAddressBarSuggestions()
             return
         }
         suggestionsHeaderTv.visibility = View.VISIBLE
         suggestionsHeaderTv.text = "Suggestions via ${provider.displayName}"
+        val shouldAnimatePanel = suggestionsPanel.visibility != View.VISIBLE || searchPanelExitPending
+        searchPanelExitPending = false
         suggestionsPanel.visibility = View.VISIBLE
+        if (shouldAnimatePanel) AnimKit.animateSearchOverlayEntry(suggestionsPanel)
 
         searchSuggestionClient.requestSuggestions(
             provider = provider,
@@ -1913,11 +2043,125 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun hideAddressBarSuggestions() {
+    private fun renderRecentSearchOverlay() {
+        if (!::suggestionsPanel.isInitialized || !searchOverlayOpen) return
+        val shouldAnimatePanel = suggestionsPanel.visibility != View.VISIBLE || searchPanelExitPending
+        searchPanelExitPending = false
         searchSuggestionClient.cancel()
-        if (::suggestionsPanel.isInitialized) {
-            suggestionsListContainer.removeAllViews()
+        suggestionsHeaderTv.visibility = View.VISIBLE
+        suggestionsHeaderTv.text = "Recent searches"
+        suggestionsEnginePill.text = "Engine: ${app.prefs.activeSearchProvider.displayName}"
+        suggestionsListContainer.removeAllViews()
+        val items = if (app.tabManager.getActiveTab()?.isPrivate == true || app.prefs.privateSearchMode) emptyList() else app.prefs.getRecentSearches()
+        clearRecentSearchesBtn.visibility = if (items.isNotEmpty()) View.VISIBLE else View.GONE
+        if (items.isEmpty()) {
+            suggestionsListContainer.addView(UiKit.label(this, "No recent searches yet", 13f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 18), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 18))
+            })
+        } else {
+            items.take(10).forEachIndexed { index, query ->
+                if (index > 0) suggestionsListContainer.addView(UiKit.divider(this, 8))
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 11), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 11))
+                    setOnClickListener {
+                        AnimKit.animateTap(this) {
+                            searchOverlayOpen = false
+                            urlInput.setText(query)
+                            urlInput.clearFocus()
+                            navigateInput(query)
+                        }
+                    }
+                }
+                row.addView(ImageView(this).apply {
+                    setImageDrawable(UiKit.iconDrawable("history", UiKit.TEXT_SECONDARY))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 17), UiKit.dp(this@MainActivity, 17)).apply { marginEnd = UiKit.dp(this@MainActivity, 12) }
+                })
+                row.addView(UiKit.label(this, query, 13.5f, UiKit.TEXT_PRIMARY).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                })
+                suggestionsListContainer.addView(row)
+            }
+        }
+        val imageRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 13))
+            setOnClickListener { AnimKit.animateTap(this) { launchVisualSearch() } }
+        }
+        imageRow.addView(ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("lens", app.prefs.accent.hex))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 18), UiKit.dp(this@MainActivity, 18)).apply { marginEnd = UiKit.dp(this@MainActivity, 12) }
+        })
+        imageRow.addView(UiKit.label(this, "Search with an image", 13f, UiKit.TEXT_PRIMARY))
+        suggestionsListContainer.addView(UiKit.divider(this, 10))
+        suggestionsListContainer.addView(imageRow)
+        suggestionsPanel.visibility = View.VISIBLE
+        val available = (rootLayout.height - omnibarContainer.height - UiKit.dp(this, 12)).coerceAtLeast(UiKit.dp(this, 220))
+        suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = available }
+        (suggestionsPanel.getChildAt(1) as? android.widget.ScrollView)?.let { scroll ->
+            scroll.layoutParams = (scroll.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply {
+                height = (available - UiKit.dp(this@MainActivity, 48)).coerceAtLeast(UiKit.dp(this@MainActivity, 120))
+            }
+        }
+        if (shouldAnimatePanel) AnimKit.animateSearchOverlayEntry(suggestionsPanel)
+    }
+
+    private fun dismissSearchOverlay(restoreUrl: Boolean) {
+        if (!searchOverlayOpen) return
+        searchOverlayOpen = false
+        searchSuggestionClient.cancel()
+        if (::clearRecentSearchesBtn.isInitialized) clearRecentSearchesBtn.visibility = View.GONE
+        if (restoreUrl) {
+            val restored = app.tabManager.getActiveTab()?.url?.takeIf { it.startsWith("http") } ?: searchOverlayReturnUrl
+            suppressSearchOverlayWatcher = true
+            urlInput.setText(restored)
+            urlInput.setSelection(urlInput.text.length)
+            suppressSearchOverlayWatcher = false
+        }
+        hideKeyboard()
+        urlInput.clearFocus()
+        hideAddressBarSuggestions()
+    }
+
+    private fun resetSuggestionsPanelLayout() {
+        if (!::suggestionsPanel.isInitialized) return
+        suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams
+            ?: LinearLayout.LayoutParams(-1, -2)).apply {
+            height = LinearLayout.LayoutParams.WRAP_CONTENT
+        }
+        (suggestionsPanel.getChildAt(1) as? android.widget.ScrollView)?.let { scroll ->
+            scroll.layoutParams = (scroll.layoutParams as? LinearLayout.LayoutParams
+                ?: LinearLayout.LayoutParams(-1, -2)).apply {
+                height = LinearLayout.LayoutParams.WRAP_CONTENT
+            }
+        }
+    }
+
+    private fun hideAddressBarSuggestions() {
+        searchOverlayOpen = false
+        if (::clearRecentSearchesBtn.isInitialized) clearRecentSearchesBtn.visibility = View.GONE
+        searchSuggestionClient.cancel()
+        if (!::suggestionsPanel.isInitialized) return
+        if (suggestionsPanel.visibility != View.VISIBLE || searchPanelExitPending) {
+            if (suggestionsPanel.visibility != View.VISIBLE) {
+                suggestionsListContainer.removeAllViews()
+                resetSuggestionsPanelLayout()
+            }
+            return
+        }
+        searchPanelExitPending = true
+        AnimKit.animateSearchOverlayExit(suggestionsPanel) {
+            searchPanelExitPending = false
             suggestionsPanel.visibility = View.GONE
+            suggestionsPanel.alpha = 1f
+            suggestionsPanel.translationY = 0f
+            suggestionsPanel.scaleY = 1f
+            suggestionsListContainer.removeAllViews()
+            resetSuggestionsPanelLayout()
         }
     }
 
@@ -1936,10 +2180,15 @@ class MainActivity : Activity() {
     private fun captureActiveThumbnail(onDone: (() -> Unit)? = null) {
         val tab = app.tabManager.getActiveTab()
         val gv = _geckoView
-        if (tab == null || tab.isHome || gv == null || gv.visibility != View.VISIBLE) {
+        if (tab == null || tab.isHome || tab.isPrivate || gv == null ||
+            gv.visibility != View.VISIBLE || tab.session == null || gv.session !== tab.session) {
             onDone?.invoke()
             return
         }
+        val requestedTabId = tab.id
+        val requestedUrl = tab.url
+        val requestedSession = tab.session
+        val snapshotGeneration = ++tab.snapshotGeneration
         var fired = false
         val finish = {
             if (!fired) {
@@ -1953,6 +2202,16 @@ class MainActivity : Activity() {
         try {
             geckoView.capturePixels().accept(
                 { bmp ->
+                    val captureStillBelongsToTab = tab.id == requestedTabId &&
+                        app.tabManager.activeTabId == requestedTabId &&
+                        tab.url == requestedUrl &&
+                        tab.session === requestedSession &&
+                        gv.session === requestedSession
+                    if (!captureStillBelongsToTab) {
+                        if (bmp != null && !bmp.isRecycled) bmp.recycle()
+                        runOnUiThread { finish() }
+                        return@accept
+                    }
                     if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
                         val targetW = 360
                         val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW).toInt().coerceIn(200, 720)
@@ -1965,6 +2224,39 @@ class MainActivity : Activity() {
                         val old = tab.thumbnail
                         tab.thumbnail = scaled
                         if (old != null && old !== scaled && !old.isRecycled) old.recycle()
+                        tab.hasRecordedPage = true
+                        tab.previewUrl = requestedUrl
+                        tab.previewTitle = tab.title
+                        val generation = snapshotGeneration
+                        val copyForDisk = try { scaled.copy(Bitmap.Config.RGB_565, false) } catch (_: Exception) { null }
+                        if (copyForDisk != null) {
+                            Thread({
+                                val fileName = TabPreviewStore.save(
+                                    this@MainActivity,
+                                    requestedTabId,
+                                    System.currentTimeMillis(),
+                                    copyForDisk
+                                )
+                                    if (!copyForDisk.isRecycled) copyForDisk.recycle()
+                                    runOnUiThread {
+                                        if (fileName == null) return@runOnUiThread
+                                        val stillCurrent = tab.snapshotGeneration == generation &&
+                                            tab.url == requestedUrl && app.tabManager.tabs.any { it.id == requestedTabId } &&
+                                            !tab.isPrivate
+                                        if (stillCurrent) {
+                                            val previous = tab.previewFileName
+                                            tab.previewFileName = fileName
+                                            app.tabManager.persistTabs()
+                                            if (previous != fileName) TabPreviewStore.delete(this@MainActivity, requestedTabId, previous)
+                                            if (tab.id == app.tabManager.activeTabId && recordedPreviewOverlay.visibility == View.VISIBLE) {
+                                                renderRecordedPagePreview(tab)
+                                            }
+                                        } else {
+                                            TabPreviewStore.delete(this@MainActivity, requestedTabId, fileName)
+                                        }
+                                    }
+                                }, "botova-tab-preview-save").apply { isDaemon = true; start() }
+                        }
                     }
                     runOnUiThread { finish() }
                 },
@@ -1989,17 +2281,94 @@ class MainActivity : Activity() {
 
     private fun isInternetAvailable(): Boolean {
         return try {
-            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-                ?: return true
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
-            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         } catch (_: Exception) {
-            true
+            false
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = scheduleNetworkStateSync()
+            override fun onLost(network: Network) = scheduleNetworkStateSync()
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+                scheduleNetworkStateSync()
+        }
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            networkCallback = null
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        pendingNetworkSync?.let { networkStateHandler.removeCallbacks(it) }
+        pendingNetworkSync = null
+        val callback = networkCallback ?: return
+        networkCallback = null
+        try {
+            (getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                ?.unregisterNetworkCallback(callback)
+        } catch (_: Exception) {}
+    }
+
+    /** Coalesce connectivity callbacks; state checks are capped at five per second. */
+    private fun scheduleNetworkStateSync() {
+        pendingNetworkSync?.let { networkStateHandler.removeCallbacks(it) }
+        val task = Runnable {
+            pendingNetworkSync = null
+            syncNetworkAvailability()
+        }
+        pendingNetworkSync = task
+        networkStateHandler.postDelayed(task, 200L)
+    }
+
+    private fun syncNetworkAvailability() {
+        if (!::app.isInitialized || isFinishing || isDestroyed) return
+        val available = isInternetAvailable()
+        app.tabManager.setNetworkAvailable(available)
+        if (available) {
+            val tab = app.tabManager.getActiveTab()
+            if (tab?.pendingNavigationUrl != null && !tab.isLoading) {
+                attachActiveTab(forceResume = true, animateKind = "none")
+            }
+        } else {
+            updateChrome()
+        }
+    }
+
+    private fun renderRecordedPagePreview(tab: TabItem) {
+        if (tab.isPrivate) {
+            recordedPreviewImage.setImageDrawable(null)
+            recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
+        } else {
+            val bitmap = tab.thumbnail?.takeUnless { it.isRecycled }
+                ?: TabPreviewStore.load(this, tab.id, tab.previewFileName)?.also { tab.thumbnail = it }
+            recordedPreviewImage.setImageBitmap(bitmap)
+            recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
+        }
+        recordedPreviewTitle.text = tab.previewTitle.ifBlank {
+            tab.title.ifBlank { "Saved page" }
+        }
+        recordedPreviewUrl.text = tab.previewUrl.ifBlank { tab.url }
+        val hasVisualRecord = tab.hasRecordedPage &&
+            (!tab.isPrivate && (tab.thumbnail?.isRecycled == false || tab.previewFileName != null))
+        recordedPreviewStatus.text = when {
+            isInternetAvailable() && hasVisualRecord ->
+                "Reconnecting… your recorded page is being resumed."
+            isInternetAvailable() ->
+                "Reconnecting… destination is queued."
+            hasVisualRecord ->
+                "Waiting for internet · your page record is preserved."
+            else ->
+                "Waiting for internet · destination is queued."
         }
     }
 
@@ -2027,10 +2396,81 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Copies the currently visible GeckoView viewport. GeckoView's native context-menu callback
+     * does not expose the targeted media element's bounds, so this is intentionally labelled as
+     * a page snapshot rather than claiming to crop an exact video frame.
+     */
+    private fun copyVisiblePageSnapshot() {
+        val view = _geckoView
+        if (view == null) {
+            SlideNotice.show(this, "The page is not ready to capture", "close", UiKit.COLOR_WARN)
+            return
+        }
+        try {
+            view.capturePixels().accept(
+                { bitmap ->
+                    if (bitmap == null || isFinishing || isDestroyed) return@accept
+                    Thread {
+                        val snapshotUri = try {
+                            val snapshotDir = File(cacheDir, "snapshots")
+                            if (!snapshotDir.exists() && !snapshotDir.mkdirs()) {
+                                throw IllegalStateException("Could not create snapshot cache")
+                            }
+                            val snapshotFile = File(snapshotDir, "page-${System.currentTimeMillis()}.png")
+                            FileOutputStream(snapshotFile).use { out ->
+                                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                                    throw IllegalStateException("Could not encode page snapshot")
+                                }
+                                out.flush()
+                            }
+                            snapshotDir.listFiles()
+                                ?.sortedByDescending { it.lastModified() }
+                                ?.drop(4)
+                                ?.forEach { old -> try { old.delete() } catch (_: Exception) {} }
+                            FileProvider.getUriForFile(this, "$packageName.fileprovider", snapshotFile)
+                        } catch (_: Exception) { null }
+                        try { bitmap.recycle() } catch (_: Exception) {}
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (snapshotUri == null) {
+                                SlideNotice.show(this, "Could not prepare the page snapshot", "close", UiKit.COLOR_DANGER)
+                            } else {
+                                try {
+                                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        android.content.ClipData.newUri(
+                                            contentResolver,
+                                            "Visible page snapshot",
+                                            snapshotUri
+                                        )
+                                    )
+                                    SlideNotice.show(this, "Visible page snapshot copied", "copy")
+                                } catch (_: Exception) {
+                                    SlideNotice.show(this, "Snapshot is ready, but clipboard copy failed", "close", UiKit.COLOR_WARN)
+                                }
+                            }
+                        }
+                    }.start()
+                },
+                {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            SlideNotice.show(this, "Could not capture the visible page", "close", UiKit.COLOR_WARN)
+                        }
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Could not capture the visible page", "close", UiKit.COLOR_WARN)
+        }
+    }
+
     private fun bindSessionDelegates(tab: TabItem, session: GeckoSession) {
         session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
-                lastScrollY = scrollY
+                if (session === app.tabManager.getActiveTab()?.session) {
+                    lastScrollY = scrollY
+                }
             }
         }
 
@@ -2047,12 +2487,38 @@ class MainActivity : Activity() {
                 )
                 attachActiveTab(forceResume = true, animateKind = "create")
             },
-            onFilePromptRequest = { _, prompt ->
+            onFilePromptRequest = { requestSession, prompt ->
                 val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-                val staged = stagedVisualUploadFile
-                if (staged != null && staged.exists()) {
-                    stagedVisualUploadFile = null
-                    res.complete(prompt.confirm(this@MainActivity, Uri.fromFile(staged)))
+                val staged = tab.stagedVisualUploadFile
+                val requestHost = Uri.parse(tab.url).host?.lowercase()
+                val expectedHost = tab.stagedVisualUploadHost
+                val isIntendedVisualSearchPrompt =
+                    staged != null &&
+                    staged.exists() &&
+                    tab.isPrivate &&
+                    tab.id == app.tabManager.activeTabId &&
+                    requestSession === tab.session &&
+                    !expectedHost.isNullOrBlank() &&
+                    (requestHost == expectedHost ||
+                        requestHost == "www.$expectedHost" ||
+                        expectedHost == "www.$requestHost")
+                if (isIntendedVisualSearchPrompt) {
+                    // Consume this tab's one-shot staged file before showing consent.
+                    tab.stagedVisualUploadFile = null
+                    tab.stagedVisualUploadHost = null
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Share selected image?")
+                        .setMessage("The page at $requestHost will receive the sanitized image you chose for Visual Search. Continue?")
+                        .setPositiveButton("Upload") { _, _ ->
+                            res.complete(prompt.confirm(this@MainActivity, Uri.fromFile(staged!!)))
+                        }
+                        .setNegativeButton("Cancel") { _, _ ->
+                            res.complete(prompt.dismiss())
+                        }
+                        .setOnCancelListener {
+                            res.complete(prompt.dismiss())
+                        }
+                        .show()
                     res
                 } else {
                     pendingFilePromptResult = res
@@ -2368,6 +2834,19 @@ class MainActivity : Activity() {
                 error: WebRequestError
             ): GeckoResult<String>? {
                 val failed = uri ?: tab.url
+                if (!isInternetAvailable() && failed == tab.url && SessionRestorePolicy.isPersistableUrl(tab.url)) {
+                    app.tabManager.setNetworkAvailable(false)
+                    tab.pendingNavigationUrl = tab.url
+                    tab.isLoading = false
+                    tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            app.tabManager.persistTabs()
+                            updateChrome()
+                        }
+                    }
+                    return GeckoResult.fromValue("about:blank")
+                }
                 return GeckoResult.fromValue(buildErrorPageDataUri(failed, error.code))
             }
 
@@ -2379,13 +2858,32 @@ class MainActivity : Activity() {
             ) {
                 val u = url ?: ""
                 if (u.isNotBlank() && u != "about:blank" && !u.startsWith("data:text/html")) {
+                    // A staged image is valid only for the Visual Search provider page
+                    // that was opened for it. Navigation to another host invalidates it.
+                    val currentHost = Uri.parse(u).host?.lowercase()
+                    val stagedHost = tab.stagedVisualUploadHost
+                    if (tab.stagedVisualUploadFile != null &&
+                        (currentHost.isNullOrBlank() || stagedHost.isNullOrBlank() ||
+                            (currentHost != stagedHost &&
+                                currentHost != "www.$stagedHost" &&
+                                stagedHost != "www.$currentHost"))
+                    ) {
+                        tab.stagedVisualUploadFile?.delete()
+                        tab.stagedVisualUploadFile = null
+                        tab.stagedVisualUploadHost = null
+                    }
                     tab.url = u
                     tab.isHomePage = false
+                    if (tab.pendingNavigationUrl != null) {
+                        tab.pendingNavigationUrl = null
+                        tab.pageStatus = TabPageStatus.LOADING.storageValue
+                    }
                 }
                 if (u.startsWith("http")) {
                     tab.isSecure = u.startsWith("https://")
                     session.settings.useTrackingProtection = !app.prefs.isCookieCompatHost(u)
                     if (!tab.isPrivate) app.prefs.recordHistory(tab.title, u)
+                    app.tabManager.persistTabs()
 
                     if (tab.id == app.tabManager.activeTabId) {
                         backNavTracker.onLocationChanged(u)
@@ -2495,12 +2993,64 @@ class MainActivity : Activity() {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!title.isNullOrBlank()) {
                     tab.title = title
+                    if (tab.hasRecordedPage && tab.previewUrl == tab.url) tab.previewTitle = title
                     if (!tab.isPrivate && tab.url.startsWith("http")) {
                         app.prefs.recordHistory(title, tab.url)
                     }
+                    app.tabManager.persistTabs()
                 }
             }
 
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement
+            ) {
+                val mediaUrl = element.srcUri?.takeIf {
+                    it.startsWith("https://") || it.startsWith("http://")
+                }
+                when (element.type) {
+                    GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> {
+                        if (mediaUrl.isNullOrBlank()) return
+                        val actions = arrayOf("Download image", "Copy image")
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle(element.title?.takeIf { it.isNotBlank() } ?: element.altText?.takeIf { it.isNotBlank() } ?: "Image")
+                            .setItems(actions) { _, which ->
+                                when (which) {
+                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
+                                    1 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = true) { openControlCenter(3, "downloads") }
+                                }
+                            }.show()
+                    }
+                    GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> {
+                        val actions = if (mediaUrl != null) {
+                            arrayOf("Download video", "Copy video URL", "Copy visible page snapshot")
+                        } else {
+                            // Blob/MSE and protected streams do not expose a directly fetchable
+                            // HTTP media URL. Keep the safe viewport-capture fallback available.
+                            arrayOf("Copy visible page snapshot")
+                        }
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Video")
+                            .setItems(actions) { _, which ->
+                                if (mediaUrl == null) {
+                                    copyVisiblePageSnapshot()
+                                } else {
+                                    when (which) {
+                                        0 -> downloadManager.startFromMediaUrl(mediaUrl, "video/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
+                                        1 -> {
+                                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Video URL", mediaUrl))
+                                            SlideNotice.show(this@MainActivity, "Video URL copied", "copy")
+                                        }
+                                        2 -> copyVisiblePageSnapshot()
+                                    }
+                                }
+                            }.show()
+                    }
+                }
+            }
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
@@ -2547,6 +3097,10 @@ class MainActivity : Activity() {
                 if (url.isNotBlank() && url != "about:blank") {
                     tab.isHomePage = false
                     tab.isLoading = true
+                    tab.savedSessionState = null
+                    tab.snapshotGeneration++
+                    tab.pageStatus = TabPageStatus.LOADING.storageValue
+                    tab.pendingNavigationUrl = null
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
@@ -2567,13 +3121,29 @@ class MainActivity : Activity() {
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 tab.isLoading = false
+                val waitingForNetwork = tab.pendingNavigationUrl != null &&
+                    tab.pageStatus == TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                if (waitingForNetwork) {
+                    // The about:blank fallback used to cancel an offline load is not a real
+                    // successful navigation; keep the previous page record and queued URL.
+                    tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                } else if (success) {
+                    tab.pageStatus = TabPageStatus.LOADED.storageValue
+                    tab.hasRecordedPage = true
+                    tab.previewUrl = tab.url
+                    tab.previewTitle = tab.title
+                    tab.pendingNavigationUrl = null
+                } else {
+                    tab.pageStatus = TabPageStatus.ERROR.storageValue
+                }
+                app.tabManager.persistTabs()
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
                         progressTrickleAnim?.cancel()
-                        progressBar.animate().alpha(0f).setDuration(200L).withEndAction {
+                        AnimKit.animateFadeOut(progressBar, 200L) {
                             progressBar.visibility = View.INVISIBLE
-                        }.start()
-                        if (success && !tab.isHome) {
+                        }
+                        if (success && !waitingForNetwork && !tab.isHome) {
                             val isolateGoogle = app.prefs.isolateGoogleAuthToSite || app.prefs.blockGoogleSso
                             if (GoogleSsoIsolationPolicy.shouldSchedulePostOAuthPurge(isolateGoogle, tab.visitedGoogleAuth, tab.url)) {
                                 scheduleSettledGoogleAuthPurge(tab)
@@ -2598,9 +3168,9 @@ class MainActivity : Activity() {
                             progressBar.alpha = 1f
                             progressBar.visibility = View.VISIBLE
                         } else {
-                            progressBar.animate().alpha(0f).setDuration(200L).withEndAction {
+                            AnimKit.animateFadeOut(progressBar, 200L) {
                                 progressBar.visibility = View.INVISIBLE
-                            }.start()
+                            }
                         }
                     }
                 }
@@ -2635,8 +3205,17 @@ class MainActivity : Activity() {
                     try {
                         fresh.setActive(true)
                         if (!tab.isHome && tab.url.isNotBlank()) {
-                            tab.isLoading = true
-                            fresh.loadUri(tab.url)
+                            if (SessionRestorePolicy.isPersistableUrl(tab.url) && !isInternetAvailable()) {
+                                app.tabManager.setNetworkAvailable(false)
+                                tab.pendingNavigationUrl = tab.url
+                                tab.isLoading = false
+                                tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                            } else {
+                                tab.pendingNavigationUrl = null
+                                tab.isLoading = true
+                                tab.pageStatus = TabPageStatus.LOADING.storageValue
+                                fresh.loadUri(tab.url)
+                            }
                         }
                     } catch (_: Exception) {}
                 }
@@ -2701,6 +3280,17 @@ class MainActivity : Activity() {
         allowDeferredBoot: Boolean = false
     ) {
         val tab = app.tabManager.getActiveTab() ?: return
+        lastScrollY = 0
+        if (!app.tabManager.isNetworkAvailable() && !tab.isHome && tab.session == null &&
+            tab.savedSessionState == null && SessionRestorePolicy.isPersistableUrl(tab.url)) {
+            if (tab.pendingNavigationUrl.isNullOrBlank()) tab.pendingNavigationUrl = tab.url
+            tab.isLoading = false
+            tab.isHibernated = true
+            tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            app.tabManager.persistTabs()
+            updateChrome()
+            return
+        }
         // Instant cold-start fast path: paint Frame 1 (Home or web-tab chrome) immediately
         // without blocking onCreate() on GeckoRuntime.create() or GeckoView SurfaceView init.
         val deferNow = tab.session == null && !app.isGeckoReady() && (tab.isHome || allowDeferredBoot)
@@ -2747,8 +3337,17 @@ class MainActivity : Activity() {
         if (forceResume) {
             try {
                 try { session.setActive(true) } catch (_: Exception) {}
-                if ((needsReload || wasNull) && !tab.isHome) {
-                    session.loadUri(tab.url)
+                if (!tab.isHome) {
+                    val pendingUrl = tab.pendingNavigationUrl
+                    val targetUrl = pendingUrl ?: if (needsReload || wasNull) tab.url else null
+                    val needsValidatedNetwork = targetUrl?.let { SessionRestorePolicy.isPersistableUrl(it) } == true
+                    if (!targetUrl.isNullOrBlank() && (!needsValidatedNetwork || app.tabManager.isNetworkAvailable())) {
+                        tab.pendingNavigationUrl = null
+                        tab.pageStatus = TabPageStatus.LOADING.storageValue
+                        tab.isLoading = true
+                        session.loadUri(targetUrl)
+                        app.tabManager.persistTabs()
+                    }
                 }
             } catch (_: Exception) {}
         }
@@ -2774,6 +3373,15 @@ class MainActivity : Activity() {
         tab.isHibernated = false
         tab.url = ""
         tab.title = if (tab.isPrivate) "Private tab" else "New tab"
+        tab.pendingNavigationUrl = null
+        tab.savedSessionState = null
+        tab.pageStatus = TabPageStatus.IDLE.storageValue
+        tab.hasRecordedPage = false
+        tab.previewUrl = ""
+        tab.previewTitle = ""
+        tab.snapshotGeneration++
+        TabPreviewStore.delete(this, tab.id, tab.previewFileName)
+        tab.previewFileName = null
         tab.blockedOnTab = 0
         tab.canGoBack = false
         tab.canGoForward = false
@@ -2821,10 +3429,67 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Reload only when the destination can be reached. An offline refresh becomes a
+     * pending navigation, keeping the last recorded page visible until connectivity
+     * is validated again.
+     */
+    private fun requestTabReload(tab: TabItem) {
+        if (tab.isHome || tab.url.isBlank()) return
+        tab.savedSessionState = null
+        val requiresNetwork = SessionRestorePolicy.isPersistableUrl(tab.url)
+        val online = isInternetAvailable()
+        app.tabManager.setNetworkAvailable(online)
+
+        if (requiresNetwork && !online) {
+            tab.pendingNavigationUrl = tab.url
+            tab.isLoading = false
+            tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            try { tab.session?.setActive(false) } catch (_: Exception) {}
+            app.tabManager.persistTabs()
+            updateChrome()
+            return
+        }
+
+        val session = tab.session
+        if (session == null || !session.isOpen) {
+            if (requiresNetwork) tab.pendingNavigationUrl = tab.url
+            tab.isLoading = true
+            tab.pageStatus = TabPageStatus.LOADING.storageValue
+            if (tab.id == app.tabManager.activeTabId) {
+                attachActiveTab(forceResume = true, animateKind = "none")
+            }
+            app.tabManager.persistTabs()
+            updateChrome()
+            return
+        }
+
+        tab.pendingNavigationUrl = null
+        tab.isLoading = true
+        tab.pageStatus = TabPageStatus.LOADING.storageValue
+        try {
+            session.reload()
+        } catch (_: Exception) {
+            if (requiresNetwork) {
+                tab.pendingNavigationUrl = tab.url
+                tab.isLoading = false
+                tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            } else {
+                tab.isLoading = false
+                tab.pageStatus = TabPageStatus.ERROR.storageValue
+            }
+        }
+        app.tabManager.persistTabs()
+        updateChrome()
+    }
+
     private fun navigateInput(rawInput: String) {
         hideAddressBarSuggestions()
         val action = AddressInputClassifier.classify(rawInput)
         if (action is AddressInputAction.Empty) return
+        if (action is AddressInputAction.Search && app.tabManager.getActiveTab()?.isPrivate != true && !app.prefs.privateSearchMode) {
+            app.prefs.recordRecentSearch(action.query)
+        }
         hideKeyboard()
         if (homeManager.isEditing) homeManager.exitEditMode()
 
@@ -2844,6 +3509,33 @@ class MainActivity : Activity() {
         } else {
             currentTab ?: app.tabManager.createTab(delegateBinder = ::bindSessionDelegates)
         }
+        val blockedByNsfw = app.prefs.nsfwFilterEnabled && NsfwFilter.isBlockedUrl(targetUrl)
+        val online = isInternetAvailable()
+        app.tabManager.setNetworkAvailable(online)
+
+        // Record the requested destination before creating or attaching a GeckoSession.
+        // Offline navigation therefore creates a visible tab record, not a doomed request.
+        tab.isHomePage = false
+        tab.url = targetUrl
+        tab.savedSessionState = null
+        tab.blockedOnTab = 0
+        val requiresNetwork = SessionRestorePolicy.isPersistableUrl(targetUrl)
+        if (requiresNetwork && !online && !blockedByNsfw) {
+            tab.pendingNavigationUrl = targetUrl
+            tab.isLoading = false
+            tab.isHibernated = tab.session == null || tab.isHibernated
+            tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            try { tab.session?.setActive(false) } catch (_: Exception) {}
+            app.tabManager.persistTabs()
+            expandToolbar(animated = true)
+            updateChrome()
+            return
+        }
+
+        tab.pendingNavigationUrl = null
+        tab.isLoading = true
+        tab.pageStatus = if (blockedByNsfw) TabPageStatus.LOADED.storageValue
+            else TabPageStatus.LOADING.storageValue
         val session = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
         safeSetGeckoSession(session)
         if (PopupSessionPolicy.shouldClearAwaitingFlag(tab.awaitingGeckoOpen, session.isOpen)) {
@@ -2852,11 +3544,8 @@ class MainActivity : Activity() {
         if (PopupSessionPolicy.shouldOpenSessionInApp(session.isOpen, tab.awaitingGeckoOpen)) {
             try { session.open(app.geckoRuntime) } catch (_: Exception) {}
         }
-        tab.isHomePage = false
-        tab.isLoading = true
-        tab.url = targetUrl
-        tab.blockedOnTab = 0
         geckoView.visibility = View.VISIBLE
+        recordedPreviewOverlay.visibility = View.GONE
         AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
         AnimKit.animateTabSwitch(geckoView, direction = 1)
         session.setActive(true)
@@ -2864,15 +3553,13 @@ class MainActivity : Activity() {
         progressBar.alpha = 1f
         progressBar.visibility = View.VISIBLE
 
-        if (app.prefs.nsfwFilterEnabled && NsfwFilter.isBlockedUrl(targetUrl)) {
+        if (blockedByNsfw) {
             session.loadUri(NsfwFilter.buildBlockedPageDataUri(targetUrl))
             SlideNotice.show(this, "Blocked by NSFW filter", "filter", UiKit.COLOR_DANGER)
-        } else if (BrowserErrorPageBuilder.shouldShowOfflinePage(targetUrl, isOnline = isInternetAvailable())) {
-            // Show non-blocking offline page inside the tab only; browser chrome, tabs, settings, and vault remain usable.
-            session.loadUri(buildErrorPageDataUri(targetUrl, WebRequestError.ERROR_OFFLINE, forceOffline = true))
         } else {
             session.loadUri(targetUrl)
         }
+        app.tabManager.persistTabs()
         expandToolbar(animated = true)
         updateChrome()
     }
@@ -2882,22 +3569,35 @@ class MainActivity : Activity() {
         val tab = app.tabManager.getActiveTab()
         val accent = app.prefs.accent.hex
         val isHome = tab == null || tab.isHome
+        val showRecordedPreview = tab != null && !isHome &&
+            tab.pendingNavigationUrl != null && !tab.isLoading
 
-        if (isHome && isBarCompressed) {
+        if ((isHome || showRecordedPreview) && isBarCompressed) {
             expandToolbar(animated = false)
         }
 
-        if (ColdStartLaunchPolicy.shouldShowGeckoView(isHome, _geckoView != null)) {
+        if (!isHome && !showRecordedPreview && _geckoView != null) {
             _geckoView?.visibility = View.VISIBLE
         } else {
             _geckoView?.visibility = View.GONE
         }
-        if (isHome) {
-            try { tab?.session?.setActive(false) } catch (_: Exception) {}
-            AnimKit.animateHomeVisibility(homeOverlay, showHome = true)
-        } else {
-            try { tab.session?.setActive(true) } catch (_: Exception) {}
-            AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
+        when {
+            isHome -> {
+                try { tab?.session?.setActive(false) } catch (_: Exception) {}
+                recordedPreviewOverlay.visibility = View.GONE
+                AnimKit.animateHomeVisibility(homeOverlay, showHome = true)
+            }
+            showRecordedPreview -> {
+                try { tab?.session?.setActive(false) } catch (_: Exception) {}
+                AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
+                renderRecordedPagePreview(tab!!)
+                recordedPreviewOverlay.visibility = View.VISIBLE
+            }
+            else -> {
+                recordedPreviewOverlay.visibility = View.GONE
+                try { tab?.session?.setActive(true) } catch (_: Exception) {}
+                AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
+            }
         }
 
         if (!urlInput.isFocused) {
@@ -2927,7 +3627,7 @@ class MainActivity : Activity() {
         }
         val shieldActiveHere = app.prefs.adBlockEnabled && !pausedNow
         val canGoBackNow = !isHome && tab.canGoBack
-        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|$shieldActiveHere|$pausedNow|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv|$isLoadingNow|$isHome|$canGoBackNow"
+        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|$shieldActiveHere|$pausedNow|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv|$isLoadingNow|$isHome|$showRecordedPreview|$canGoBackNow"
         if (iconKey != lastChromeIconKey) {
             lastChromeIconKey = iconKey
             backBtn.setImageDrawable(UiKit.iconDrawable("back", if (isHome) UiKit.TEXT_MUTED else UiKit.TEXT_SECONDARY))
@@ -2973,9 +3673,9 @@ class MainActivity : Activity() {
                 val cleanUrl = NsfwFilter.stripSafeSearch(curUrl)
                 if (cleanUrl != curUrl) {
                     tab.url = cleanUrl
-                    tab.session?.loadUri(cleanUrl)
+                    requestTabReload(tab)
                 } else {
-                    tab.session?.reload()
+                    requestTabReload(tab)
                 }
             }
         }
@@ -2991,7 +3691,7 @@ class MainActivity : Activity() {
         app.shieldBridge.pushConfig()
         val tab = app.tabManager.getActiveTab()
         if (tab != null && !tab.isHome) {
-            tab.session?.reload()
+            requestTabReload(tab)
         }
         SlideNotice.show(
             this,
@@ -3010,7 +3710,7 @@ class MainActivity : Activity() {
                 if (tab != null) handleSmartBack(tab)
             },
             onForward = { tab?.session?.goForward() },
-            onReload = { if (tab != null && !tab.isHome) tab.session?.reload() else homeManager.refresh(forceRebuild = true) },
+            onReload = { if (tab != null && !tab.isHome) requestTabReload(tab) else homeManager.refresh(forceRebuild = true) },
             onToggleBookmark = {
                 if (tab != null && tab.url.startsWith("http")) {
                     val added = app.prefs.toggleBookmark(tab.title, tab.url)
@@ -3050,7 +3750,7 @@ class MainActivity : Activity() {
             onToggleDesktop = {
                 app.prefs.desktopMode = !app.prefs.desktopMode
                 app.tabManager.applySessionSettingsToActive()
-                tab?.session?.reload()
+                tab?.let { requestTabReload(it) }
                 SlideNotice.show(this, if (app.prefs.desktopMode) "Desktop user agent on" else "Mobile user agent restored", "desktop")
             },
             onToggleForceDark = {
@@ -3165,7 +3865,7 @@ class MainActivity : Activity() {
                         host = host,
                         onCompatToggled = { enabled ->
                             tab.session?.settings?.useTrackingProtection = !enabled
-                            tab.session?.reload()
+                            requestTabReload(tab)
                             updateChrome()
                         },
                         onOpenCookieManager = { openControlCenter(0) }
@@ -3175,7 +3875,7 @@ class MainActivity : Activity() {
             addItem("shield", if (isPaused) "Resume shield on $host" else "Pause shield on $host") {
                 app.prefs.setHostPaused(host, !isPaused)
                 app.shieldBridge.pushConfig()
-                tab?.session?.reload()
+                tab?.let { requestTabReload(it) }
                 homeManager.refresh(forceRebuild = true)
                 updateChrome()
                 SlideNotice.show(this, if (isPaused) "Shield resumed on $host" else "Shield paused on $host", "shield")
@@ -3302,7 +4002,7 @@ class MainActivity : Activity() {
                     when {
                         tab.isHome -> homeManager.refresh(forceRebuild = true)
                         tab.isLoading -> tab.session?.stop()
-                        else -> tab.session?.reload()
+                        else -> requestTabReload(tab)
                     }
                 }
                 "new_tab" -> {
@@ -3510,6 +4210,14 @@ class MainActivity : Activity() {
     }
 
     private fun handleBackNavigation() {
+        if (searchOverlayOpen) {
+            dismissSearchOverlay(restoreUrl = true)
+            return
+        }
+        if (::extensionUi.isInitialized && extensionUi.isSidebarOpen) {
+            extensionUi.closeExtensionSidebar()
+            return
+        }
         if (isVideoFullscreen) {
             app.tabManager.getActiveTab()?.session?.exitFullScreen()
             setVideoFullscreenUi(false)

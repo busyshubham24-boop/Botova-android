@@ -56,10 +56,13 @@ object BrowserUiLabels {
         isActive: Boolean,
         isPrivate: Boolean,
         isHibernated: Boolean,
-        isCrashed: Boolean = false
+        isCrashed: Boolean = false,
+        isWaitingForNetwork: Boolean = false
     ): String? = when {
         isPrivate && isCrashed -> "PRIVATE · CRASHED"
         isCrashed -> "CRASHED"
+        isPrivate && isWaitingForNetwork -> "PRIVATE · WAITING"
+        isWaitingForNetwork -> "WAITING FOR INTERNET"
         isPrivate && isActive -> "PRIVATE · ACTIVE"
         isPrivate -> "PRIVATE"
         isHibernated -> "SLEEPING"

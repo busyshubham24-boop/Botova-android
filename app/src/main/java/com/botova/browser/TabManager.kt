@@ -1,6 +1,10 @@
 package com.botova.browser
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.graphics.Bitmap
+import java.io.File
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
@@ -30,7 +34,18 @@ data class TabItem(
     var session: GeckoSession? = null,
     var awaitingGeckoOpen: Boolean = false,
     var openerTabId: String? = null,
-    var savedSessionState: GeckoSession.SessionState? = null
+    var savedSessionState: GeckoSession.SessionState? = null,
+    // Durable, non-private visual record of the last successfully rendered page.
+    var previewFileName: String? = null,
+    var pendingNavigationUrl: String? = null,
+    var pageStatus: String = TabPageStatus.IDLE.storageValue,
+    var hasRecordedPage: Boolean = false,
+    var previewUrl: String = "",
+    var previewTitle: String = "",
+    var snapshotGeneration: Long = 0L,
+    // Visual Search staging belongs to this tab and is never persisted.
+    var stagedVisualUploadFile: File? = null,
+    var stagedVisualUploadHost: String? = null
 ) {
     val isHome: Boolean get() = isHomePage
 }
@@ -55,8 +70,29 @@ object ColdStartLaunchPolicy {
 
 class TabManager(
     private val runtimeProvider: () -> GeckoRuntime,
-    private val prefs: PrefsManager
+    private val prefs: PrefsManager,
+    private val context: Context
 ) {
+    @Volatile
+    private var networkAvailable: Boolean = false
+
+    fun setNetworkAvailable(available: Boolean) {
+        networkAvailable = available
+    }
+
+    fun isNetworkAvailable(): Boolean {
+        if (!networkAvailable) return false
+        return try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val active = manager.activeNetwork ?: return false
+            val capabilities = manager.getNetworkCapabilities(active) ?: return false
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            false
+        }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     val tabs = mutableListOf<TabItem>()
     var activeTabId: String? = null
@@ -75,7 +111,14 @@ class TabManager(
                 url = it.url,
                 title = it.title,
                 isPrivate = it.isPrivate,
-                isHomePage = it.isHomePage
+                isHomePage = it.isHomePage,
+                isLoading = it.isLoading,
+                previewFileName = it.previewFileName,
+                pageStatus = it.pageStatus,
+                pendingNavigationUrl = it.pendingNavigationUrl,
+                hasRecordedPage = it.hasRecordedPage,
+                previewUrl = it.previewUrl,
+                previewTitle = it.previewTitle
             )
         }
         val (records, activeIdx) = SessionRestorePolicy.filterPersistableTabs(candidates, activeTabId)
@@ -94,15 +137,25 @@ class TabManager(
         val (rawSaved, rawActiveIdx) = prefs.getSavedSessionTabs()
         val (saved, savedActiveIdx) = SessionRestorePolicy.sanitizeRestoredTabs(rawSaved, rawActiveIdx)
         if (saved.isNotEmpty()) {
+            val online = isNetworkAvailable()
             saved.forEach { rec ->
                 val isHomeRec = SessionRestorePolicy.isHomeSentinel(rec.url)
                 tabs.add(
                     TabItem(
+                        id = rec.id,
                         url = if (isHomeRec) "" else rec.url,
                         title = if (isHomeRec) "New tab" else rec.title,
                         isPrivate = false,
                         isHomePage = isHomeRec,
-                        isHibernated = !isHomeRec
+                        isHibernated = !isHomeRec,
+                        previewFileName = rec.previewFileName,
+                        pendingNavigationUrl = rec.pendingNavigationUrl
+                            ?: if (!isHomeRec && !online) rec.url else null,
+                        pageStatus = if (!isHomeRec && !online && rec.pendingNavigationUrl.isNullOrBlank())
+                            TabPageStatus.WAITING_FOR_NETWORK.storageValue else rec.pageStatus,
+                        hasRecordedPage = rec.hasRecordedPage,
+                        previewUrl = rec.previewUrl,
+                        previewTitle = rec.previewTitle
                     )
                 )
             }
@@ -129,18 +182,26 @@ class TabManager(
             hibernateBackgroundTabs(exceptId = null)
         }
         val hasUrl = url.isNotBlank() && url != "about:blank"
+        val waitingForNetwork = SessionRestorePolicy.isPersistableUrl(url) && !isNetworkAvailable()
+        val shouldDefer = hasUrl && (deferSession || waitingForNetwork)
         val tab = TabItem(
             url = if (hasUrl) url else "",
             title = if (hasUrl) url else (if (isPrivate) "Private tab" else "New tab"),
             isPrivate = isPrivate,
             isHomePage = !hasUrl,
-            isLoading = hasUrl,
-            isHibernated = (!select && prefs.autoHibernateTabs) || (deferSession && hasUrl)
+            isLoading = hasUrl && !shouldDefer,
+            isHibernated = (!select && prefs.autoHibernateTabs) || shouldDefer,
+            pendingNavigationUrl = if (waitingForNetwork) url else null,
+            pageStatus = when {
+                waitingForNetwork -> TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                hasUrl -> TabPageStatus.LOADING.storageValue
+                else -> TabPageStatus.IDLE.storageValue
+            }
         )
         tabs.add(tab)
         if (select) {
             activeTabId = tab.id
-            if (hasUrl && !deferSession) {
+            if (hasUrl && !shouldDefer) {
                 ensureSession(tab, delegateBinder)
                 tab.session?.loadUri(url)
             }
@@ -161,6 +222,15 @@ class TabManager(
         activeTabId = target.id
         val wasHibernatedOrCrashed = target.isHibernated || target.isCrashed || target.session == null
         target.isCrashed = false
+        if (!isNetworkAvailable() && target.session == null && target.savedSessionState == null &&
+            !target.isHomePage && SessionRestorePolicy.isPersistableUrl(target.url)) {
+            if (target.pendingNavigationUrl.isNullOrBlank()) target.pendingNavigationUrl = target.url
+            target.isLoading = false
+            target.isHibernated = true
+            target.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            persistTabs()
+            return target
+        }
         if (deferSession) {
             if (!target.isHomePage && target.url.isNotBlank()) {
                 target.isLoading = true
@@ -171,9 +241,14 @@ class TabManager(
         }
         val hadSavedState = target.savedSessionState != null
         ensureSession(target, delegateBinder)
-        if (wasHibernatedOrCrashed && !hadSavedState && !target.awaitingGeckoOpen && !target.isHomePage && target.url.isNotBlank()) {
+        val restoreUrl = target.pendingNavigationUrl
+            ?: if (wasHibernatedOrCrashed && !hadSavedState && !target.awaitingGeckoOpen && !target.isHomePage) target.url else null
+        val requiresNetwork = restoreUrl?.let { SessionRestorePolicy.isPersistableUrl(it) } == true
+        if (!restoreUrl.isNullOrBlank() && (!requiresNetwork || isNetworkAvailable()) && !target.awaitingGeckoOpen) {
+            target.pendingNavigationUrl = null
             target.isLoading = true
-            target.session?.loadUri(target.url)
+            target.pageStatus = TabPageStatus.LOADING.storageValue
+            target.session?.loadUri(restoreUrl)
         }
         persistTabs()
         return target
@@ -208,8 +283,22 @@ class TabManager(
         val session = GeckoSession(settings)
         delegateBinder(tab, session)
         session.open(runtimeProvider())
-        tab.savedSessionState?.let { state ->
-            try { session.restoreState(state) } catch (_: Exception) {}
+        val savedState = tab.savedSessionState
+        if (savedState != null) {
+            val restored = try {
+                session.restoreState(savedState)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            // Never keep a failed state object as if it were restorable; the caller will
+            // use the preserved URL as the recovery target when connectivity permits.
+            tab.savedSessionState = null
+            if (!restored && !tab.isHomePage && SessionRestorePolicy.isPersistableUrl(tab.url)) {
+                tab.pendingNavigationUrl = tab.url
+                tab.isLoading = false
+                tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            }
         }
         tab.session = session
         tab.awaitingGeckoOpen = false
@@ -239,6 +328,11 @@ class TabManager(
                 } catch (_: Exception) {}
                 tab.session = null
                 tab.isHibernated = true
+                if (tab.isLoading && tab.url.isNotBlank()) {
+                    tab.pendingNavigationUrl = tab.url
+                    tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                    tab.isLoading = false
+                }
                 count++
             }
         }
@@ -286,6 +380,11 @@ class TabManager(
             removed.session = null
             removed.thumbnail?.recycle()
             removed.thumbnail = null
+            TabPreviewStore.delete(context, removed.id, removed.previewFileName)
+            removed.previewFileName = null
+            removed.stagedVisualUploadFile?.delete()
+            removed.stagedVisualUploadFile = null
+            removed.stagedVisualUploadHost = null
         }
         if (tabs.isEmpty()) {
             return createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
@@ -308,6 +407,11 @@ class TabManager(
             tab.session = null
             tab.thumbnail?.recycle()
             tab.thumbnail = null
+            TabPreviewStore.delete(context, tab.id, tab.previewFileName)
+            tab.previewFileName = null
+            tab.stagedVisualUploadFile?.delete()
+            tab.stagedVisualUploadFile = null
+            tab.stagedVisualUploadHost = null
         }
         tabs.clear()
         prefs.clearSavedSessionTabs()

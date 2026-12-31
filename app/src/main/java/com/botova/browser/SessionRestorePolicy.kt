@@ -1,5 +1,7 @@
 package com.botova.browser
 
+import java.util.UUID
+
 /**
  * Pure, unit-testable rules for session restoration and crash-loop protection.
  *
@@ -16,6 +18,19 @@ object SessionRestorePolicy {
     const val MAX_URL_LENGTH = 4096
     const val CRASH_LOOP_WINDOW_MS = 10_000L
     const val HOME_TAB_SENTINEL = "botova:home"
+
+    private val TAB_ID_PATTERN = Regex("[a-f0-9]{8}")
+    private val PREVIEW_FILE_PATTERN = Regex("tab_([a-f0-9]{8})_([0-9]{1,16})\\.jpg")
+
+    fun sanitizeTabId(value: String?): String =
+        value?.lowercase()?.takeIf { TAB_ID_PATTERN.matches(it) }
+            ?: UUID.randomUUID().toString().take(8)
+
+    fun sanitizePreviewFileName(value: String?, tabId: String): String? {
+        val candidate = value?.trim() ?: return null
+        val match = PREVIEW_FILE_PATTERN.matchEntire(candidate) ?: return null
+        return candidate.takeIf { match.groupValues[1] == tabId }
+    }
 
     fun isHomeSentinel(url: String?): Boolean =
         url?.trim()?.equals(HOME_TAB_SENTINEL, ignoreCase = true) == true
@@ -51,18 +66,35 @@ object SessionRestorePolicy {
         records.forEachIndexed { idx, rec ->
             if (valid.size >= MAX_SAVED_TABS) return@forEachIndexed
             val cleanUrl = rec.url.trim()
+            val tabId = sanitizeTabId(rec.id)
             if (isHomeSentinel(cleanUrl)) {
-                if (idx == requestedActiveIndex) {
-                    mappedActive = valid.size
-                }
-                valid.add(SavedTabRecord(HOME_TAB_SENTINEL, "New tab"))
+                if (idx == requestedActiveIndex) mappedActive = valid.size
+                valid.add(SavedTabRecord(HOME_TAB_SENTINEL, "New tab", id = tabId))
                 return@forEachIndexed
             }
             if (!isPersistableUrl(cleanUrl)) return@forEachIndexed
-            if (idx == requestedActiveIndex) {
-                mappedActive = valid.size
+            if (idx == requestedActiveIndex) mappedActive = valid.size
+            val wasInterrupted = rec.pageStatus == TabPageStatus.LOADING.storageValue
+            val pending = rec.pendingNavigationUrl?.trim()?.takeIf { isPersistableUrl(it) }
+                ?: if (wasInterrupted) cleanUrl else null
+            val restoredStatus = if (wasInterrupted || pending != null) {
+                TabPageStatus.WAITING_FOR_NETWORK
+            } else {
+                TabPageStatus.fromStorage(rec.pageStatus)
             }
-            valid.add(SavedTabRecord(cleanUrl, sanitizeTitle(rec.title, cleanUrl)))
+            valid.add(
+                SavedTabRecord(
+                    url = cleanUrl,
+                    title = sanitizeTitle(rec.title, cleanUrl),
+                    id = tabId,
+                    previewFileName = sanitizePreviewFileName(rec.previewFileName, tabId),
+                    pageStatus = restoredStatus.storageValue,
+                    pendingNavigationUrl = pending,
+                    hasRecordedPage = rec.hasRecordedPage,
+                    previewUrl = if (isPersistableUrl(rec.previewUrl)) rec.previewUrl else cleanUrl,
+                    previewTitle = sanitizeTitle(rec.previewTitle, cleanUrl)
+                )
+            )
         }
         if (valid.isEmpty()) return emptyList<SavedTabRecord>() to -1
         val finalActive = if (mappedActive in valid.indices) mappedActive else 0
@@ -81,12 +113,29 @@ object SessionRestorePolicy {
         tabs.forEach { tab ->
             if (tab.isPrivate) return@forEach
             if (tab.isHomePage) {
-                eligible.add(tab.id to SavedTabRecord(HOME_TAB_SENTINEL, "New tab"))
+                eligible.add(tab.id to SavedTabRecord(HOME_TAB_SENTINEL, "New tab", id = sanitizeTabId(tab.id)))
                 return@forEach
             }
             val cleanUrl = tab.url.trim()
             if (!isPersistableUrl(cleanUrl)) return@forEach
-            eligible.add(tab.id to SavedTabRecord(cleanUrl, sanitizeTitle(tab.title, cleanUrl)))
+            val tabId = sanitizeTabId(tab.id)
+            val pending = tab.pendingNavigationUrl?.takeIf { isPersistableUrl(it) }
+                ?: if (tab.isLoading) cleanUrl else null
+            val status = if (tab.isLoading || pending != null) TabPageStatus.WAITING_FOR_NETWORK
+                else TabPageStatus.fromStorage(tab.pageStatus)
+            eligible.add(
+                tab.id to SavedTabRecord(
+                    url = cleanUrl,
+                    title = sanitizeTitle(tab.title, cleanUrl),
+                    id = tabId,
+                    previewFileName = sanitizePreviewFileName(tab.previewFileName, tabId),
+                    pageStatus = status.storageValue,
+                    pendingNavigationUrl = pending,
+                    hasRecordedPage = tab.hasRecordedPage,
+                    previewUrl = tab.previewUrl,
+                    previewTitle = tab.previewTitle
+                )
+            )
         }
         if (eligible.isEmpty()) return emptyList<SavedTabRecord>() to 0
 
@@ -125,9 +174,30 @@ data class PersistableTabCandidate(
     val url: String,
     val title: String,
     val isPrivate: Boolean,
-    val isHomePage: Boolean
+    val isHomePage: Boolean,
+    val isLoading: Boolean = false,
+    val previewFileName: String? = null,
+    val pageStatus: String = TabPageStatus.IDLE.storageValue,
+    val pendingNavigationUrl: String? = null,
+    val hasRecordedPage: Boolean = false,
+    val previewUrl: String = "",
+    val previewTitle: String = ""
 )
 
+
+enum class TabPageStatus(val storageValue: String) {
+    IDLE("idle"),
+    LOADING("loading"),
+    LOADED("loaded"),
+    WAITING_FOR_NETWORK("waiting_for_network"),
+    ERROR("error"),
+    CRASHED("crashed");
+
+    companion object {
+        fun fromStorage(value: String?): TabPageStatus =
+            values().firstOrNull { it.storageValue == value } ?: IDLE
+    }
+}
 
 /**
  * Silent background cache maintenance policy (runs every 5th cold launch).

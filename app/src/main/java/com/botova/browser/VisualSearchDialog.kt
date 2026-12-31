@@ -34,6 +34,7 @@ import java.io.File
 class VisualSearchDialog(
     private val context: Context,
     private val app: BotovaApp,
+    private val selectedProvider: SearchProvider,
     private val onPickFromGallery: (onReady: (File, Bitmap) -> Unit) -> Unit,
     private val onCaptureFromCamera: (onReady: (File, Bitmap) -> Unit) -> Unit,
     private val onOpenPrivateSearch: (url: String, stagedImageFile: File?) -> Unit
@@ -229,12 +230,17 @@ class VisualSearchDialog(
         val providersGroup = UiKit.groupCard(context)
 
         data class VisualEngine(val name: String, val desc: String, val badge: String, val url: String)
-        val engines = listOf(
-            VisualEngine("TinEye", "No tracking, no profile building", "Recommended", "https://tineye.com/"),
-            VisualEngine("Bing Visual Search", "Object, landmark & product lookup", "Private tab", "https://www.bing.com/visualsearch"),
-            VisualEngine("Yandex Visual", "High-accuracy reverse image match", "Private tab", "https://yandex.com/images/"),
-            VisualEngine("Google Lens Web", "Visual & text recognition in isolated tab", "Isolated", "https://lens.google.com/upload")
-        )
+        val selectedVisualEngine = when (selectedProvider.id.lowercase()) {
+            "google" -> VisualEngine(selectedProvider.displayName, "Use your selected search engine", "Selected", "https://lens.google.com/upload")
+            "bing" -> VisualEngine(selectedProvider.displayName, "Use your selected search engine", "Selected", "https://www.bing.com/visualsearch")
+            else -> VisualEngine("TinEye", "Reverse-image upload fallback for ${selectedProvider.displayName}", "Fallback", "https://tineye.com/")
+        }
+        val engines = listOf(selectedVisualEngine) + listOf(
+            VisualEngine("TinEye", "Reverse image matching", "Alternative", "https://tineye.com/"),
+            VisualEngine("Bing Visual Search", "Object, landmark & product lookup", "Alternative", "https://www.bing.com/visualsearch"),
+            VisualEngine("Yandex Visual", "Visual matching", "Alternative", "https://yandex.com/images/"),
+            VisualEngine("Google Lens Web", "Visual & text recognition", "Alternative", "https://lens.google.com/upload")
+        ).filterNot { it.url == selectedVisualEngine.url }
 
         engines.forEachIndexed { idx, eng ->
             if (idx > 0) providersGroup.addView(UiKit.divider(context, 12))

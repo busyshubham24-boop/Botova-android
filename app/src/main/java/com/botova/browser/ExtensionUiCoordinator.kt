@@ -7,11 +7,13 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
 
 /**
  * First-class extension UI host:
@@ -36,6 +38,21 @@ class ExtensionUiCoordinator(
         setPadding(UiKit.dp(activity, 10), 0, UiKit.dp(activity, 10), UiKit.dp(activity, 3))
     }
 
+    val indicatorButton: FrameLayout = FrameLayout(activity).apply {
+        layoutParams = LinearLayout.LayoutParams(UiKit.dp(activity, 28), UiKit.dp(activity, 28))
+        background = UiKit.roundedBg(activity, Color.TRANSPARENT, 9)
+        alpha = 0.48f
+        contentDescription = "Extension status"
+        addView(UiKit.label(activity, "↓", 18f, UiKit.TEXT_SECONDARY, bold = true).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            layoutParams = FrameLayout.LayoutParams(UiKit.dp(activity, 22), UiKit.dp(activity, 24), Gravity.CENTER)
+        })
+        setOnClickListener { openExtensionSidebar() }
+    }
+
+    private var extensionSidebar: View? = null
+    val isSidebarOpen: Boolean get() = extensionSidebar != null
     private val actionDelegates = HashMap<String, WebExtension.ActionDelegate>()
     private val defaultBrowserActions = LinkedHashMap<String, WebExtension.Action>()
     private val sessionBrowserActions = LinkedHashMap<String, Pair<GeckoSession, WebExtension.Action>>()
@@ -159,77 +176,212 @@ class ExtensionUiCoordinator(
         sessionBrowserActions.forEach { (k, pair) -> if (pair.first === activeSession) keys.add(k) }
         pageActions.forEach { (k, pair) -> if (pair.first == null || pair.first === activeSession) keys.add(k) }
 
-        val showExtensions = app.prefs.activeUiThemeSpec().toolbar.showExtensions
-        val sig = buildString {
-            append(activeSession?.hashCode() ?: 0)
-            append('|').append(showExtensions)
-            keys.forEach { k ->
-                val action = resolveAction(k, activeSession)
-                append('|').append(k).append(':').append(action?.title).append(':')
-                    .append(action?.badgeText).append(':').append(action?.enabled)
-                    .append(':').append(System.identityHashCode(action?.icon))
-            }
+        val installed = app.installedExtensionsCache.values
+            .distinctBy { it.id.lowercase() }
+            .sortedBy { it.metaData.name ?: it.id }
+        val enabledCount = installed.count { it.metaData.enabled }
+        val signature = buildString {
+            append(activeSession?.hashCode() ?: 0).append('|').append(enabledCount)
+            installed.forEach { append('|').append(it.id).append(':').append(it.metaData.enabled) }
+            keys.forEach { append('|').append(it) }
         }
-        if (sig == lastSig) return
-        lastSig = sig
+        if (signature == lastSig) return
+        lastSig = signature
         actionStrip.removeAllViews()
-        if (keys.isEmpty() || !showExtensions) {
-            actionStrip.visibility = View.GONE
-            return
+        actionStrip.visibility = View.GONE
+        indicatorButton.visibility = if (installed.isEmpty()) View.GONE else View.VISIBLE
+        indicatorButton.alpha = if (installed.isEmpty()) 0.25f else 0.48f
+        indicatorButton.contentDescription = "Extensions: $enabledCount active of ${installed.size}"
+        if (extensionSidebar != null) openExtensionSidebar()
+    }
+
+    private fun openExtensionSidebar() {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val activeSession = activeSessionProvider()
+        extensionSidebar?.let { existing ->
+            (existing.parent as? android.view.ViewGroup)?.removeView(existing)
+            extensionSidebar = null
         }
-        val accent = app.prefs.accent.hex
-        keys.forEach { key ->
-            val action = resolveAction(key, activeSession) ?: return@forEach
-            val extId = key
-            val iconSize = UiKit.dp(activity, 22)
-            val icon = ImageView(activity).apply {
-                setImageDrawable(UiKit.iconDrawable("extensions", UiKit.TEXT_PRIMARY))
-                layoutParams = FrameLayout.LayoutParams(UiKit.dp(activity, 24), UiKit.dp(activity, 24), Gravity.CENTER)
+        val installed = app.installedExtensionsCache.values
+            .distinctBy { it.id.lowercase() }
+            .sortedBy { it.metaData.name ?: it.id }
+        val enabledCount = installed.count { it.metaData.enabled }
+        val scrim = FrameLayout(activity).apply {
+            setBackgroundColor(0x55000000)
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+            setOnClickListener { closeExtensionSidebar() }
+        }
+        val panelWidth = minOf(UiKit.dp(activity, 320), activity.resources.displayMetrics.widthPixels - UiKit.dp(activity, 28))
+        val panel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            background = UiKit.roundedBg(activity, UiKit.BG_SURFACE, 18, UiKit.BORDER_SUBTLE)
+            elevation = UiKit.dp(activity, 18).toFloat()
+            setPadding(UiKit.dp(activity, 16), UiKit.dp(activity, 14), UiKit.dp(activity, 16), UiKit.dp(activity, 12))
+            layoutParams = FrameLayout.LayoutParams(panelWidth, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END).apply {
+                topMargin = UiKit.dp(activity, 12)
+                bottomMargin = UiKit.dp(activity, 12)
+                marginEnd = UiKit.dp(activity, 8)
             }
-            try {
-                action.icon?.getBitmap(iconSize)?.accept({ bmp ->
-                    if (bmp != null) activity.runOnUiThread { icon.setImageBitmap(bmp) }
-                }, {})
-            } catch (_: Exception) {}
-            val frame = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(UiKit.dp(activity, 34), UiKit.dp(activity, 34)).apply {
-                    marginStart = UiKit.dp(activity, 2)
-                }
-                background = UiKit.roundedBg(activity, Color.TRANSPARENT, 9)
-                addView(icon)
-                contentDescription = action.title ?: app.installedExtensionsCache[extId]?.metaData?.name ?: "Extension action"
-                alpha = if (action.enabled == false) 0.35f else 1f
-                setOnClickListener {
-                    if (action.enabled == false) return@setOnClickListener
-                    AnimKit.animateTap(this) {
-                        try { action.click() } catch (_: Exception) {}
+        }
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        titleCol.addView(UiKit.label(activity, "Extensions", 16f, UiKit.TEXT_PRIMARY, bold = true))
+        titleCol.addView(UiKit.label(activity, "$enabledCount active · ${installed.size} installed", 11f, UiKit.TEXT_MUTED))
+        header.addView(titleCol)
+        header.addView(ImageView(activity).apply {
+            setImageDrawable(UiKit.iconDrawable("close", UiKit.TEXT_SECONDARY))
+            background = UiKit.roundedBg(activity, UiKit.BG_CARD, 9, UiKit.BORDER_SUBTLE)
+            setPadding(UiKit.dp(activity, 7), UiKit.dp(activity, 7), UiKit.dp(activity, 7), UiKit.dp(activity, 7))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(activity, 32), UiKit.dp(activity, 32))
+            contentDescription = "Close extensions"
+            setOnClickListener { closeExtensionSidebar() }
+        })
+        panel.addView(header)
+        panel.addView(UiKit.spacer(activity, 12))
+        val scroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+        val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        if (installed.isEmpty()) {
+            list.addView(UiKit.label(activity, "No extensions installed", 13f, UiKit.TEXT_SECONDARY))
+        }
+        installed.forEach { ext ->
+            val enabled = ext.metaData.enabled
+            val action = resolveAction(ext.id.lowercase(), activeSession)
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiKit.roundedBg(activity, UiKit.BG_CARD, 12, UiKit.BORDER_SUBTLE)
+                setPadding(UiKit.dp(activity, 11), UiKit.dp(activity, 10), UiKit.dp(activity, 10), UiKit.dp(activity, 10))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = UiKit.dp(activity, 7) }
+            }
+            val textCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                if (enabled && action?.enabled != false) {
+                    setOnClickListener {
+                        try { action?.click() } catch (_: Exception) {}
+                        closeExtensionSidebar()
                     }
                 }
-                setOnLongClickListener {
-                    val options = app.installedExtensionsCache[extId]?.metaData?.optionsPageUrl
-                    if (!options.isNullOrBlank()) {
-                        AnimKit.animateTap(this) { onOpenUrlInNewTab(options) }
-                        true
-                    } else false
-                }
             }
-            val badgeText = action.badgeText
-            if (!badgeText.isNullOrBlank()) {
-                val tv = UiKit.label(activity, badgeText.take(4), 8.5f, action.badgeTextColor ?: Color.WHITE, bold = true).apply {
-                    gravity = Gravity.CENTER
-                    background = UiKit.roundedBg(activity, action.badgeBackgroundColor ?: accent, 8)
-                    setPadding(UiKit.dp(activity, 3), 0, UiKit.dp(activity, 3), 0)
-                    layoutParams = FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        UiKit.dp(activity, 14),
-                        Gravity.TOP or Gravity.END
+            textCol.addView(UiKit.label(activity, ext.metaData.name?.takeIf { it.isNotBlank() } ?: ext.id, 13f, UiKit.TEXT_PRIMARY, bold = true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            textCol.addView(UiKit.label(activity, if (!enabled) "Disabled" else if (action != null) "Enabled · tap to run" else "Enabled", 10.5f, UiKit.TEXT_MUTED))
+            row.addView(textCol)
+
+            val optionsUrl = ext.metaData.optionsPageUrl
+            if (!optionsUrl.isNullOrBlank()) {
+                val optionsButton = ImageView(activity).apply {
+                    setImageDrawable(UiKit.iconDrawable("settings", UiKit.TEXT_SECONDARY))
+                    contentDescription = "Open ${ext.metaData.name ?: "extension"} options"
+                    background = UiKit.roundedBg(activity, Color.TRANSPARENT, 8)
+                    setPadding(UiKit.dp(activity, 6), UiKit.dp(activity, 6), UiKit.dp(activity, 6), UiKit.dp(activity, 6))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(activity, 32), UiKit.dp(activity, 32))
+                    setOnClickListener {
+                        closeExtensionSidebar()
+                        onOpenUrlInNewTab(optionsUrl)
+                    }
+                }
+                row.addView(optionsButton)
+            }
+
+            if (!ext.isBuiltIn) {
+                val toggle = android.widget.Switch(activity).apply {
+                    isChecked = enabled
+                    contentDescription = "Enable ${ext.metaData.name ?: ext.id}"
+                    isEnabled = true
+                }
+                val listener = android.widget.CompoundButton.OnCheckedChangeListener { button, checked ->
+                    button.isEnabled = false
+                    val controller = try { app.geckoRuntime.webExtensionController } catch (_: Exception) {
+                        button.setOnCheckedChangeListener(null)
+                        button.isChecked = enabled
+                        button.isEnabled = true
+                        return@OnCheckedChangeListener
+                    }
+                    val result = try {
+                        if (checked) controller.enable(ext, WebExtensionController.EnableSource.USER)
+                        else controller.disable(ext, WebExtensionController.EnableSource.USER)
+                    } catch (error: Exception) {
+                        null
+                    }
+                    if (result == null) {
+                        button.setOnCheckedChangeListener(null)
+                        button.isChecked = enabled
+                        button.isEnabled = true
+                        SlideNotice.show(activity, "Could not change extension state", "close", UiKit.COLOR_DANGER)
+                        return@OnCheckedChangeListener
+                    }
+                    result.accept(
+                        { updated ->
+                            activity.runOnUiThread {
+                                if (updated != null) app.installedExtensionsCache[updated.id.lowercase()] = updated
+                                app.extensionManager.notifyChanged()
+                                render()
+                            }
+                        },
+                        {
+                            activity.runOnUiThread {
+                                button.setOnCheckedChangeListener(null)
+                                button.isChecked = enabled
+                                button.isEnabled = true
+                                SlideNotice.show(activity, "Extension change failed", "close", UiKit.COLOR_DANGER)
+                            }
+                        }
                     )
                 }
-                frame.addView(tv)
+                toggle.setOnCheckedChangeListener(listener)
+                row.addView(toggle)
+            } else {
+                row.addView(UiKit.label(activity, if (enabled) "ON" else "OFF", 10f, if (enabled) UiKit.COLOR_SUCCESS else UiKit.TEXT_MUTED, bold = true).apply {
+                    background = UiKit.roundedBg(activity, if (enabled) app.prefs.accent.softHex else UiKit.BG_SURFACE, 7)
+                    setPadding(UiKit.dp(activity, 7), UiKit.dp(activity, 4), UiKit.dp(activity, 7), UiKit.dp(activity, 4))
+                })
             }
-            actionStrip.addView(frame)
+            list.addView(row)
         }
-        actionStrip.visibility = View.VISIBLE
+        scroll.addView(list)
+        panel.addView(scroll)
+        val footer = UiKit.label(activity, "Manage extensions in Settings", 11f, UiKit.TEXT_MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, UiKit.dp(activity, 12), 0, UiKit.dp(activity, 4))
+        }
+        panel.addView(footer)
+        scrim.addView(panel)
+        popupHost.addView(scrim)
+        popupHost.bringToFront()
+        extensionSidebar = scrim
+        AnimKit.animateDrawerEntry(panel, fromRight = true)
+    }
+
+    fun closeExtensionSidebar() {
+        val overlay = extensionSidebar ?: return
+        extensionSidebar = null
+        val panel = (overlay as? FrameLayout)?.getChildAt(0)
+        if (panel != null) {
+            val panelWidth = panel.width.takeIf { it > 0 } ?: panel.layoutParams?.width?.coerceAtLeast(0) ?: 0
+            AnimKit.animateDrawerExit(
+                panel,
+                toRight = true,
+                shiftDistancePx = (panelWidth + UiKit.dp(activity, 24)).toFloat()
+            ) {
+                try { (overlay.parent as? android.view.ViewGroup)?.removeView(overlay) } catch (_: Exception) {}
+            }
+        }
+        if (panel == null) {
+            try { (overlay.parent as? android.view.ViewGroup)?.removeView(overlay) } catch (_: Exception) {}
+        }
     }
 
     private fun resolveAction(key: String, activeSession: GeckoSession?): WebExtension.Action? {
