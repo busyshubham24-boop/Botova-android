@@ -36,8 +36,27 @@ class AdBlockSyncManager(
 ) {
     companion object {
         const val SYNC_INTERVAL_MS = 24L * 60L * 60L * 1000L // 24 hours (daily)
-        private const val MAX_DOMAINS_CAP = 35_000
+        private const val MAX_DOMAINS_CAP = 60_000
         private const val CACHE_FILE = "botova_adblock_domains.txt"
+
+        val REPO_EASYLIST = AdRepoSource(
+            id = "easylist",
+            name = "EasyList",
+            repoSlug = "easylist/easylist",
+            rawUrl = "https://easylist.to/easylist/easylist.txt"
+        )
+        val REPO_EASYPRIVACY = AdRepoSource(
+            id = "easyprivacy",
+            name = "EasyPrivacy",
+            repoSlug = "easylist/easyprivacy",
+            rawUrl = "https://easylist.to/easylist/easyprivacy.txt"
+        )
+        val REPO_OISD = AdRepoSource(
+            id = "oisd",
+            name = "OISD Big",
+            repoSlug = "sjhgvr/oisd",
+            rawUrl = "https://big.oisd.nl/"
+        )
 
         val REPO_ADAWAY = AdRepoSource(
             id = "adaway",
@@ -110,7 +129,7 @@ class AdBlockSyncManager(
         }
         if (!isSyncing.compareAndSet(false, true)) return
 
-        lastSummary = "Syncing GitHub ad lists..."
+        lastSummary = "Syncing EasyList, EasyPrivacy, OISD..."
         notifyListeners(null)
 
         executor.execute {
@@ -176,6 +195,9 @@ class AdBlockSyncManager(
 
     private fun getActiveSources(): List<AdRepoSource> {
         val list = mutableListOf<AdRepoSource>()
+        if (prefs.repoEasyListEnabled) list.add(REPO_EASYLIST)
+        if (prefs.repoEasyPrivacyEnabled) list.add(REPO_EASYPRIVACY)
+        if (prefs.repoOisdEnabled) list.add(REPO_OISD)
         if (prefs.repoAdAwayEnabled) list.add(REPO_ADAWAY)
         if (prefs.repoAnudeepEnabled) list.add(REPO_ANUDEEP)
         if (prefs.repoStevenBlackEnabled) list.add(REPO_STEVENBLACK)
@@ -301,11 +323,12 @@ object AdBlockHostParser {
             }
             val parts = withoutComment.split(Regex("\\s+")).filter { it.isNotEmpty() }
             if (parts.isEmpty()) return@forEach
-            val candidate = when {
+            val rawCandidate = when {
                 parts.size == 1 -> parts[0]
                 parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::1" || parts[0] == "::" -> parts[1]
                 else -> parts.last()
-            }.trimEnd('.')
+            }
+            val candidate = rawCandidate.substringBefore('^').substringBefore('/').substringBefore('$').trimEnd('.')
             if (candidate.length in 4..253 && candidate !in IGNORED_HOSTS && HOST_TOKEN_REGEX.matches(candidate)) {
                 set.add(candidate)
             }

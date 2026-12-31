@@ -46,7 +46,12 @@ class HomeSideTabController(
         host.visibility = View.VISIBLE
 
         val dm = context.resources.displayMetrics
-        val drawerW = (dm.widthPixels * 0.84f).toInt().coerceIn(UiKit.dp(context, 280), UiKit.dp(context, 360))
+        val sideSchema = app.prefs.activeUiThemeSpec().sideTab
+        val onRight = sideSchema.side == "right"
+        val style = sideSchema.style.ifBlank { "drawer" }
+        val widthPct = sideSchema.widthPercent.coerceIn(60, 95)
+        val drawerW = if (style == "full") dm.widthPixels else
+            (dm.widthPixels * (widthPct / 100f)).toInt().coerceIn(UiKit.dp(context, 220), dm.widthPixels)
         val accent = app.prefs.accent.hex
         val soft = app.prefs.accent.softHex
 
@@ -59,20 +64,31 @@ class HomeSideTabController(
             setOnClickListener { close() }
         }
 
+        val panelRadius = if (style == "full") 0 else if (style == "floating") 20 else 18
+        val panelMargins = when (style) {
+            "full" -> 0
+            "floating" -> UiKit.dp(context, 10)
+            else -> UiKit.dp(context, 8)
+        }
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = UiKit.roundedBg(context, UiKit.BG_SURFACE, 18, UiKit.BORDER_LIGHT)
-            elevation = UiKit.dp(context, 14).toFloat()
+            background = if (style == "full") {
+                android.graphics.drawable.ColorDrawable(UiKit.BG_SURFACE)
+            } else {
+                UiKit.roundedBg(context, if (style == "floating") UiKit.BG_GLASS else UiKit.BG_SURFACE, panelRadius, UiKit.BORDER_LIGHT)
+            }
+            elevation = if (style == "full") 0f else UiKit.dp(context, 14).toFloat()
             isClickable = true
             isFocusable = true
             layoutParams = FrameLayout.LayoutParams(
-                drawerW,
+                if (style == "full") FrameLayout.LayoutParams.MATCH_PARENT else drawerW,
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.START
+                if (onRight) Gravity.END else Gravity.START
             ).apply {
-                topMargin = UiKit.dp(context, 12)
-                bottomMargin = UiKit.dp(context, 12)
-                marginStart = UiKit.dp(context, 8)
+                val vertical = if (style == "full") 0 else UiKit.dp(context, 12)
+                topMargin = vertical
+                bottomMargin = vertical
+                if (!onRight) marginStart = panelMargins else marginEnd = panelMargins
             }
             setPadding(UiKit.dp(context, 14), UiKit.dp(context, 14), UiKit.dp(context, 14), UiKit.dp(context, 12))
         }
@@ -227,7 +243,7 @@ class HomeSideTabController(
 
         refreshContent()
 
-        panel.translationX = -drawerW.toFloat()
+        panel.translationX = if (onRight) drawerW.toFloat() else -drawerW.toFloat()
         panel.alpha = 0.7f
         panel.animate()
             .translationX(0f)
@@ -242,9 +258,10 @@ class HomeSideTabController(
         isOpen = false
         val panel = drawerPanel
         val w = (panel?.width ?: UiKit.dp(context, 300)).toFloat()
+        val onRight = app.prefs.activeUiThemeSpec().sideTab.side == "right"
         if (panel != null) {
             panel.animate()
-                .translationX(-w)
+                .translationX(if (onRight) w else -w)
                 .alpha(0f)
                 .setDuration(170L)
                 .withEndAction {

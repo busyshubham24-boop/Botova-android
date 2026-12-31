@@ -73,13 +73,81 @@ fn extract_domain(raw: &str) -> Option<String> {
     } else {
         return None;
     };
-
-    let host = candidate.trim_end_matches('.').to_ascii_lowercase();
+    // Accept plain domain rules such as `ads.example.com^` (EasyList / EasyPrivacy / OISD).
+    let cut = candidate.find(['^', '/', '$']).unwrap_or(candidate.len());
+    let host = candidate[..cut].trim_end_matches('.').to_ascii_lowercase();
     if is_valid_host(&host) {
         Some(host)
     } else {
         None
     }
+}
+
+/// Returns the built-in DoH resolver endpoint for a preset id (Mullvad, Quad9,
+/// Cloudflare, NextDNS), or an empty string for unknown/off presets.
+#[no_mangle]
+pub extern "C" fn botova_doh_preset_url(preset_ptr: *const c_char) -> *mut c_char {
+    if preset_ptr.is_null() {
+        return CString::new("").map_or(std::ptr::null_mut(), |c| c.into_raw());
+    }
+    let preset = unsafe { CStr::from_ptr(preset_ptr) }
+        .to_string_lossy()
+        .trim()
+        .to_ascii_lowercase();
+    let url = match preset.as_str() {
+        "mullvad" => "https://dns.mullvad.net/dns-query",
+        "quad9" => "https://dns.quad9.net/dns-query",
+        "cloudflare" => "https://cloudflare-dns.com/dns-query",
+        "nextdns" => "https://dns.nextdns.io/",
+        _ => "",
+    };
+    CString::new(url).map_or(std::ptr::null_mut(), |c| c.into_raw())
+}
+
+/// Validates a custom DoH endpoint: must be an https:// URL with a host, at most
+/// 512 characters, and free of whitespace/control characters.
+#[no_mangle]
+pub extern "C" fn botova_validate_doh_url(url_ptr: *const c_char) -> c_int {
+    if url_ptr.is_null() {
+        return 0;
+    }
+    let raw = unsafe { CStr::from_ptr(url_ptr) }.to_string_lossy();
+    let url = raw.trim();
+    let bytes = url.as_bytes();
+    if bytes.len() < 10 || bytes.len() > 512 {
+        return 0;
+    }
+    // Compare raw bytes so non-ASCII input can never slice inside a UTF-8 code point and panic.
+    if !bytes[..8].eq_ignore_ascii_case(b"https://") {
+        return 0;
+    }
+    if url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return 0;
+    }
+    let rest = &url[8..];
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..host_end];
+    if authority.is_empty() || authority.contains('@') {
+        return 0;
+    }
+    let host = if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(idx) if idx > 1 => &authority[..=idx],
+            _ => return 0,
+        }
+    } else {
+        match authority.find(':') {
+            Some(idx) => &authority[..idx],
+            None => authority,
+        }
+    };
+    if host.is_empty() || host.starts_with('.') || host.ends_with('.') {
+        return 0;
+    }
+    if !host.contains('.') && !host.starts_with('[') {
+        return 0;
+    }
+    1
 }
 
 #[no_mangle]
@@ -326,11 +394,55 @@ mod tests {
     }
 
     #[test]
+    fn filter_lists_parse_abp_hosts_and_domain_rules() {
+        let _g = TEST_LOCK.lock().unwrap();
+        botova_clear_domains();
+        let raw = cstr("[Adblock Plus 2.0]\n! comment\n||ads.easylist.example^$third-party\n||tracker.easyprivacy.example^\nads.oisd.example^\n0.0.0.0 hosts.oisd.example\n@@||allowed.example^\n##.banner\n/regex-ad/\n");
+        let mut count = 0;
+        let res = botova_load_hosts_text(raw.as_ptr(), 1000, &mut count);
+        botova_free_string(res);
+        assert_eq!(count, 4);
+        assert_eq!(botova_is_blocked_host(cstr("ads.easylist.example").as_ptr()), 1);
+        assert_eq!(botova_is_blocked_host(cstr("sub.ads.easylist.example").as_ptr()), 1);
+        assert_eq!(botova_is_blocked_host(cstr("tracker.easyprivacy.example").as_ptr()), 1);
+        assert_eq!(botova_is_blocked_host(cstr("ads.oisd.example").as_ptr()), 1);
+        assert_eq!(botova_is_blocked_host(cstr("hosts.oisd.example").as_ptr()), 1);
+        assert_eq!(botova_is_blocked_host(cstr("allowed.example").as_ptr()), 0);
+    }
+
+    #[test]
+    fn doh_presets_and_url_validation_are_safe() {
+        let expected = [
+            ("mullvad", "https://dns.mullvad.net/dns-query"),
+            ("quad9", "https://dns.quad9.net/dns-query"),
+            ("cloudflare", "https://cloudflare-dns.com/dns-query"),
+            ("nextdns", "https://dns.nextdns.io/"),
+            ("off", ""),
+        ];
+        for (id, want) in expected {
+            let ptr = botova_doh_preset_url(cstr(id).as_ptr());
+            let got = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+            botova_free_string(ptr);
+            assert_eq!(got, want);
+        }
+        assert_eq!(botova_validate_doh_url(cstr("https://dns.quad9.net/dns-query").as_ptr()), 1);
+        assert_eq!(botova_validate_doh_url(cstr("https://dns.nextdns.io/abc123").as_ptr()), 1);
+        assert_eq!(botova_validate_doh_url(cstr("http://dns.quad9.net/dns-query").as_ptr()), 0);
+        assert_eq!(botova_validate_doh_url(cstr("https://").as_ptr()), 0);
+        assert_eq!(botova_validate_doh_url(cstr("https://bad host/dns-query").as_ptr()), 0);
+        assert_eq!(botova_validate_doh_url(cstr("https://user@dns.example/dns-query").as_ptr()), 0);
+    }
+
+    #[test]
     fn null_pointers_are_safe() {
         let _g = TEST_LOCK.lock().unwrap();
         assert_eq!(botova_is_blocked_host(ptr::null()), 0);
         assert!(botova_load_hosts_text(ptr::null(), 100, ptr::null_mut()).is_null());
         assert!(botova_strip_url_params(ptr::null()).is_null());
+        assert_eq!(botova_validate_doh_url(ptr::null()), 0);
+        let empty = botova_doh_preset_url(ptr::null());
+        assert!(!empty.is_null());
+        botova_free_string(empty);
         botova_free_string(ptr::null_mut());
     }
 }

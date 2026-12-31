@@ -3,7 +3,7 @@ package com.botova.browser
 import org.json.JSONObject
 
 /**
- * Runtime UI Pack (v3 "UI packs").
+ * .botova-ui Runtime UI pack (schema v2).
  *
  * A UI pack is data only. It never contains code. The app loads it at runtime through
  * [UiKit.syncTheme] and renders every screen from it, so a user can replace the whole UI
@@ -11,14 +11,40 @@ import org.json.JSONObject
  *
  * Customizable fields:
  * - dark / light palettes (every color token)
- * - radiusScale (corner roundness multiplier)
- * - densityScale (spacing and control size multiplier)
- * - textScale (text size multiplier)
- * - toolbarPosition: "top" | "bottom" | "" (keep current)
- * - menuStyle: "compact" (4 buttons) | "classic" | ""
- * - settingsStyle: "compact" (4 buttons) | "classic" | ""
- * - showDescriptions: "on" | "off" | ""
+ * - radiusScale, densityScale, textScale
+ * - toolbarPosition: "top" | "bottom"
+ * - toolbar: placement (position), style ("full" | "floating"), slot order ("slots"),
+ *   forced overflow slots ("secondarySlots"), extension strip visibility
+ * - gestures: swipeLeft / swipeRight / swipeUp / swipeDown -> browser action
+ * - home: shortcuts grid columns (3..5) and widget order (clock, library, shortcuts)
+ * - sideTab: side ("left" | "right"), widthPercent (60..95), style ("drawer" | "floating" | "full")
+ * - menuStyle, settingsStyle, showDescriptions, pinDevTools
  */
+data class ToolbarSchema(
+    val position: String = "",
+    val style: String = "full",
+    val slots: List<String> = UiThemeSpec.DEFAULT_TOOLBAR_SLOTS,
+    val secondarySlots: List<String> = emptyList(),
+    val showExtensions: Boolean = true
+)
+
+data class GestureSchema(
+    val swipes: Map<String, String> = UiThemeSpec.DEFAULT_GESTURES
+) {
+    fun actionFor(directionKey: String): String = swipes[directionKey] ?: "none"
+}
+
+data class HomeLayoutSchema(
+    val columns: Int = 4,
+    val widgets: List<String> = UiThemeSpec.DEFAULT_HOME_WIDGETS
+)
+
+data class SideTabSchema(
+    val side: String = "left",
+    val widthPercent: Int = 84,
+    val style: String = "drawer"
+)
+
 data class UiThemeSpec(
     val id: String = ID_CLASSIC,
     val name: String = "Classic",
@@ -31,7 +57,11 @@ data class UiThemeSpec(
     val menuStyle: String = "",
     val settingsStyle: String = "",
     val showDescriptions: String = "",
-    val pinDevTools: String = ""
+    val pinDevTools: String = "",
+    val toolbar: ToolbarSchema = ToolbarSchema(),
+    val gestures: GestureSchema = GestureSchema(),
+    val home: HomeLayoutSchema = HomeLayoutSchema(),
+    val sideTab: SideTabSchema = SideTabSchema()
 ) {
     /** Resolve a palette token to an ARGB color for the active theme (dark or light). */
     fun color(token: String, useLight: Boolean): Int {
@@ -61,6 +91,30 @@ data class UiThemeSpec(
         o.put("settingsStyle", settingsStyle)
         o.put("showDescriptions", showDescriptions)
         o.put("pinDevTools", pinDevTools)
+
+        val toolbarJson = JSONObject()
+        toolbarJson.put("position", toolbar.position.ifBlank { toolbarPosition })
+        toolbarJson.put("style", toolbar.style.ifBlank { "full" })
+        toolbarJson.put("slots", org.json.JSONArray(toolbar.slots.ifEmpty { DEFAULT_TOOLBAR_SLOTS }))
+        toolbarJson.put("secondarySlots", org.json.JSONArray(toolbar.secondarySlots))
+        toolbarJson.put("showExtensions", toolbar.showExtensions)
+        o.put("toolbar", toolbarJson)
+
+        val gesturesJson = JSONObject()
+        GESTURE_KEYS.forEach { key -> gesturesJson.put(key, gestures.actionFor(key)) }
+        o.put("gestures", gesturesJson)
+
+        val homeJson = JSONObject()
+        homeJson.put("columns", home.columns)
+        homeJson.put("widgets", org.json.JSONArray(home.widgets.ifEmpty { DEFAULT_HOME_WIDGETS }))
+        o.put("home", homeJson)
+
+        val sideJson = JSONObject()
+        sideJson.put("side", sideTab.side)
+        sideJson.put("widthPercent", sideTab.widthPercent)
+        sideJson.put("style", sideTab.style)
+        o.put("sideTab", sideJson)
+
         o.put("dark", paletteToJson(if (dark.isEmpty()) DEFAULT_DARK else dark))
         o.put("light", paletteToJson(if (light.isEmpty()) DEFAULT_LIGHT else light))
         return o
@@ -69,12 +123,35 @@ data class UiThemeSpec(
     fun toJsonString(pretty: Boolean = true): String = if (pretty) toJson().toString(2) else toJson().toString()
 
     companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
+        const val FILE_EXTENSION = ".botova-ui"
         const val ID_CLASSIC = "classic"
         const val ID_DEVELOPER = "developer"
         const val ID_SECURITY = ID_DEVELOPER
         const val ID_MINIMAL = "minimal"
         const val ID_CUSTOM = "custom"
+        const val ID_SAFE = "safe"
+
+        val OPTIONAL_TOOLBAR_SLOTS = listOf("back", "reload", "home", "bookmark", "devtools", "new_tab")
+        val REQUIRED_TOOLBAR_SLOTS = listOf("address", "tab_count", "menu")
+        val DEFAULT_TOOLBAR_SLOTS = listOf(
+            "back", "address", "reload", "home", "bookmark", "devtools", "new_tab", "tab_count", "menu"
+        )
+        val TOOLBAR_SLOT_IDS = OPTIONAL_TOOLBAR_SLOTS + REQUIRED_TOOLBAR_SLOTS
+
+        val GESTURE_KEYS = listOf("swipeLeft", "swipeRight", "swipeUp", "swipeDown")
+        val GESTURE_ACTIONS = listOf(
+            "none", "back", "forward", "reload", "new_tab", "tabs", "home", "toggle_toolbar", "side_tab", "menu"
+        )
+        val DEFAULT_GESTURES: Map<String, String> = linkedMapOf(
+            "swipeLeft" to "none",
+            "swipeRight" to "none",
+            "swipeUp" to "none",
+            "swipeDown" to "none"
+        )
+
+        val HOME_WIDGET_IDS = listOf("clock", "library", "shortcuts")
+        val DEFAULT_HOME_WIDGETS = listOf("clock", "library", "shortcuts")
 
         val TOKENS = listOf(
             "base", "bar", "pill", "surface", "surfaceTranslucent", "card", "glass",
@@ -182,7 +259,8 @@ data class UiThemeSpec(
             menuStyle = "classic",
             settingsStyle = "classic",
             showDescriptions = "on",
-            pinDevTools = "off"
+            pinDevTools = "off",
+            toolbar = ToolbarSchema(position = "bottom", style = "full")
         )
 
         val DEVELOPER = UiThemeSpec(
@@ -224,7 +302,8 @@ data class UiThemeSpec(
             menuStyle = "compact",
             settingsStyle = "compact",
             showDescriptions = "off",
-            pinDevTools = "on"
+            pinDevTools = "on",
+            toolbar = ToolbarSchema(position = "bottom", style = "full")
         )
 
         /** Old name kept as an alias so saved settings never break. */
@@ -267,14 +346,46 @@ data class UiThemeSpec(
             menuStyle = "compact",
             settingsStyle = "compact",
             showDescriptions = "off",
-            pinDevTools = "off"
+            pinDevTools = "off",
+            toolbar = ToolbarSchema(position = "bottom", style = "full")
+        )
+
+        /**
+         * Hard-coded recovery layout. It uses only compile-time defaults so even a corrupted
+         * saved custom pack can never lock the user out of the browser chrome.
+         */
+        val SAFE_MODE = UiThemeSpec(
+            id = ID_SAFE,
+            name = "Safe Mode",
+            radiusScale = 1f,
+            densityScale = 1f,
+            textScale = 1f,
+            toolbarPosition = "bottom",
+            menuStyle = "compact",
+            settingsStyle = "compact",
+            showDescriptions = "on",
+            pinDevTools = "off",
+            toolbar = ToolbarSchema(
+                position = "bottom",
+                style = "full",
+                slots = DEFAULT_TOOLBAR_SLOTS,
+                secondarySlots = emptyList(),
+                showExtensions = true
+            ),
+            gestures = GestureSchema(),
+            home = HomeLayoutSchema(columns = 4, widgets = DEFAULT_HOME_WIDGETS),
+            sideTab = SideTabSchema(side = "left", widthPercent = 84, style = "drawer")
         )
 
         val BUILTINS: List<UiThemeSpec> = listOf(CLASSIC, DEVELOPER, MINIMAL)
 
         fun builtin(id: String?): UiThemeSpec? = BUILTINS.firstOrNull { it.id == id }
 
-        /** Parse a UI pack from JSON text. Returns null when the JSON is invalid. */
+        /**
+         * Parse a UI pack from JSON text. Returns null when the JSON is invalid.
+         * Parsing is lenient (clamps ranges, fills safe defaults). Use [LayoutSchema.validate]
+         * for strict validation before applying user-supplied layouts.
+         */
         fun fromJson(raw: String?): UiThemeSpec? {
             if (raw.isNullOrBlank()) return null
             val cleaned = raw.trim()
@@ -294,6 +405,48 @@ data class UiThemeSpec(
                 if (v.isNaN() || v.isInfinite()) return 1f
                 return v.toFloat().coerceIn(0.5f, 2.5f)
             }
+
+            val topLevelPosition = choiceOf(obj.optString("toolbarPosition", ""), setOf("top", "bottom"))
+            val toolbarObj = obj.optJSONObject("toolbar")
+            val nestedPosition = choiceOf(toolbarObj?.optString("position", "") ?: "", setOf("top", "bottom"))
+            val resolvedPosition = nestedPosition.ifBlank { topLevelPosition }
+
+            val rawSlots = readStringList(toolbarObj, "slots")
+            val slots = if (rawSlots == null) DEFAULT_TOOLBAR_SLOTS else sanitizeSlots(rawSlots)
+            val rawSecondary = readStringList(toolbarObj, "secondarySlots") ?: emptyList()
+            val secondary = rawSecondary
+                .map { it.trim().lowercase() }
+                .filter { it in OPTIONAL_TOOLBAR_SLOTS && it in slots }
+                .distinct()
+            val barStyle = choiceOf(toolbarObj?.optString("style", "") ?: "", setOf("full", "floating"))
+                .ifBlank { "full" }
+            val showExtensions = if (toolbarObj != null && toolbarObj.has("showExtensions")) {
+                toolbarObj.optBoolean("showExtensions", true)
+            } else true
+
+            val gesturesObj = obj.optJSONObject("gestures")
+            val swipes = LinkedHashMap<String, String>()
+            GESTURE_KEYS.forEach { key ->
+                val action = choiceOf(gesturesObj?.optString(key, "none") ?: "none", GESTURE_ACTIONS.toSet())
+                swipes[key] = action.ifBlank { "none" }
+            }
+
+            val homeObj = obj.optJSONObject("home")
+            val rawColumns = if (homeObj != null && homeObj.has("columns")) homeObj.optInt("columns", 4) else 4
+            val columns = if (rawColumns in 3..5) rawColumns else if (rawColumns in 1..10) rawColumns.coerceIn(3, 5) else 4
+            val rawWidgets = readStringList(homeObj, "widgets")
+            val widgets = if (rawWidgets == null) DEFAULT_HOME_WIDGETS else {
+                val filtered = rawWidgets.map { it.trim().lowercase() }.filter { it in HOME_WIDGET_IDS }.distinct()
+                filtered.ifEmpty { DEFAULT_HOME_WIDGETS }
+            }
+
+            val sideObj = obj.optJSONObject("sideTab")
+            val side = choiceOf(sideObj?.optString("side", "") ?: "", setOf("left", "right")).ifBlank { "left" }
+            val rawWidth = if (sideObj != null && sideObj.has("widthPercent")) sideObj.optInt("widthPercent", 84) else 84
+            val widthPercent = if (rawWidth in 60..95) rawWidth else if (rawWidth in 1..100) rawWidth.coerceIn(60, 95) else 84
+            val sideStyle = choiceOf(sideObj?.optString("style", "") ?: "", setOf("drawer", "floating", "full"))
+                .ifBlank { "drawer" }
+
             return UiThemeSpec(
                 id = ID_CUSTOM,
                 name = obj.optString("name", "Custom pack").trim().take(40).ifBlank { "Custom pack" },
@@ -302,12 +455,46 @@ data class UiThemeSpec(
                 radiusScale = scaleOf("radiusScale"),
                 densityScale = scaleOf("densityScale"),
                 textScale = scaleOf("textScale"),
-                toolbarPosition = choiceOf(obj.optString("toolbarPosition", ""), setOf("top", "bottom")),
+                toolbarPosition = resolvedPosition,
                 menuStyle = choiceOf(obj.optString("menuStyle", ""), setOf("compact", "classic")),
                 settingsStyle = choiceOf(obj.optString("settingsStyle", ""), setOf("compact", "classic")),
                 showDescriptions = choiceOf(obj.optString("showDescriptions", ""), setOf("on", "off")),
-                pinDevTools = choiceOf(obj.optString("pinDevTools", ""), setOf("on", "off"))
+                pinDevTools = choiceOf(obj.optString("pinDevTools", ""), setOf("on", "off")),
+                toolbar = ToolbarSchema(
+                    position = resolvedPosition,
+                    style = barStyle,
+                    slots = slots,
+                    secondarySlots = secondary,
+                    showExtensions = showExtensions
+                ),
+                gestures = GestureSchema(swipes),
+                home = HomeLayoutSchema(columns = columns, widgets = widgets),
+                sideTab = SideTabSchema(side = side, widthPercent = widthPercent, style = sideStyle)
             )
+        }
+
+        /** Keep valid unique slots and always guarantee the address pill, tab count and menu. */
+        fun sanitizeSlots(raw: List<String>): List<String> {
+            val out = raw.map { it.trim().lowercase() }
+                .filter { it in TOOLBAR_SLOT_IDS }
+                .distinct()
+                .toMutableList()
+            if ("address" !in out) out.add(0, "address")
+            if ("tab_count" !in out) out.add(out.indexOf("address") + 1, "tab_count")
+            if ("menu" !in out) out.add("menu")
+            if (out.isEmpty()) return DEFAULT_TOOLBAR_SLOTS
+            return out
+        }
+
+        private fun readStringList(obj: JSONObject?, key: String): List<String>? {
+            if (obj == null || !obj.has(key)) return null
+            val arr = obj.optJSONArray(key) ?: return emptyList()
+            val out = ArrayList<String>()
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i, "").trim()
+                if (v.isNotEmpty()) out.add(v)
+            }
+            return out
         }
 
         /** Pure Kotlin color parser returning null on invalid input (avoids -1 == #FFFFFFFF collision). */
