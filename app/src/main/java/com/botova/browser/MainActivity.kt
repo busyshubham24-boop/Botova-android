@@ -186,7 +186,7 @@ class MainActivity : Activity() {
             app = app,
             onClose = { updateChrome() },
             onSettingChanged = {
-                app.tabManager.getActiveTab()?.session?.reload()
+                app.tabManager.getActiveTab()?.let { requestTabReload(it) }
                 updateChrome()
             },
             getCurrentHost = { extractHost(app.tabManager.getActiveTab()?.url ?: "") }
@@ -966,7 +966,7 @@ class MainActivity : Activity() {
             onPullToRefresh = {
                 val tab = app.tabManager.getActiveTab()
                 if (tab != null && !tab.isHome && lastScrollY <= 0) {
-                    if (tab.isLoading) tab.session?.stop() else tab.session?.reload()
+                    if (tab.isLoading) tab.session?.stop() else requestTabReload(tab)
                     true
                 } else false
             }
@@ -1469,7 +1469,7 @@ class MainActivity : Activity() {
                 when {
                     tab.isHome -> homeManager.refresh(forceRebuild = true)
                     tab.isLoading -> tab.session?.stop()
-                    else -> tab.session?.reload()
+                    else -> requestTabReload(tab)
                 }
             },
             onLongRemove = {
@@ -3179,8 +3179,17 @@ class MainActivity : Activity() {
                     try {
                         fresh.setActive(true)
                         if (!tab.isHome && tab.url.isNotBlank()) {
-                            tab.isLoading = true
-                            fresh.loadUri(tab.url)
+                            if (SessionRestorePolicy.isPersistableUrl(tab.url) && !isInternetAvailable()) {
+                                app.tabManager.setNetworkAvailable(false)
+                                tab.pendingNavigationUrl = tab.url
+                                tab.isLoading = false
+                                tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                            } else {
+                                tab.pendingNavigationUrl = null
+                                tab.isLoading = true
+                                tab.pageStatus = TabPageStatus.LOADING.storageValue
+                                fresh.loadUri(tab.url)
+                            }
                         }
                     } catch (_: Exception) {}
                 }
@@ -3391,6 +3400,59 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Reload only when the destination can be reached. An offline refresh becomes a
+     * pending navigation, keeping the last recorded page visible until connectivity
+     * is validated again.
+     */
+    private fun requestTabReload(tab: TabItem) {
+        if (tab.isHome || tab.url.isBlank()) return
+        val requiresNetwork = SessionRestorePolicy.isPersistableUrl(tab.url)
+        val online = isInternetAvailable()
+        app.tabManager.setNetworkAvailable(online)
+
+        if (requiresNetwork && !online) {
+            tab.pendingNavigationUrl = tab.url
+            tab.isLoading = false
+            tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            try { tab.session?.setActive(false) } catch (_: Exception) {}
+            app.tabManager.persistTabs()
+            updateChrome()
+            return
+        }
+
+        val session = tab.session
+        if (session == null || !session.isOpen) {
+            if (requiresNetwork) tab.pendingNavigationUrl = tab.url
+            tab.isLoading = true
+            tab.pageStatus = TabPageStatus.LOADING.storageValue
+            if (tab.id == app.tabManager.activeTabId) {
+                attachActiveTab(forceResume = true, animateKind = "none")
+            }
+            app.tabManager.persistTabs()
+            updateChrome()
+            return
+        }
+
+        tab.pendingNavigationUrl = null
+        tab.isLoading = true
+        tab.pageStatus = TabPageStatus.LOADING.storageValue
+        try {
+            session.reload()
+        } catch (_: Exception) {
+            if (requiresNetwork) {
+                tab.pendingNavigationUrl = tab.url
+                tab.isLoading = false
+                tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            } else {
+                tab.isLoading = false
+                tab.pageStatus = TabPageStatus.ERROR.storageValue
+            }
+        }
+        app.tabManager.persistTabs()
+        updateChrome()
+    }
+
     private fun navigateInput(rawInput: String) {
         hideAddressBarSuggestions()
         val action = AddressInputClassifier.classify(rawInput)
@@ -3579,9 +3641,9 @@ class MainActivity : Activity() {
                 val cleanUrl = NsfwFilter.stripSafeSearch(curUrl)
                 if (cleanUrl != curUrl) {
                     tab.url = cleanUrl
-                    tab.session?.loadUri(cleanUrl)
+                    requestTabReload(tab)
                 } else {
-                    tab.session?.reload()
+                    requestTabReload(tab)
                 }
             }
         }
@@ -3597,7 +3659,7 @@ class MainActivity : Activity() {
         app.shieldBridge.pushConfig()
         val tab = app.tabManager.getActiveTab()
         if (tab != null && !tab.isHome) {
-            tab.session?.reload()
+            requestTabReload(tab)
         }
         SlideNotice.show(
             this,
@@ -3616,7 +3678,7 @@ class MainActivity : Activity() {
                 if (tab != null) handleSmartBack(tab)
             },
             onForward = { tab?.session?.goForward() },
-            onReload = { if (tab != null && !tab.isHome) tab.session?.reload() else homeManager.refresh(forceRebuild = true) },
+            onReload = { if (tab != null && !tab.isHome) requestTabReload(tab) else homeManager.refresh(forceRebuild = true) },
             onToggleBookmark = {
                 if (tab != null && tab.url.startsWith("http")) {
                     val added = app.prefs.toggleBookmark(tab.title, tab.url)
@@ -3656,7 +3718,7 @@ class MainActivity : Activity() {
             onToggleDesktop = {
                 app.prefs.desktopMode = !app.prefs.desktopMode
                 app.tabManager.applySessionSettingsToActive()
-                tab?.session?.reload()
+                tab?.let { requestTabReload(it) }
                 SlideNotice.show(this, if (app.prefs.desktopMode) "Desktop user agent on" else "Mobile user agent restored", "desktop")
             },
             onToggleForceDark = {
@@ -3771,7 +3833,7 @@ class MainActivity : Activity() {
                         host = host,
                         onCompatToggled = { enabled ->
                             tab.session?.settings?.useTrackingProtection = !enabled
-                            tab.session?.reload()
+                            requestTabReload(tab)
                             updateChrome()
                         },
                         onOpenCookieManager = { openControlCenter(0) }
@@ -3781,7 +3843,7 @@ class MainActivity : Activity() {
             addItem("shield", if (isPaused) "Resume shield on $host" else "Pause shield on $host") {
                 app.prefs.setHostPaused(host, !isPaused)
                 app.shieldBridge.pushConfig()
-                tab?.session?.reload()
+                tab?.let { requestTabReload(it) }
                 homeManager.refresh(forceRebuild = true)
                 updateChrome()
                 SlideNotice.show(this, if (isPaused) "Shield resumed on $host" else "Shield paused on $host", "shield")
@@ -3908,7 +3970,7 @@ class MainActivity : Activity() {
                     when {
                         tab.isHome -> homeManager.refresh(forceRebuild = true)
                         tab.isLoading -> tab.session?.stop()
-                        else -> tab.session?.reload()
+                        else -> requestTabReload(tab)
                     }
                 }
                 "new_tab" -> {
