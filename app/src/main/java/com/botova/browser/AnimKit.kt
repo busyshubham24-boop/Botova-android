@@ -69,7 +69,8 @@ object AnimKit {
         if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val state = blurStates[view] ?: return
         val now = SystemClock.uptimeMillis()
-        val dt = (now - state.time).coerceIn(1L, 48L).toFloat()
+        if (now <= state.time) return
+        val dt = (now - state.time).coerceIn(4L, 48L).toFloat()
         val dx = (view.translationX - state.x) + (view.scaleX - state.sx) * view.width * 0.35f
         val dy = (view.translationY - state.y) + (view.scaleY - state.sy) * view.height * 0.35f
         state.x = view.translationX; state.y = view.translationY; state.sx = view.scaleX; state.sy = view.scaleY; state.time = now
@@ -85,11 +86,24 @@ object AnimKit {
         } catch (_: Exception) { clearMotionBlur(view) }
     }
 
-    private fun attachMotionBlur(view: View, animator: Animator) {
-        when (animator) {
-            is ValueAnimator -> animator.addUpdateListener { updateMotionBlur(view) }
-            is AnimatorSet -> animator.childAnimations?.forEach { attachMotionBlur(view, it) }
+    /** Attach exactly one spatial sampler per transition to avoid duplicate samples per frame. */
+    private fun attachMotionBlur(view: View, animator: Animator): Boolean {
+        if (animator is ObjectAnimator) {
+            val property = animator.propertyName
+            if (property == View.TRANSLATION_X || property == View.TRANSLATION_Y ||
+                property == View.SCALE_X || property == View.SCALE_Y) {
+                animator.addUpdateListener { updateMotionBlur(view) }
+                return true
+            }
+        } else if (animator is ValueAnimator) {
+            animator.addUpdateListener { updateMotionBlur(view) }
+            return true
+        } else if (animator is AnimatorSet) {
+            for (child in animator.childAnimations.orEmpty()) {
+                if (attachMotionBlur(view, child)) return true
+            }
         }
+        return false
     }
 
     private fun startManagedTransition(view: View, animator: Animator, onEnd: () -> Unit = {}) {
