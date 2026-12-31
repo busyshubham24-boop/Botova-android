@@ -2228,8 +2228,8 @@ class MainActivity : Activity() {
                                         if (stillCurrent) {
                                             val previous = tab.previewFileName
                                             tab.previewFileName = fileName
-                                            if (previous != fileName) TabPreviewStore.delete(this@MainActivity, tab.id, previous)
                                             app.tabManager.persistTabs()
+                                            if (previous != fileName) TabPreviewStore.delete(this@MainActivity, tab.id, previous)
                                             if (tab.id == app.tabManager.activeTabId && recordedPreviewOverlay.visibility == View.VISIBLE) {
                                                 renderRecordedPagePreview(tab)
                                             }
