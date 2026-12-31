@@ -1,6 +1,8 @@
 package com.botova.browser
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.graphics.Bitmap
 import java.io.File
 import android.os.Debug
@@ -78,7 +80,19 @@ class TabManager(
         networkAvailable = available
     }
 
-    fun isNetworkAvailable(): Boolean = networkAvailable
+    fun isNetworkAvailable(): Boolean {
+        if (!networkAvailable) return false
+        return try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val active = manager.activeNetwork ?: return false
+            val capabilities = manager.getNetworkCapabilities(active) ?: return false
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            false
+        }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     val tabs = mutableListOf<TabItem>()
     var activeTabId: String? = null
@@ -166,7 +180,7 @@ class TabManager(
             hibernateBackgroundTabs(exceptId = null)
         }
         val hasUrl = url.isNotBlank() && url != "about:blank"
-        val waitingForNetwork = SessionRestorePolicy.isPersistableUrl(url) && !networkAvailable
+        val waitingForNetwork = SessionRestorePolicy.isPersistableUrl(url) && !isNetworkAvailable()
         val shouldDefer = hasUrl && (deferSession || waitingForNetwork)
         val tab = TabItem(
             url = if (hasUrl) url else "",
@@ -206,7 +220,7 @@ class TabManager(
         activeTabId = target.id
         val wasHibernatedOrCrashed = target.isHibernated || target.isCrashed || target.session == null
         target.isCrashed = false
-        if (!networkAvailable && target.session == null && target.savedSessionState == null &&
+        if (!isNetworkAvailable() && target.session == null && target.savedSessionState == null &&
             !target.isHomePage && SessionRestorePolicy.isPersistableUrl(target.url)) {
             if (target.pendingNavigationUrl.isNullOrBlank()) target.pendingNavigationUrl = target.url
             target.isLoading = false
@@ -228,7 +242,7 @@ class TabManager(
         val restoreUrl = target.pendingNavigationUrl
             ?: if (wasHibernatedOrCrashed && !hadSavedState && !target.awaitingGeckoOpen && !target.isHomePage) target.url else null
         val requiresNetwork = restoreUrl?.let { SessionRestorePolicy.isPersistableUrl(it) } == true
-        if (!restoreUrl.isNullOrBlank() && (!requiresNetwork || networkAvailable) && !target.awaitingGeckoOpen) {
+        if (!restoreUrl.isNullOrBlank() && (!requiresNetwork || isNetworkAvailable()) && !target.awaitingGeckoOpen) {
             target.pendingNavigationUrl = null
             target.isLoading = true
             target.pageStatus = TabPageStatus.LOADING.storageValue
