@@ -58,6 +58,8 @@ import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
 
@@ -208,6 +210,12 @@ class MainActivity : Activity() {
     private var pendingFilePromptObj: GeckoSession.PromptDelegate.FilePrompt? = null
     private var pendingAndroidPermCallback: GeckoSession.PermissionDelegate.Callback? = null
     private var lastChromeIconKey: String = ""
+    // A single worker keeps pixel scaling/JPEG encoding away from Gecko's UI callbacks.
+    // Only one capture may be queued or processed at a time, avoiding bitmap pile-ups.
+    private val thumbnailWorkInFlight = AtomicBoolean(false)
+    private val thumbnailExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "botova-thumbnail").apply { isDaemon = true }
+    }
 
     @Suppress("DEPRECATION")
     private var backInvokedCallback: Any? = null
@@ -471,6 +479,7 @@ class MainActivity : Activity() {
         app.shieldBridge.onRulesSyncedToEngine = null
         if (::extensionUi.isInitialized) extensionUi.hidePopup()
         searchSuggestionClient.shutdown()
+        thumbnailExecutor.shutdownNow()
         homeManager.destroy()
         _settingsController?.destroy()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2257,6 +2266,12 @@ class MainActivity : Activity() {
             onDone?.invoke()
             return
         }
+        // Throttle captures rather than queueing full-resolution page bitmaps under rapid tab taps.
+        if (!thumbnailWorkInFlight.compareAndSet(false, true)) {
+            onDone?.invoke()
+            return
+        }
+
         val requestedTabId = tab.id
         val requestedUrl = tab.url
         val requestedSession = tab.session
@@ -2271,70 +2286,107 @@ class MainActivity : Activity() {
         if (onDone != null) {
             geckoView.postDelayed({ finish() }, 280L)
         }
+
+        fun releaseCapture() {
+            thumbnailWorkInFlight.set(false)
+            runOnUiThread { finish() }
+        }
+
         try {
-            geckoView.capturePixels().accept(
+            gv.capturePixels().accept(
                 { bmp ->
                     val captureStillBelongsToTab = tab.id == requestedTabId &&
                         app.tabManager.activeTabId == requestedTabId &&
                         tab.url == requestedUrl &&
                         tab.session === requestedSession &&
                         gv.session === requestedSession
-                    if (!captureStillBelongsToTab) {
+                    if (!captureStillBelongsToTab || bmp == null || bmp.isRecycled ||
+                        bmp.width <= 0 || bmp.height <= 0) {
                         if (bmp != null && !bmp.isRecycled) bmp.recycle()
-                        runOnUiThread { finish() }
+                        releaseCapture()
                         return@accept
                     }
-                    if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
-                        val targetW = 360
-                        val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW).toInt().coerceIn(200, 720)
-                        val scaled = try {
-                            Bitmap.createScaledBitmap(bmp, targetW, targetH, true).copy(Bitmap.Config.RGB_565, false)
-                        } catch (_: Exception) {
-                            bmp
-                        }
-                        if (scaled !== bmp) bmp.recycle()
-                        val old = tab.thumbnail
-                        tab.thumbnail = scaled
-                        if (old != null && old !== scaled && !old.isRecycled) old.recycle()
-                        tab.hasRecordedPage = true
-                        tab.previewUrl = requestedUrl
-                        tab.previewTitle = tab.title
-                        val generation = snapshotGeneration
-                        val copyForDisk = try { scaled.copy(Bitmap.Config.RGB_565, false) } catch (_: Exception) { null }
-                        if (copyForDisk != null) {
-                            Thread({
-                                val fileName = TabPreviewStore.save(
-                                    this@MainActivity,
-                                    requestedTabId,
-                                    System.currentTimeMillis(),
-                                    copyForDisk
-                                )
-                                    if (!copyForDisk.isRecycled) copyForDisk.recycle()
-                                    runOnUiThread {
-                                        if (fileName == null) return@runOnUiThread
-                                        val stillCurrent = tab.snapshotGeneration == generation &&
-                                            tab.url == requestedUrl && app.tabManager.tabs.any { it.id == requestedTabId } &&
-                                            !tab.isPrivate
-                                        if (stillCurrent) {
-                                            val previous = tab.previewFileName
-                                            tab.previewFileName = fileName
-                                            app.tabManager.persistTabs()
-                                            if (previous != fileName) TabPreviewStore.delete(this@MainActivity, requestedTabId, previous)
-                                            if (tab.id == app.tabManager.activeTabId && recordedPreviewOverlay.visibility == View.VISIBLE) {
-                                                renderRecordedPagePreview(tab)
-                                            }
-                                        } else {
-                                            TabPreviewStore.delete(this@MainActivity, requestedTabId, fileName)
+
+                    try {
+                        thumbnailExecutor.execute {
+                            var scaled: Bitmap? = null
+                            var savedFileName: String? = null
+                            try {
+                                val targetW = 360
+                                val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW)
+                                    .toInt().coerceIn(200, 720)
+                                val resized = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                                scaled = if (resized.config == Bitmap.Config.RGB_565) {
+                                    resized
+                                } else {
+                                    resized.copy(Bitmap.Config.RGB_565, false)
+                                }
+                                if (resized !== bmp && resized !== scaled && !resized.isRecycled) {
+                                    resized.recycle()
+                                }
+                                if (bmp !== scaled && !bmp.isRecycled) bmp.recycle()
+
+                                scaled?.let { preview ->
+                                    savedFileName = TabPreviewStore.save(
+                                        this@MainActivity,
+                                        requestedTabId,
+                                        System.currentTimeMillis(),
+                                        preview
+                                    )
+                                }
+                            } catch (_: Exception) {
+                                if (!bmp.isRecycled && bmp !== scaled) {
+                                    try { bmp.recycle() } catch (_: Exception) {}
+                                }
+                            }
+
+                            runOnUiThread {
+                                thumbnailWorkInFlight.set(false)
+                                val stillCurrent = !isFinishing && !isDestroyed &&
+                                    tab.snapshotGeneration == snapshotGeneration &&
+                                    tab.url == requestedUrl &&
+                                    app.tabManager.tabs.any { it.id == requestedTabId } &&
+                                    !tab.isPrivate
+                                val preview = scaled
+                                if (stillCurrent && preview != null && !preview.isRecycled) {
+                                    val old = tab.thumbnail
+                                    tab.thumbnail = preview
+                                    if (old != null && old !== preview && !old.isRecycled) old.recycle()
+                                    tab.hasRecordedPage = true
+                                    tab.previewUrl = requestedUrl
+                                    tab.previewTitle = tab.title
+                                    if (savedFileName != null) {
+                                        val previous = tab.previewFileName
+                                        tab.previewFileName = savedFileName
+                                        app.tabManager.persistTabs()
+                                        if (previous != savedFileName) {
+                                            TabPreviewStore.delete(this@MainActivity, requestedTabId, previous)
                                         }
                                     }
-                                }, "botova-tab-preview-save").apply { isDaemon = true; start() }
+                                    if (tab.id == app.tabManager.activeTabId &&
+                                        recordedPreviewOverlay.visibility == View.VISIBLE) {
+                                        renderRecordedPagePreview(tab)
+                                    }
+                                } else {
+                                    if (preview != null && !preview.isRecycled) preview.recycle()
+                                    savedFileName?.let {
+                                        TabPreviewStore.delete(this@MainActivity, requestedTabId, it)
+                                    }
+                                }
+                                finish()
+                            }
                         }
+                    } catch (_: Exception) {
+                        if (!bmp.isRecycled) bmp.recycle()
+                        releaseCapture()
                     }
-                    runOnUiThread { finish() }
                 },
-                { runOnUiThread { finish() } }
+                {
+                    releaseCapture()
+                }
             )
         } catch (_: Exception) {
+            thumbnailWorkInFlight.set(false)
             finish()
         }
     }
