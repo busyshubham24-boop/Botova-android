@@ -266,7 +266,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (::extensionUi.isInitialized) {
-                    extensionUi.syncInstalledExtensions()
+                    extensionUi.syncInstalledExtensions(force = true)
                     extensionUi.render()
                 }
                 updateChrome()
