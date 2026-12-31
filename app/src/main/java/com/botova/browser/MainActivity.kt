@@ -2,6 +2,7 @@ package com.botova.browser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -2639,6 +2640,42 @@ class MainActivity : Activity() {
                 }
             }
 
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement
+            ) {
+                val mediaUrl = element.srcUri?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                if (mediaUrl.isNullOrBlank()) return
+                when (element.type) {
+                    GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> {
+                        val actions = arrayOf("Download image", "Copy image")
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle(element.title?.takeIf { it.isNotBlank() } ?: element.altText?.takeIf { it.isNotBlank() } ?: "Image")
+                            .setItems(actions) { _, which ->
+                                when (which) {
+                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", false) { openControlCenter(3, "downloads") }
+                                    1 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", true) { openControlCenter(3, "downloads") }
+                                }
+                            }.show()
+                    }
+                    GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Video")
+                            .setItems(arrayOf("Download video", "Copy video URL")) { _, which ->
+                                when (which) {
+                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "video/*", false) { openControlCenter(3, "downloads") }
+                                    1 -> {
+                                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Video URL", mediaUrl))
+                                        SlideNotice.show(this@MainActivity, "Video URL copied", "copy")
+                                    }
+                                }
+                            }.show()
+                    }
+                }
+            }
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
