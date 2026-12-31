@@ -16,6 +16,7 @@ class UpdateSafetyPolicyTest {
           "schema_version": 1,
           "updates_enabled": true,
           "blocked_tags": [],
+          "blocked_gecko_versions": [],
           "minimum_release_age_hours": 72,
           "minimum_review_age_hours": 72,
           "maximum_rollout_percent": 10
@@ -85,6 +86,12 @@ class UpdateSafetyPolicyTest {
         assertFalse(
             UpdateSecurityPolicy.isReleaseAllowed(
                 policy.copy(blockedTags = setOf("botova-7-gecko-test")),
+                "botova-7-gecko-test", published, approval, now, "stable-cohort"
+            )
+        )
+        assertFalse(
+            UpdateSecurityPolicy.isReleaseAllowed(
+                policy.copy(blockedGeckoVersions = setOf(approval.geckoViewVersion)),
                 "botova-7-gecko-test", published, approval, now, "stable-cohort"
             )
         )
