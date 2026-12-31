@@ -93,6 +93,10 @@ class BrowserMenuDialog(
         val dialog = Dialog(context, R.style.BotovaDrawerDialog)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        )
 
         val fromRight = app.prefs.menuSide == MenuSide.RIGHT
         val accent = app.prefs.accent.hex
@@ -1202,6 +1206,10 @@ class BrowserMenuDialog(
         val dialog = Dialog(context, R.style.BotovaDrawerDialog)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        )
 
         val fromRight = app.prefs.menuSide == MenuSide.RIGHT
         val accent = app.prefs.accent.hex
