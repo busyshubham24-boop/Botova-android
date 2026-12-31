@@ -1178,7 +1178,7 @@ class MainActivity : Activity() {
                     dragging = false
                     longPressed = false
                     v.postDelayed(longPressRunnable, 420L)
-                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80L).start()
+                    AnimKit.animatePressFeedback(v, pressed = true)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -1198,7 +1198,7 @@ class MainActivity : Activity() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(longPressRunnable)
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                    AnimKit.animatePressFeedback(v, pressed = false)
                     if (dragging) {
                         app.prefs.barDotX = v.x
                         app.prefs.barDotY = v.y
@@ -3141,9 +3141,9 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
                         progressTrickleAnim?.cancel()
-                        progressBar.animate().alpha(0f).setDuration(200L).withEndAction {
+                        AnimKit.animateFadeOut(progressBar, 200L) {
                             progressBar.visibility = View.INVISIBLE
-                        }.start()
+                        }
                         if (success && !waitingForNetwork && !tab.isHome) {
                             val isolateGoogle = app.prefs.isolateGoogleAuthToSite || app.prefs.blockGoogleSso
                             if (GoogleSsoIsolationPolicy.shouldSchedulePostOAuthPurge(isolateGoogle, tab.visitedGoogleAuth, tab.url)) {
@@ -3169,9 +3169,9 @@ class MainActivity : Activity() {
                             progressBar.alpha = 1f
                             progressBar.visibility = View.VISIBLE
                         } else {
-                            progressBar.animate().alpha(0f).setDuration(200L).withEndAction {
+                            AnimKit.animateFadeOut(progressBar, 200L) {
                                 progressBar.visibility = View.INVISIBLE
-                            }.start()
+                            }
                         }
                     }
                 }
