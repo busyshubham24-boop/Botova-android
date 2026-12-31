@@ -211,6 +211,7 @@ class ControlCenterDialog(
     fun destroy() {
         try { layoutStudio?.dismiss() } catch (_: Exception) {}
         layoutStudio = null
+        ViewCompat.setOnApplyWindowInsetsListener(overlayHost, null)
         uiHandler.removeCallbacksAndMessages(null)
         try { thumbExecutor.shutdownNow() } catch (_: Exception) {}
     }
@@ -457,11 +458,15 @@ class ControlCenterDialog(
 
             if (floating) {
                 val defaultW = (curHostW * 0.80f).toInt().coerceIn(UiKit.dp(context, 270), (curHostW * 0.94f).toInt())
-                val defaultH = (curHostH * 0.56f).toInt().coerceIn(UiKit.dp(context, 280), (curHostH * 0.82f).toInt())
+                val minDefaultH = UiKit.dp(context, 280)
+                val maxDefaultH = maxOf(minDefaultH, (curHostH * 0.82f).toInt())
+                val defaultH = (curHostH * 0.56f).toInt().coerceIn(minDefaultH, maxDefaultH)
                 val w = app.prefs.settingsFloatW.takeIf { it > 0 }
                     ?.coerceIn(UiKit.dp(context, 260), (curHostW * 0.96f).toInt()) ?: defaultW
+                val minPanelH = UiKit.dp(context, 260)
+                val maxPanelH = maxOf(minPanelH, (curHostH * 0.86f).toInt())
                 val h = app.prefs.settingsFloatH.takeIf { it > 0 }
-                    ?.coerceIn(UiKit.dp(context, 260), (curHostH * 0.86f).toInt()) ?: defaultH
+                    ?.coerceIn(minPanelH, maxPanelH) ?: defaultH
 
                 panelWrap.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.START)
                 val maxX = (curHostW - w).coerceAtLeast(0).toFloat()
