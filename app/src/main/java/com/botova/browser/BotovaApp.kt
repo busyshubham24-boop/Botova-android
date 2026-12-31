@@ -455,6 +455,7 @@ class BotovaApp : Application() {
         NetworkPrivacyPolicy.applyRuntimeSettings(geckoRuntime, doh)
         applyNetworkPrivacyPrefs(geckoRuntime)
         val strict = isStrictPrivacyPreset()
+        settings.setGlobalPrivacyControl(strict)
         val policy = prefs.cookiePolicy
         settings.contentBlocking.setAntiTracking(
             if (strict) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.DEFAULT

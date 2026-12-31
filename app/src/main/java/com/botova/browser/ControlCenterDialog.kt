@@ -130,10 +130,12 @@ class ControlCenterDialog(
             SettingMeta("privacy.nsfw", "Block adult content", "Privacy"),
             SettingMeta("privacy.new_tab_restart", "Start with a new tab", "Privacy"),
             SettingMeta("privacy.sleep_tabs", "Sleep unused tabs", "Privacy"),
+            SettingMeta("privacy.clear_history_exit", "Clear search history on every exit", "Privacy"),
             SettingMeta("privacy.forced_dark", "Dark mode for websites", "Privacy"),
             SettingMeta("privacy.presets", "Quick setup presets", "Privacy"),
             SettingMeta("design.descriptions", "Show setting descriptions", "Design"),
             SettingMeta("design.motion_blur", "Motion blur", "Design"),
+            SettingMeta("design.clock_24h", "Clock format", "Design"),
             SettingMeta("design.notifications", "In-app notices", "Design"),
             SettingMeta("design.home_placement", "Home screen customization", "Design"),
             SettingMeta("design.theme", "Color theme", "Design"),
@@ -1648,6 +1650,8 @@ class ControlCenterDialog(
                 app.prefs.motionBlurEnabled = it
                 AnimKit.motionBlurEnabled = it
                 app.prefs.syncCurrentToActiveProfile()
+                UiKit.syncTheme(context, app.prefs)
+                refresh()
                 SlideNotice.show(context, if (it) "Motion blur enabled" else "Motion blur disabled", "blur")
             }, refresh
         )
@@ -3325,36 +3329,42 @@ class ControlCenterDialog(
         addRemovableGroupRow(repoGroup, "blocklists.easylist",
             UiKit.toggleRow(context, "EasyList", "Community ad-blocking rules (ABP syntax)", app.prefs.repoEasyListEnabled, accent, grouped = true) {
                 app.prefs.repoEasyListEnabled = it
+                app.adBlockSync.syncIfDue(force = true)
                 SlideNotice.show(context, "EasyList ${if (it) "enabled" else "disabled"}", "shield")
             }, refresh
         )
         addRemovableGroupRow(repoGroup, "blocklists.easyprivacy",
             UiKit.toggleRow(context, "EasyPrivacy", "Community tracking and analytics rules", app.prefs.repoEasyPrivacyEnabled, accent, grouped = true) {
                 app.prefs.repoEasyPrivacyEnabled = it
+                app.adBlockSync.syncIfDue(force = true)
                 SlideNotice.show(context, "EasyPrivacy ${if (it) "enabled" else "disabled"}", "shield")
             }, refresh
         )
         addRemovableGroupRow(repoGroup, "blocklists.oisd",
             UiKit.toggleRow(context, "OISD Big", "Large multi-purpose ad, tracker, and malware list", app.prefs.repoOisdEnabled, accent, grouped = true) {
                 app.prefs.repoOisdEnabled = it
+                app.adBlockSync.syncIfDue(force = true)
                 SlideNotice.show(context, "OISD list ${if (it) "enabled" else "disabled"}", "shield")
             }, refresh
         )
         addRemovableGroupRow(repoGroup, "blocklists.adaway",
             UiKit.toggleRow(context, "AdAway hosts", "Core ad server blocklist", app.prefs.repoAdAwayEnabled, accent, grouped = true) {
                 app.prefs.repoAdAwayEnabled = it
+                app.adBlockSync.syncIfDue(force = true)
                 SlideNotice.show(context, "AdAway list ${if (it) "enabled" else "disabled"}", "shield")
             }, refresh
         )
         addRemovableGroupRow(repoGroup, "blocklists.anudeep",
             UiKit.toggleRow(context, "AnudeepND servers", "Extended tracker and ad hosts", app.prefs.repoAnudeepEnabled, accent, grouped = true) {
                 app.prefs.repoAnudeepEnabled = it
+                app.adBlockSync.syncIfDue(force = true)
                 SlideNotice.show(context, "AnudeepND list ${if (it) "enabled" else "disabled"}", "shield")
             }, refresh
         )
         addRemovableGroupRow(repoGroup, "blocklists.stevenblack",
             UiKit.toggleRow(context, "StevenBlack unified", "Strict ad and malware hosts", app.prefs.repoStevenBlackEnabled, accent, grouped = true) {
                 app.prefs.repoStevenBlackEnabled = it
+                app.adBlockSync.syncIfDue(force = true)
                 SlideNotice.show(context, "StevenBlack list ${if (it) "enabled" else "disabled"}", "shield")
             }, refresh
         )
@@ -3734,7 +3744,7 @@ class ControlCenterDialog(
                 app.prefs.autoHibernateTabs = it; refresh()
             }
             "design.motion_blur" -> UiKit.toggleRow(context, "Motion blur", "", app.prefs.motionBlurEnabled, accent, grouped = true) {
-                app.prefs.motionBlurEnabled = it; AnimKit.motionBlurEnabled = it; app.prefs.syncCurrentToActiveProfile(); refresh()
+                app.prefs.motionBlurEnabled = it; AnimKit.motionBlurEnabled = it; app.prefs.syncCurrentToActiveProfile(); UiKit.syncTheme(context, app.prefs); refresh()
             }
             "design.notifications" -> UiKit.toggleRow(context, "Show in-app notices", "", app.prefs.notificationsEnabled, accent, grouped = true) {
                 app.prefs.notificationsEnabled = it; refresh()
