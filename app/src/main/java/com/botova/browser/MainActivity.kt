@@ -1988,7 +1988,7 @@ class MainActivity : Activity() {
             suggestionsHeaderTv.text = ""
             suggestionsHeaderTv.visibility = View.GONE
             suggestionsListContainer.removeAllViews()
-            suggestionsPanel.visibility = View.GONE
+            hideAddressBarSuggestions()
             return
         }
         suggestionsHeaderTv.visibility = View.VISIBLE
