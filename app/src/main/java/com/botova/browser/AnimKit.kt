@@ -390,6 +390,7 @@ object AnimKit {
         onEnd: () -> Unit
     ) {
         cancelManagedTransition(toolbar)
+        restoreButton.animate().cancel()
         if (reducedMotionEnabled) {
             toolbar.alpha = 0f
             toolbar.translationY = shiftPx
@@ -425,6 +426,7 @@ object AnimKit {
         onEnd: () -> Unit
     ) {
         cancelManagedTransition(toolbar)
+        restoreButton.animate().cancel()
         if (reducedMotionEnabled) {
             toolbar.translationY = 0f
             toolbar.alpha = 1f
