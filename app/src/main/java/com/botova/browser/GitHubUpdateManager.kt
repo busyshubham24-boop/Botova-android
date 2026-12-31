@@ -192,8 +192,19 @@ object GitHubUpdateManager {
         prefs: PrefsManager,
         onUpdateAvailable: (GitHubReleaseInfo) -> Unit
     ) {
-        consumePendingUpdate(prefs)?.let {
-            onUpdateAvailable(it)
+        if (!prefs.autoCheckUpdates) return
+        if (!prefs.pendingUpdateReleaseJson.isNullOrBlank()) {
+            // Re-fetch the remote kill switch and release metadata before exposing a cached candidate.
+            prefs.pendingUpdateReleaseJson = null
+            val appContext = context.applicationContext
+            val currentVersion = currentVersionName(appContext)
+            val cohort = prefs.getOrCreateUpdateRolloutCohortId()
+            ioExecutor.execute {
+                val result = fetchLatestReleaseBlocking(currentVersion, cohort)
+                if (result is UpdateCheckResult.UpdateAvailable) {
+                    mainHandler.post { onUpdateAvailable(result.release) }
+                }
+            }
             return
         }
         checkForUpdates(context, prefs) { result ->
@@ -211,15 +222,8 @@ object GitHubUpdateManager {
 
         val cohort = prefs.getOrCreateUpdateRolloutCohortId()
         val result = fetchLatestReleaseBlocking(currentVersionName(appContext), cohort)
-        if (result is UpdateCheckResult.UpdateAvailable) {
-            prefs.pendingUpdateReleaseJson = encodePendingRelease(result.release)
-        }
-    }
-
-    fun consumePendingUpdate(prefs: PrefsManager): GitHubReleaseInfo? {
-        val raw = prefs.pendingUpdateReleaseJson ?: return null
-        prefs.pendingUpdateReleaseJson = null
-        return runCatching { decodePendingRelease(raw) }.getOrNull()
+        prefs.pendingUpdateReleaseJson =
+            if (result is UpdateCheckResult.UpdateAvailable) "pending" else null
     }
 
     fun autoDownloadAndInstall(
@@ -249,7 +253,7 @@ object GitHubUpdateManager {
     ) {
         val now = System.currentTimeMillis()
         val dayKey = UpdateSchedulePolicy.localDayKey(now)
-        if (!prefs.beginDailyUpdateCheck(dayKey, now)) {
+        if (!UpdateDailyCheckGate.claim(prefs, dayKey, now)) {
             mainHandler.post { onResult(UpdateCheckResult.UpToDate(currentVersionName(context), "already-checked-today")) }
             return
         }
