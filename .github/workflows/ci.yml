@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [main, fix/extension-search-ime-layout]
+    branches: [main, fix/extension-search-ime-layout, "release/**"]
     tags: ["v4.0"]
   pull_request:
     branches: [main]
