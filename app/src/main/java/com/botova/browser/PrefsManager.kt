@@ -615,32 +615,54 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putLong("last_update_check_ms", v).apply()
 
     /**
-     * Atomically claims this device-local calendar day before starting an update request.
-     * It prevents concurrent foreground/WorkManager checks and collapses long-offline periods
-     * into one catch-up check instead of replaying each missed day.
+     * Claims today's check before network I/O but does not mark it complete yet.
+     * A stale in-progress claim (process death / force-stop) can be retried after 15 minutes.
      */
     @Synchronized
     fun beginDailyUpdateCheck(dayKey: String, nowMs: Long): Boolean {
         if (!autoCheckUpdates || dayKey.isBlank()) return false
-        val lastDay = prefs.getString("last_update_check_local_day", null)
-        if (!UpdateSchedulePolicy.isCheckDue(lastDay, nowMs)) return false
+        if (prefs.getString("last_update_check_local_day", null) == dayKey) return false
 
-        // Migrate the previous timestamp cadence without repeating a check already performed today.
-        if (lastDay.isNullOrBlank()) {
+        val inProgressDay = prefs.getString("update_check_in_progress_day", null)
+        val startedAt = prefs.getLong("update_check_started_at_ms", 0L)
+        val retryWindowMs = 15L * 60L * 1000L
+        if (inProgressDay == dayKey && startedAt > 0L &&
+            nowMs >= startedAt && nowMs - startedAt < retryWindowMs
+        ) return false
+
+        // Migrate the previous timestamp cadence. Old versions recorded the timestamp
+        // before networking, so treat a same-day legacy timestamp as already checked.
+        if (prefs.getString("last_update_check_local_day", null).isNullOrBlank()) {
             val legacyCheck = prefs.getLong("last_update_check_ms", 0L)
             if (legacyCheck > 0L && UpdateSchedulePolicy.localDayKey(legacyCheck) == dayKey) {
                 prefs.edit().putString("last_update_check_local_day", dayKey).commit()
                 return false
             }
         }
+
         return prefs.edit()
-            .putString("last_update_check_local_day", dayKey)
-            .putLong("last_update_check_ms", nowMs)
+            .putString("update_check_in_progress_day", dayKey)
+            .putLong("update_check_started_at_ms", nowMs)
             .commit()
     }
 
-    val lastUpdateCheckLocalDay: String?
-        get() = prefs.getString("last_update_check_local_day", null)
+    @Synchronized
+    fun isDailyUpdateCheckInProgress(dayKey: String, nowMs: Long): Boolean {
+        if (prefs.getString("update_check_in_progress_day", null) != dayKey) return false
+        val startedAt = prefs.getLong("update_check_started_at_ms", 0L)
+        return startedAt > 0L && nowMs >= startedAt && nowMs - startedAt < 15L * 60L * 1000L
+    }
+
+    @Synchronized
+    fun completeDailyUpdateCheck(dayKey: String, completedAtMs: Long): Boolean {
+        if (prefs.getString("update_check_in_progress_day", null) != dayKey) return false
+        return prefs.edit()
+            .putString("last_update_check_local_day", dayKey)
+            .putLong("last_update_check_ms", completedAtMs)
+            .remove("update_check_in_progress_day")
+            .remove("update_check_started_at_ms")
+            .commit()
+    }
 
     var pendingUpdateReleaseJson: String?
         get() = prefs.getString("pending_update_release_json", null)
