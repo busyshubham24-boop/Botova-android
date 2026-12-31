@@ -386,8 +386,11 @@ object GitHubUpdateManager {
                     approval.geckoViewVersion,
                     installedGecko
                 )
-                if (!isNewEngine && !approval.engineRollback) continue
-                if (approval.engineRollback && approval.geckoViewVersion == installedGecko) continue
+                val isOlderEngine = UpdateVersionPolicy.isNewerGeckoViewVersion(
+                    installedGecko,
+                    approval.geckoViewVersion
+                )
+                if (!isNewEngine && !(approval.engineRollback && isOlderEngine)) continue
 
                 val assets = json.optJSONArray("assets") ?: continue
                 val candidates = mutableListOf<ReleaseApkAsset>()
@@ -701,17 +704,21 @@ object GitHubUpdateManager {
 
     private fun isReleaseStillApproved(context: Context, release: GitHubReleaseInfo): Boolean {
         return try {
-            val approval = release.approvalMetadata ?: return false
-            val policy = fetchRemotePolicyBlocking(currentVersionName(context))
             val prefs = PrefsManager(context)
-            UpdateSecurityPolicy.isReleaseAllowed(
-                policy = policy,
-                tagName = release.tagName,
-                publishedAtMs = release.publishedAtMs,
-                approval = approval,
-                nowMs = System.currentTimeMillis(),
+            val current = fetchLatestReleaseBlocking(
+                currentVersion = currentVersionName(context),
                 installationCohortId = prefs.getOrCreateUpdateRolloutCohortId()
             )
+            val approved = (current as? UpdateCheckResult.UpdateAvailable)?.release ?: return false
+            val originalAsset = release.apkAsset ?: return false
+            val currentAsset = approved.apkAsset ?: return false
+            approved.tagName == release.tagName &&
+                approved.approvalMetadata == release.approvalMetadata &&
+                approved.publishedAtMs == release.publishedAtMs &&
+                UpdateSecurityPolicy.normalizeSha256(originalAsset.sha256Digest) ==
+                    UpdateSecurityPolicy.normalizeSha256(currentAsset.sha256Digest) &&
+                originalAsset.sizeBytes == currentAsset.sizeBytes &&
+                originalAsset.downloadUrl == currentAsset.downloadUrl
         } catch (_: Exception) {
             false
         }
