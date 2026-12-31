@@ -73,6 +73,7 @@ class BotovaApp : Application() {
         registerForegroundActivityTracker()
 
         prefs = PrefsManager(this)
+        UpdateScheduler.ensureScheduled(this)
         UiKit.syncTheme(this, prefs)
 
         // Zero GeckoRuntime / libxul work in Application.onCreate() so MainActivity draws

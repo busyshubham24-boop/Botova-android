@@ -314,13 +314,17 @@ class ExtensionSettingsUi(
         }
         val searchEt = UiKit.styledEditText(context, "Search addons.mozilla.org (Android add-ons)", amoSearchQuery).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isSingleLine = true
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
         }
         searchRow.addView(searchEt)
         searchRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
         val searchBtn = UiKit.pillButton(context, if (amoSearchInFlight) "Searching..." else "Search", accent, UiKit.ON_ACCENT) {}
         searchBtn.isEnabled = !amoSearchInFlight
-        searchBtn.setOnClickListener {
+        fun submitAmoSearch() {
             AnimKit.animateSelectionPop(searchBtn)
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            imm?.hideSoftInputFromWindow(searchEt.windowToken, 0)
             val q = searchEt.text.toString().trim()
             amoSearchQuery = q
             amoSearchInFlight = true
@@ -336,6 +340,17 @@ class ExtensionSettingsUi(
                     }
                     reloadExtensions()
                 }
+            }
+        }
+        searchBtn.setOnClickListener { submitAmoSearch() }
+        searchEt.setOnEditorActionListener { _, actionId, event ->
+            val enterPressed = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                event.action == android.view.KeyEvent.ACTION_DOWN
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH || enterPressed) {
+                submitAmoSearch()
+                true
+            } else {
+                false
             }
         }
         searchRow.addView(searchBtn)

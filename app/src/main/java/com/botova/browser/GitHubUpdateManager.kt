@@ -3,6 +3,8 @@ package com.botova.browser
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -15,14 +17,17 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -47,19 +52,19 @@ object UpdateVersionPolicy {
     const val REPO_OWNER = "busyshubham24-boop"
     const val REPO_NAME = "Botova-android"
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
-    const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+    const val RELEASES_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=100"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
     const val MAX_APK_BYTES = 250L * 1024L * 1024L
-    const val AUTO_CHECK_INTERVAL_MS = 3L * 24L * 60L * 60L * 1000L
 
-    fun isCheckDue(lastCheckMs: Long, nowMs: Long): Boolean {
-        if (lastCheckMs <= 0L) return true
-        return (nowMs - lastCheckMs) >= AUTO_CHECK_INTERVAL_MS
-    }
+    fun isCheckDue(lastCheckedDay: String?, nowMs: Long): Boolean =
+        UpdateSchedulePolicy.isCheckDue(lastCheckedDay, nowMs)
 
     fun shouldAutoInstall(autoInstallEnabled: Boolean, release: GitHubReleaseInfo): Boolean {
         val asset = release.apkAsset ?: return false
-        return autoInstallEnabled && isAllowedDownloadUrl(asset.downloadUrl)
+        return autoInstallEnabled &&
+            release.approvalMetadata?.securityApproved == true &&
+            UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest) != null &&
+            isAllowedDownloadUrl(asset.downloadUrl)
     }
 
     private val SEMVER_REGEX = Regex("""(\d+)\.(\d+)(?:\.(\d+))?""")
@@ -96,12 +101,29 @@ object UpdateVersionPolicy {
         return remote.third > current.third
     }
 
+    fun isNewerGeckoViewVersion(remoteVersion: String?, installedVersion: String): Boolean {
+        fun parts(raw: String): List<Long>? {
+            val clean = raw.trim()
+            if (!clean.matches(Regex("\\d+(?:\\.\\d+)+"))) return null
+            return clean.split('.').map { it.toLongOrNull() ?: return null }
+        }
+        val remote = parts(remoteVersion ?: return false) ?: return false
+        val installed = parts(installedVersion) ?: return false
+        val count = maxOf(remote.size, installed.size)
+        for (index in 0 until count) {
+            val r = remote.getOrElse(index) { 0L }
+            val i = installed.getOrElse(index) { 0L }
+            if (r != i) return r > i
+        }
+        return false
+    }
+
     fun isAllowedDownloadUrl(rawUrl: String?): Boolean {
         val u = rawUrl?.trim().orEmpty()
         if (!u.startsWith("https://", ignoreCase = true)) return false
         return try {
             val host = URI(u).host?.lowercase().orEmpty()
-            host in ALLOWED_DOWNLOAD_HOSTS || host.endsWith(".githubusercontent.com")
+            host in ALLOWED_DOWNLOAD_HOSTS
         } catch (_: Exception) {
             false
         }
@@ -109,12 +131,12 @@ object UpdateVersionPolicy {
 
     fun selectBestApkAsset(assets: List<ReleaseApkAsset>): ReleaseApkAsset? {
         val apks = assets.filter {
-            it.name.endsWith(".apk", ignoreCase = true) && isAllowedDownloadUrl(it.downloadUrl)
+            it.name.endsWith(".apk", ignoreCase = true) &&
+                !it.name.contains("debug", ignoreCase = true) &&
+                isAllowedDownloadUrl(it.downloadUrl)
         }
         if (apks.isEmpty()) return null
-        return apks.firstOrNull { it.name.contains("arm64", ignoreCase = true) }
-            ?: apks.firstOrNull { !it.name.contains("debug", ignoreCase = true) }
-            ?: apks.first()
+        return apks.firstOrNull { it.name.contains("arm64", ignoreCase = true) } ?: apks.first()
     }
 
     fun isValidApkHeader(headerBytes: ByteArray): Boolean =
@@ -128,7 +150,8 @@ object UpdateVersionPolicy {
 data class ReleaseApkAsset(
     val name: String,
     val downloadUrl: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val sha256Digest: String? = null
 )
 
 data class GitHubReleaseInfo(
@@ -137,7 +160,9 @@ data class GitHubReleaseInfo(
     val displayVersion: String,
     val releaseNotes: String,
     val htmlUrl: String,
-    val apkAsset: ReleaseApkAsset?
+    val apkAsset: ReleaseApkAsset?,
+    val publishedAtMs: Long = 0L,
+    val approvalMetadata: ReleaseApprovalMetadata? = null
 )
 
 sealed class UpdateCheckResult {
@@ -147,8 +172,8 @@ sealed class UpdateCheckResult {
 }
 
 /**
- * Checks GitHub Releases for newer Botova Android builds, downloads the APK cleanly
- * into app-private cache, verifies APK headers, and hands it off to Android's package installer.
+ * Finds approved GeckoView engine releases, revalidates remote policy, verifies APK integrity
+ * and installed signing identity, then hands the candidate to Android's package installer.
  */
 object GitHubUpdateManager {
 
@@ -169,25 +194,64 @@ object GitHubUpdateManager {
         prefs: PrefsManager,
         onUpdateAvailable: (GitHubReleaseInfo) -> Unit
     ) {
-        val now = System.currentTimeMillis()
-        if (!UpdateVersionPolicy.isCheckDue(prefs.lastUpdateCheckMs, now)) return
-        checkForUpdates(context, prefs) { result ->
-            if (result is UpdateCheckResult.UpdateAvailable) {
-                onUpdateAvailable(result.release)
+        if (!prefs.autoCheckUpdates) return
+        if (!prefs.pendingUpdateReleaseJson.isNullOrBlank()) {
+            // Keep the durable marker until live policy/release checks complete successfully.
+            val appContext = context.applicationContext
+            val currentVersion = currentVersionName(appContext)
+            val cohort = prefs.getOrCreateUpdateRolloutCohortId()
+            ioExecutor.execute {
+                when (val result = fetchLatestReleaseBlocking(currentVersion, cohort)) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        mainHandler.post { onUpdateAvailable(result.release) }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        prefs.pendingUpdateReleaseJson = null
+                    }
+                    is UpdateCheckResult.Error -> {
+                        // Keep pending marker: policy/network failure must not erase recovery state.
+                    }
+                }
             }
+            return
         }
+        checkForUpdates(context, prefs) { result ->
+            if (result is UpdateCheckResult.UpdateAvailable) onUpdateAvailable(result.release)
+        }
+    }
+
+    /** Called by WorkManager. A single local-day attempt is persisted before network I/O. */
+    fun runScheduledCheck(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val prefs = PrefsManager(appContext)
+        val now = System.currentTimeMillis()
+        val dayKey = UpdateSchedulePolicy.localDayKey(now)
+        if (!UpdateDailyCheckGate.claim(prefs, dayKey, now)) {
+            return prefs.isDailyUpdateCheckInProgress(dayKey, System.currentTimeMillis())
+        }
+
+        try {
+            val cohort = prefs.getOrCreateUpdateRolloutCohortId()
+            val result = fetchLatestReleaseBlocking(currentVersionName(appContext), cohort)
+            prefs.pendingUpdateReleaseJson =
+                if (result is UpdateCheckResult.UpdateAvailable) "pending" else null
+        } finally {
+            // Network/policy failures count as a completed daily attempt; only process death
+            // before this point leaves a recoverable in-progress claim.
+            prefs.completeDailyUpdateCheck(dayKey, System.currentTimeMillis())
+        }
+        return false
     }
 
     fun autoDownloadAndInstall(
         activity: Activity,
         release: GitHubReleaseInfo
     ) {
-        val apk = release.apkAsset ?: return
-        if (activity.isFinishing || activity.isDestroyed) return
+        if (release.apkAsset == null || activity.isFinishing || activity.isDestroyed) return
         SlideNotice.show(activity, "Downloading Botova ${release.displayVersion}...", "download")
         downloadAndInstallApk(
             activity = activity,
-            asset = apk,
+            release = release,
             onProgress = { _, _ -> },
             onReady = {
                 SlideNotice.show(activity, "Botova ${release.displayVersion} ready to install", "check")
@@ -203,76 +267,171 @@ object GitHubUpdateManager {
         prefs: PrefsManager,
         onResult: (UpdateCheckResult) -> Unit
     ) {
+        val now = System.currentTimeMillis()
+        val dayKey = UpdateSchedulePolicy.localDayKey(now)
+        if (!UpdateDailyCheckGate.claim(prefs, dayKey, now)) {
+            mainHandler.post { onResult(UpdateCheckResult.UpToDate(currentVersionName(context), "already-checked-today")) }
+            return
+        }
         val currentVer = currentVersionName(context)
+        val cohort = prefs.getOrCreateUpdateRolloutCohortId()
         ioExecutor.execute {
-            val result = fetchLatestReleaseBlocking(currentVer)
-            if (result !is UpdateCheckResult.Error) {
-                prefs.lastUpdateCheckMs = System.currentTimeMillis()
+            val result = try {
+                fetchLatestReleaseBlocking(currentVer, cohort)
+            } finally {
+                // Release the daily claim only after the foreground request actually finishes.
+                prefs.completeDailyUpdateCheck(dayKey, System.currentTimeMillis())
             }
             mainHandler.post { onResult(result) }
         }
     }
 
-    private fun fetchLatestReleaseBlocking(currentVersion: String): UpdateCheckResult {
+    private fun readUtf8Limited(connection: HttpURLConnection, maximumBytes: Int): String {
+        val output = ByteArrayOutputStream(minOf(maximumBytes, 16 * 1024))
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                total += count
+                if (total > maximumBytes) throw SecurityException("Remote response exceeded size limit")
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toByteArray().toString(Charsets.UTF_8)
+    }
+
+    private fun fetchRemotePolicyBlocking(currentVersion: String): RemoteUpdatePolicy {
         var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(UpdateVersionPolicy.LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+        try {
+            conn = (URL(UpdateSecurityPolicy.POLICY_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 8_000
-                instanceFollowRedirects = true
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-cache, no-store")
+                setRequestProperty("Pragma", "no-cache")
                 setRequestProperty("User-Agent", "BotovaBrowser/$currentVersion (Android)")
             }
             val code = conn.responseCode
-            if (code == 404) {
-                return UpdateCheckResult.UpToDate(currentVersion, "v$currentVersion")
+            if (code !in 200..299) throw SecurityException("Remote update policy unavailable")
+            if (conn.url.host?.lowercase() != "raw.githubusercontent.com") {
+                throw SecurityException("Untrusted update policy host")
             }
-            if (code !in 200..299) {
-                return UpdateCheckResult.Error("GitHub returned HTTP $code")
-            }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val json = JSONObject(body)
-            val tag = json.optString("tag_name").trim()
-            val name = json.optString("name").trim().ifBlank { tag }
-            val notes = json.optString("body").trim()
-            val htmlUrl = json.optString("html_url").trim().ifBlank { UpdateVersionPolicy.RELEASES_PAGE_URL }
+            if (conn.contentLengthLong > 32_768L) throw SecurityException("Update policy too large")
+            val raw = readUtf8Limited(conn, 32_768)
+            return UpdateSecurityPolicy.parseRemotePolicy(raw)
+        } finally {
+            conn?.disconnect()
+        }
+    }
 
-            val assetsList = mutableListOf<ReleaseApkAsset>()
-            val assetsArr = json.optJSONArray("assets")
-            if (assetsArr != null) {
-                for (i in 0 until assetsArr.length()) {
-                    val a = assetsArr.optJSONObject(i) ?: continue
-                    assetsList.add(
+    private fun fetchLatestReleaseBlocking(
+        currentVersion: String,
+        installationCohortId: String
+    ): UpdateCheckResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            // No release lookup is trusted unless the current emergency policy can be fetched
+            // and parsed. Missing, stale, malformed, or unreachable policy means HOLD.
+            val policy = fetchRemotePolicyBlocking(currentVersion)
+            if (!policy.updatesEnabled) {
+                return UpdateCheckResult.Error("Updates are temporarily paused by Botova security policy")
+            }
+
+            conn = (URL(UpdateVersionPolicy.RELEASES_API).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("User-Agent", "BotovaBrowser/$currentVersion (Android)")
+            }
+            val code = conn.responseCode
+            if (code == 404) return UpdateCheckResult.UpToDate(currentVersion, "no-published-release")
+            if (code !in 200..299) return UpdateCheckResult.Error("GitHub release metadata unavailable")
+            val body = readUtf8Limited(conn, 4_000_000)
+            val releases = JSONArray(body)
+            val installedGecko = BuildConfig.GECKOVIEW_VERSION
+
+            // Search newest-first for an explicitly approved candidate. A blocked or
+            // quarantined newest release does not prevent a prior approved recovery release.
+            for (index in 0 until releases.length()) {
+                val json = releases.optJSONObject(index) ?: continue
+                if (json.optBoolean("draft", true) || json.optBoolean("prerelease", true)) continue
+
+                val tag = json.optString("tag_name").trim()
+                if (tag.isBlank() || tag in policy.blockedTags) continue
+                val name = json.optString("name").trim().ifBlank { tag }
+                val notes = json.optString("body").trim()
+                val htmlUrl = json.optString("html_url").trim()
+                val htmlUri = runCatching { URI(htmlUrl) }.getOrNull()
+                if (htmlUri?.scheme != "https" || htmlUri.host?.lowercase() != "github.com") continue
+
+                val publishedAt = runCatching {
+                    Instant.parse(json.optString("published_at")).toEpochMilli()
+                }.getOrDefault(0L)
+                val approval = runCatching { UpdateSecurityPolicy.parseApprovalMetadata(notes) }.getOrNull()
+                    ?: continue
+                if (!UpdateSecurityPolicy.isReleaseAllowed(
+                        policy = policy,
+                        tagName = tag,
+                        publishedAtMs = publishedAt,
+                        approval = approval,
+                        nowMs = System.currentTimeMillis(),
+                        installationCohortId = installationCohortId
+                    )
+                ) continue
+
+                val isNewEngine = UpdateVersionPolicy.isNewerGeckoViewVersion(
+                    approval.geckoViewVersion,
+                    installedGecko
+                )
+                val isOlderEngine = UpdateVersionPolicy.isNewerGeckoViewVersion(
+                    installedGecko,
+                    approval.geckoViewVersion
+                )
+                if (!isNewEngine && !(approval.engineRollback && isOlderEngine)) continue
+
+                val assets = json.optJSONArray("assets") ?: continue
+                val candidates = mutableListOf<ReleaseApkAsset>()
+                for (assetIndex in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(assetIndex) ?: continue
+                    candidates.add(
                         ReleaseApkAsset(
-                            name = a.optString("name"),
-                            downloadUrl = a.optString("browser_download_url"),
-                            sizeBytes = a.optLong("size", 0L)
+                            name = asset.optString("name"),
+                            downloadUrl = asset.optString("browser_download_url"),
+                            sizeBytes = asset.optLong("size", 0L),
+                            sha256Digest = asset.optString("digest").takeIf { it.isNotBlank() }
                         )
                     )
                 }
-            }
-            val bestApk = UpdateVersionPolicy.selectBestApkAsset(assetsList)
-            val semver = UpdateVersionPolicy.extractSemver(tag, name, bestApk?.name)
-            val displayVer = semver?.let { "v${it.first}.${it.second}.${it.third}" } ?: tag.ifBlank { name }
+                val bestApk = UpdateVersionPolicy.selectBestApkAsset(candidates) ?: continue
+                if (UpdateSecurityPolicy.normalizeSha256(bestApk.sha256Digest) == null) continue
+                if (bestApk.sizeBytes !in 1..UpdateVersionPolicy.MAX_APK_BYTES) continue
 
-            if (UpdateVersionPolicy.isNewerVersion(tag, name, bestApk?.name, currentVersion)) {
-                UpdateCheckResult.UpdateAvailable(
+                val displayVersion = "GeckoView ${approval.geckoViewVersion}"
+                return UpdateCheckResult.UpdateAvailable(
                     GitHubReleaseInfo(
                         tagName = tag,
                         releaseName = name,
-                        displayVersion = displayVer,
+                        displayVersion = displayVersion,
                         releaseNotes = notes,
                         htmlUrl = htmlUrl,
-                        apkAsset = bestApk
+                        apkAsset = bestApk,
+                        publishedAtMs = publishedAt,
+                        approvalMetadata = approval
                     )
                 )
-            } else {
-                UpdateCheckResult.UpToDate(currentVersion, displayVer)
             }
+            UpdateCheckResult.UpToDate(currentVersion, "no-approved-geckoview-release")
         } catch (e: Exception) {
-            UpdateCheckResult.Error(e.message ?: "Unable to reach GitHub Releases")
+            UpdateCheckResult.Error(e.message ?: "Update safety checks could not be completed")
         } finally {
             conn?.disconnect()
         }
@@ -369,7 +528,7 @@ object GitHubUpdateManager {
 
             downloadAndInstallApk(
                 activity = activity,
-                asset = apk,
+                release = release,
                 onProgress = { pct, label ->
                     progress.isIndeterminate = pct < 0
                     if (pct >= 0) progress.progress = pct
@@ -403,40 +562,86 @@ object GitHubUpdateManager {
 
     private fun downloadAndInstallApk(
         activity: Activity,
-        asset: ReleaseApkAsset,
+        release: GitHubReleaseInfo,
         onProgress: (percent: Int, status: String) -> Unit,
         onReady: () -> Unit,
         onError: (String) -> Unit
     ) {
+        val asset = release.apkAsset ?: run {
+            onError("Release has no APK asset")
+            return
+        }
+        val expectedSha = UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest)
         if (!UpdateVersionPolicy.isAllowedDownloadUrl(asset.downloadUrl)) {
             onError("Blocked untrusted download host")
             return
         }
+        if (expectedSha == null || asset.sizeBytes !in 1..UpdateVersionPolicy.MAX_APK_BYTES) {
+            onError("Release integrity metadata is missing; installation blocked")
+            return
+        }
+
+        // Preserve the candidate across process death while a user-selected installation is pending.
+        PrefsManager(activity.applicationContext).pendingUpdateReleaseJson = "pending"
         ioExecutor.execute {
-            val updatesDir = File(activity.cacheDir, "updates").apply { mkdirs() }
-            val tempFile = File(updatesDir, "botova-update.apk.part")
-            val finalFile = File(updatesDir, "botova-update.apk")
+            if (!isReleaseStillApproved(activity.applicationContext, release)) {
+                PrefsManager(activity.applicationContext).pendingUpdateReleaseJson = null
+                mainHandler.post { onError("Release was revoked or is no longer approved") }
+                return@execute
+            }
+            val updatesDir = File(activity.filesDir, "updates")
+            val tempFile = File(updatesDir, "botova-update-$expectedSha.apk.part")
+            val finalFile = File(updatesDir, "botova-update-$expectedSha.apk")
             var conn: HttpURLConnection? = null
             try {
-                if (tempFile.exists()) tempFile.delete()
+                if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+                    throw IllegalStateException("Cannot create update storage")
+                }
+                if (finalFile.exists()) {
+                    try {
+                        if (UpdateSecurityPolicy.sha256(finalFile).equals(expectedSha, ignoreCase = true)) {
+                            verifyApkForInstalledApp(activity.applicationContext, finalFile)
+                            if (!isReleaseStillApproved(activity.applicationContext, release)) {
+                                throw SecurityException("Cached APK release was revoked")
+                            }
+                            mainHandler.post {
+                                if (!activity.isFinishing && !activity.isDestroyed) {
+                                    onReady()
+                                    launchApkInstaller(activity, finalFile)
+                                }
+                            }
+                            return@execute
+                        }
+                    } catch (_: Exception) {
+                        // A cached candidate that no longer verifies is never handed to Android.
+                    }
+                    finalFile.delete()
+                }
+
+                // A process death can leave only this .part file. Never reuse it as an APK.
+                if (tempFile.exists() && !tempFile.delete()) {
+                    throw IllegalStateException("Cannot remove incomplete update download")
+                }
                 conn = (URL(asset.downloadUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 12_000
                     readTimeout = 20_000
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "BotovaBrowser (Android)")
+                    setRequestProperty("Accept-Encoding", "identity")
                 }
                 val code = conn.responseCode
-                if (code !in 200..299) {
-                    throw IllegalStateException("Download failed (HTTP $code)")
-                }
-                val finalUrl = conn.url.toString()
-                if (!UpdateVersionPolicy.isAllowedDownloadUrl(finalUrl)) {
+                if (code !in 200..299) throw IllegalStateException("Download failed (HTTP $code)")
+                if (!UpdateVersionPolicy.isAllowedDownloadUrl(conn.url.toString())) {
                     throw SecurityException("Blocked redirect to untrusted host")
                 }
-                val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: asset.sizeBytes
-                if (totalBytes > UpdateVersionPolicy.MAX_APK_BYTES) {
-                    throw IllegalStateException("APK exceeds safety size limit")
+
+                val responseLength = conn.contentLengthLong
+                if (responseLength > 0L && responseLength != asset.sizeBytes) {
+                    throw SecurityException("APK length does not match release metadata")
+                }
+                if (responseLength > UpdateVersionPolicy.MAX_APK_BYTES) {
+                    throw SecurityException("APK exceeds safety size limit")
                 }
 
                 var downloaded = 0L
@@ -444,42 +649,55 @@ object GitHubUpdateManager {
                 var headerRead = 0
                 BufferedInputStream(conn.inputStream, 32 * 1024).use { input ->
                     FileOutputStream(tempFile).use { output ->
-                        val buf = ByteArray(32 * 1024)
+                        val buffer = ByteArray(32 * 1024)
                         var lastUiPct = -1
                         while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) continue
                             if (headerRead < 4) {
-                                val take = minOf(4 - headerRead, n)
-                                System.arraycopy(buf, 0, header, headerRead, take)
+                                val take = minOf(4 - headerRead, count)
+                                System.arraycopy(buffer, 0, header, headerRead, take)
                                 headerRead += take
                             }
-                            downloaded += n
-                            if (downloaded > UpdateVersionPolicy.MAX_APK_BYTES) {
-                                throw IllegalStateException("APK exceeded safety size limit")
+                            downloaded += count
+                            if (downloaded > asset.sizeBytes || downloaded > UpdateVersionPolicy.MAX_APK_BYTES) {
+                                throw SecurityException("APK exceeded its declared size")
                             }
-                            output.write(buf, 0, n)
-                            if (totalBytes > 0L) {
-                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastUiPct) {
-                                    lastUiPct = pct
-                                    val mbDone = String.format(Locale.US, "%.1f", downloaded / (1024.0 * 1024.0))
-                                    val mbTot = String.format(Locale.US, "%.1f", totalBytes / (1024.0 * 1024.0))
-                                    mainHandler.post { onProgress(pct, "Downloading $mbDone / $mbTot MB ($pct%)") }
-                                }
+                            output.write(buffer, 0, count)
+                            val percent = ((downloaded * 100L) / asset.sizeBytes).toInt().coerceIn(0, 100)
+                            if (percent != lastUiPct) {
+                                lastUiPct = percent
+                                val doneMb = String.format(Locale.US, "%.1f", downloaded / (1024.0 * 1024.0))
+                                val totalMb = String.format(Locale.US, "%.1f", asset.sizeBytes / (1024.0 * 1024.0))
+                                mainHandler.post { onProgress(percent, "Downloading $doneMb / $totalMb MB ($percent%)") }
                             }
                         }
+                        output.flush()
+                        output.fd.sync()
                     }
                 }
 
-                if (headerRead < 4 || !UpdateVersionPolicy.isValidApkHeader(header)) {
-                    tempFile.delete()
-                    throw IllegalStateException("Downloaded file is not a valid APK archive")
+                if (downloaded != asset.sizeBytes) {
+                    throw SecurityException("Download is incomplete")
                 }
-                if (finalFile.exists()) finalFile.delete()
+                if (headerRead < 4 || !UpdateVersionPolicy.isValidApkHeader(header)) {
+                    throw SecurityException("Downloaded file is not a valid APK archive")
+                }
+                val actualSha = UpdateSecurityPolicy.sha256(tempFile)
+                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                    throw SecurityException("APK SHA-256 verification failed")
+                }
+
+                // Match package ID, monotonically increasing versionCode, and the installed
+                // signing certificate before the installer is ever launched.
+                verifyApkForInstalledApp(activity.applicationContext, tempFile)
+                if (!isReleaseStillApproved(activity.applicationContext, release)) {
+                    throw SecurityException("Release approval was revoked during download")
+                }
+
                 if (!tempFile.renameTo(finalFile)) {
-                    tempFile.copyTo(finalFile, overwrite = true)
-                    tempFile.delete()
+                    throw IllegalStateException("Could not atomically finalize verified APK")
                 }
 
                 mainHandler.post {
@@ -493,6 +711,74 @@ object GitHubUpdateManager {
             } finally {
                 conn?.disconnect()
             }
+        }
+    }
+
+    private fun isReleaseStillApproved(context: Context, release: GitHubReleaseInfo): Boolean {
+        return try {
+            val prefs = PrefsManager(context)
+            val current = fetchLatestReleaseBlocking(
+                currentVersion = currentVersionName(context),
+                installationCohortId = prefs.getOrCreateUpdateRolloutCohortId()
+            )
+            val approved = (current as? UpdateCheckResult.UpdateAvailable)?.release ?: return false
+            val originalAsset = release.apkAsset ?: return false
+            val currentAsset = approved.apkAsset ?: return false
+            approved.tagName == release.tagName &&
+                approved.approvalMetadata == release.approvalMetadata &&
+                approved.publishedAtMs == release.publishedAtMs &&
+                UpdateSecurityPolicy.normalizeSha256(originalAsset.sha256Digest) ==
+                    UpdateSecurityPolicy.normalizeSha256(currentAsset.sha256Digest) &&
+                originalAsset.sizeBytes == currentAsset.sizeBytes &&
+                originalAsset.downloadUrl == currentAsset.downloadUrl
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkForInstalledApp(context: Context, apkFile: File) {
+        val packageManager = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val installed = packageManager.getPackageInfo(context.packageName, flags)
+        val candidate = packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            ?: throw SecurityException("Android could not parse candidate APK")
+
+        if (candidate.packageName != context.packageName) {
+            throw SecurityException("APK package name does not match Botova")
+        }
+
+        val installedVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            installed.longVersionCode
+        } else {
+            installed.versionCode.toLong()
+        }
+        val candidateVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            candidate.longVersionCode
+        } else {
+            candidate.versionCode.toLong()
+        }
+        if (candidateVersionCode <= installedVersionCode) {
+            throw SecurityException("APK versionCode is not newer than the installed version")
+        }
+
+        fun signerDigests(info: PackageInfo): Set<String> {
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners
+            } else {
+                info.signatures
+            } ?: return emptySet()
+            return signatures.map { UpdateSecurityPolicy.sha256Bytes(it.toByteArray()) }.toSet()
+        }
+
+        val installedSigners = signerDigests(installed)
+        val candidateSigners = signerDigests(candidate)
+        if (installedSigners.isEmpty() || candidateSigners != installedSigners) {
+            throw SecurityException("APK signer does not match the installed Botova signing identity")
         }
     }
 

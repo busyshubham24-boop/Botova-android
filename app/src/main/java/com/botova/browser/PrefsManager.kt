@@ -614,6 +614,83 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getLong("last_update_check_ms", 0L)
         set(v) = prefs.edit().putLong("last_update_check_ms", v).apply()
 
+    var lastUpdateCheckLocalDay: String?
+        get() = prefs.getString("last_update_check_local_day", null)
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrBlank()) editor.remove("last_update_check_local_day")
+            else editor.putString("last_update_check_local_day", value)
+            editor.commit()
+        }
+
+    /**
+     * Claims today's check before network I/O but does not mark it complete yet.
+     * A stale in-progress claim (process death / force-stop) can be retried after 15 minutes.
+     */
+    @Synchronized
+    fun beginDailyUpdateCheck(dayKey: String, nowMs: Long): Boolean {
+        if (!autoCheckUpdates || dayKey.isBlank()) return false
+        if (prefs.getString("last_update_check_local_day", null) == dayKey) return false
+
+        val inProgressDay = prefs.getString("update_check_in_progress_day", null)
+        val startedAt = prefs.getLong("update_check_started_at_ms", 0L)
+        val retryWindowMs = 15L * 60L * 1000L
+        if (inProgressDay == dayKey && startedAt > 0L &&
+            nowMs >= startedAt && nowMs - startedAt < retryWindowMs
+        ) return false
+
+        // Migrate the previous timestamp cadence. Old versions recorded the timestamp
+        // before networking, so treat a same-day legacy timestamp as already checked.
+        if (prefs.getString("last_update_check_local_day", null).isNullOrBlank()) {
+            val legacyCheck = prefs.getLong("last_update_check_ms", 0L)
+            if (legacyCheck > 0L && UpdateSchedulePolicy.localDayKey(legacyCheck) == dayKey) {
+                prefs.edit().putString("last_update_check_local_day", dayKey).commit()
+                return false
+            }
+        }
+
+        return prefs.edit()
+            .putString("update_check_in_progress_day", dayKey)
+            .putLong("update_check_started_at_ms", nowMs)
+            .commit()
+    }
+
+    @Synchronized
+    fun isDailyUpdateCheckInProgress(dayKey: String, nowMs: Long): Boolean {
+        if (prefs.getString("update_check_in_progress_day", null) != dayKey) return false
+        val startedAt = prefs.getLong("update_check_started_at_ms", 0L)
+        return startedAt > 0L && nowMs >= startedAt && nowMs - startedAt < 15L * 60L * 1000L
+    }
+
+    @Synchronized
+    fun completeDailyUpdateCheck(dayKey: String, completedAtMs: Long): Boolean {
+        if (prefs.getString("update_check_in_progress_day", null) != dayKey) return false
+        return prefs.edit()
+            .putString("last_update_check_local_day", dayKey)
+            .putLong("last_update_check_ms", completedAtMs)
+            .remove("update_check_in_progress_day")
+            .remove("update_check_started_at_ms")
+            .commit()
+    }
+
+    var pendingUpdateReleaseJson: String?
+        get() = prefs.getString("pending_update_release_json", null)
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrBlank()) editor.remove("pending_update_release_json")
+            else editor.putString("pending_update_release_json", value)
+            editor.commit()
+        }
+
+    @Synchronized
+    fun getOrCreateUpdateRolloutCohortId(): String {
+        val existing = prefs.getString("update_rollout_cohort_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = UUID.randomUUID().toString()
+        prefs.edit().putString("update_rollout_cohort_id", created).commit()
+        return created
+    }
+
     var shortcutStyle: ShortcutStyle
         get() = ShortcutStyle.fromId(prefs.getString("home_shortcut_style", ShortcutStyle.PILL.id))
         set(v) = prefs.edit().putString("home_shortcut_style", v.id).apply()

@@ -2,8 +2,8 @@ name: Android CI
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [main, fix/extension-search-ime-layout]
+    tags: ["v4.0"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -60,7 +60,9 @@ jobs:
   build-release:
     name: Signed Release APK
     needs: build-and-test
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v4.0'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -86,15 +88,23 @@ jobs:
         with:
           cache-provider: basic
 
-      - name: Decode release keystore from secret
+      - name: Require and decode release signing secrets
         env:
           KEYSTORE_B64: ${{ secrets.BOTOVA_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.BOTOVA_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BOTOVA_RELEASE_KEY_PASSWORD }}
         shell: bash
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/botova-release.jks"
-            echo "BOTOVA_RELEASE_STORE_FILE=$RUNNER_TEMP/botova-release.jks" >> "$GITHUB_ENV"
-          fi
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" || { echo "::error::BOTOVA_RELEASE_KEYSTORE_BASE64 is missing."; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "::error::BOTOVA_RELEASE_STORE_PASSWORD is missing."; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "::error::BOTOVA_RELEASE_KEY_ALIAS is missing."; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "::error::BOTOVA_RELEASE_KEY_PASSWORD is missing."; exit 1; }
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/botova-release.jks"
+          test -s "$RUNNER_TEMP/botova-release.jks"
+          chmod 600 "$RUNNER_TEMP/botova-release.jks"
+          echo "BOTOVA_RELEASE_STORE_FILE=$RUNNER_TEMP/botova-release.jks" >> "$GITHUB_ENV"
 
       - name: Assemble release APK
         env:
@@ -103,25 +113,47 @@ jobs:
           BOTOVA_RELEASE_KEY_PASSWORD: ${{ secrets.BOTOVA_RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Generate SHA-256 checksum
+      - name: Verify release APK signature and prepare release assets
+        id: release-assets
         shell: bash
         run: |
-          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          if [ -n "$APK" ]; then
-            sha256sum "$APK" > "${APK}.sha256"
-            cat "${APK}.sha256"
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*.apk" -print -quit)
+          test -n "$APK" || { echo "::error::Release APK was not produced."; exit 1; }
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -x "$APKSIGNER" || { echo "::error::apksigner not found."; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt" 2>&1
+          grep -q "Signer #1 certificate SHA-256 digest:" "$RUNNER_TEMP/apk-signature.txt"
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "$RUNNER_TEMP/apk-signature.txt"
+          mkdir -p release
+          cp "$APK" release/Botova-4.0-arm64.apk
+          (cd release && sha256sum Botova-4.0-arm64.apk > Botova-4.0-arm64.apk.sha256)
+          cat release/Botova-4.0-arm64.apk.sha256
+          echo "APK_SIGNATURE_VERIFIED=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release v4.0
+        if: github.ref == 'refs/tags/v4.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s docs/releases/v4.0.md
+          if gh release view v4.0 >/dev/null 2>&1; then
+            gh release edit v4.0 --title "Botova 4.0" --notes-file docs/releases/v4.0.md --latest
+            gh release upload v4.0 release/Botova-4.0-arm64.apk release/Botova-4.0-arm64.apk.sha256 --clobber
+          else
+            gh release create v4.0 release/Botova-4.0-arm64.apk release/Botova-4.0-arm64.apk.sha256 --title "Botova 4.0" --notes-file docs/releases/v4.0.md --latest
           fi
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: botova-4.0-signed-release
+          path: release/*
+          if-no-files-found: error
 
       - name: Clean up decoded keystore
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/botova-release.jks"
-
-      - name: Upload release APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: botova-release-apk
-          path: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/release/*.apk.sha256
-          if-no-files-found: warn

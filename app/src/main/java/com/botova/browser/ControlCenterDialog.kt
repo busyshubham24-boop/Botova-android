@@ -26,6 +26,8 @@ import android.widget.SeekBar
 import android.os.Handler
 import android.os.Looper
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.concurrent.Executors
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
@@ -209,6 +211,7 @@ class ControlCenterDialog(
     fun destroy() {
         try { layoutStudio?.dismiss() } catch (_: Exception) {}
         layoutStudio = null
+        ViewCompat.setOnApplyWindowInsetsListener(overlayHost, null)
         uiHandler.removeCallbacksAndMessages(null)
         try { thumbExecutor.shutdownNow() } catch (_: Exception) {}
     }
@@ -234,6 +237,9 @@ class ControlCenterDialog(
         revealedPasswordIds.clear()
         val panel = panelContainer
         val scrim = scrimView
+        // The IME listener is scoped to this overlay instance; detach it before
+        // removing the panel so a later keyboard event cannot resize stale views.
+        ViewCompat.setOnApplyWindowInsetsListener(overlayHost, null)
         activeRefresh = null
         activeBackHandler = null
         currentPage = SettingsPage.ROOT
@@ -287,6 +293,8 @@ class ControlCenterDialog(
         val dm = context.resources.displayMetrics
         val hostW = overlayHost.width.takeIf { it > 0 } ?: dm.widthPixels
         val hostH = overlayHost.height.takeIf { it > 0 } ?: dm.heightPixels
+        var imeBottomInset = 0
+        var standardPanelTop = Float.NaN
 
         val scrim = View(context).apply {
             setBackgroundColor(UiKit.SCRIM_MODAL)
@@ -441,15 +449,25 @@ class ControlCenterDialog(
             resizeHandle.background = UiKit.roundedBg(context, soft, 9, accent, 1)
 
             val curHostW = overlayHost.width.takeIf { it > 0 } ?: hostW
-            val curHostH = overlayHost.height.takeIf { it > 0 } ?: hostH
+            val measuredHostH = overlayHost.height.takeIf { it > 0 } ?: hostH
+            // Use the smaller of the resized host and the IME-adjusted baseline. This
+            // handles both adjustResize and hosts that keep their full height with insets.
+            val curHostH = minOf(
+                measuredHostH,
+                (hostH - imeBottomInset).coerceAtLeast(UiKit.dp(context, 260))
+            )
 
             if (floating) {
                 val defaultW = (curHostW * 0.80f).toInt().coerceIn(UiKit.dp(context, 270), (curHostW * 0.94f).toInt())
-                val defaultH = (curHostH * 0.56f).toInt().coerceIn(UiKit.dp(context, 280), (curHostH * 0.82f).toInt())
+                val minDefaultH = UiKit.dp(context, 280)
+                val maxDefaultH = maxOf(minDefaultH, (curHostH * 0.82f).toInt())
+                val defaultH = (curHostH * 0.56f).toInt().coerceIn(minDefaultH, maxDefaultH)
                 val w = app.prefs.settingsFloatW.takeIf { it > 0 }
                     ?.coerceIn(UiKit.dp(context, 260), (curHostW * 0.96f).toInt()) ?: defaultW
+                val minPanelH = UiKit.dp(context, 260)
+                val maxPanelH = maxOf(minPanelH, (curHostH * 0.86f).toInt())
                 val h = app.prefs.settingsFloatH.takeIf { it > 0 }
-                    ?.coerceIn(UiKit.dp(context, 260), (curHostH * 0.86f).toInt()) ?: defaultH
+                    ?.coerceIn(minPanelH, maxPanelH) ?: defaultH
 
                 panelWrap.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.START)
                 val maxX = (curHostW - w).coerceAtLeast(0).toFloat()
@@ -466,11 +484,38 @@ class ControlCenterDialog(
                 val w = (curHostW * 0.94f).toInt()
                 val h = (curHostH * 0.82f).toInt()
                 panelWrap.x = 0f
-                panelWrap.y = 0f
                 panelWrap.translationX = 0f
                 panelWrap.translationY = 0f
-                panelWrap.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                    bottomMargin = UiKit.dp(context, 12)
+                if (imeBottomInset > 0) {
+                    // Keep the sheet's top edge stable while the keyboard is visible.
+                    // Only its lower edge contracts, leaving the search field in place
+                    // instead of translating the whole settings panel upward.
+                    val bottomGap = UiKit.dp(context, 12)
+                    val maxTop = (curHostH - UiKit.dp(context, 260) - bottomGap).coerceAtLeast(0)
+                    val top = if (standardPanelTop.isFinite()) {
+                        standardPanelTop.toInt().coerceIn(0, maxTop)
+                    } else {
+                        (curHostH - h - bottomGap).coerceIn(0, maxTop)
+                    }
+                    val imeAwareHeight = (curHostH - top - bottomGap)
+                        .coerceAtLeast(UiKit.dp(context, 260))
+                    panelWrap.layoutParams = FrameLayout.LayoutParams(
+                        w,
+                        imeAwareHeight,
+                        Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    )
+                    panelWrap.y = top.toFloat()
+                } else {
+                    panelWrap.y = 0f
+                    panelWrap.layoutParams = FrameLayout.LayoutParams(
+                        w,
+                        h,
+                        Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    ).apply {
+                        bottomMargin = UiKit.dp(context, 12)
+                    }
+                    standardPanelTop = (curHostH - h - UiKit.dp(context, 12))
+                        .coerceAtLeast(0).toFloat()
                 }
                 panelWrap.requestLayout()
                 if (animateTransition) {
@@ -478,6 +523,18 @@ class ControlCenterDialog(
                 }
             }
         }
+
+        // Reflow the settings window around the IME. Without this, a floating or
+        // bottom-docked overlay can retain its pre-keyboard bounds and get panned.
+        ViewCompat.setOnApplyWindowInsetsListener(overlayHost) { _, insets ->
+            val nextImeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            if (nextImeBottom != imeBottomInset) {
+                imeBottomInset = nextImeBottom
+                applyWindowModeLayout(animateTransition = false)
+            }
+            insets
+        }
+        ViewCompat.requestApplyInsets(overlayHost)
 
         // Attach drag on header (only active in floating mode)
         val dragSlop = ViewConfiguration.get(context).scaledTouchSlop
