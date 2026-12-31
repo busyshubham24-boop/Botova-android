@@ -2810,7 +2810,8 @@ class MainActivity : Activity() {
                 error: WebRequestError
             ): GeckoResult<String>? {
                 val failed = uri ?: tab.url
-                if (!isInternetAvailable() && failed == tab.url && tab.url.startsWith("http")) {
+                if (!isInternetAvailable() && failed == tab.url && SessionRestorePolicy.isPersistableUrl(tab.url)) {
+                    app.tabManager.setNetworkAvailable(false)
                     tab.pendingNavigationUrl = tab.url
                     tab.isLoading = false
                     tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
@@ -3094,13 +3095,19 @@ class MainActivity : Activity() {
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 tab.isLoading = false
-                if (success) {
+                val waitingForNetwork = tab.pendingNavigationUrl != null &&
+                    tab.pageStatus == TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                if (waitingForNetwork) {
+                    // The about:blank fallback used to cancel an offline load is not a real
+                    // successful navigation; keep the previous page record and queued URL.
+                    tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                } else if (success) {
                     tab.pageStatus = TabPageStatus.LOADED.storageValue
                     tab.hasRecordedPage = true
                     tab.previewUrl = tab.url
                     tab.previewTitle = tab.title
                     tab.pendingNavigationUrl = null
-                } else if (tab.pageStatus != TabPageStatus.WAITING_FOR_NETWORK.storageValue) {
+                } else {
                     tab.pageStatus = TabPageStatus.ERROR.storageValue
                 }
                 app.tabManager.persistTabs()
@@ -3110,7 +3117,7 @@ class MainActivity : Activity() {
                         progressBar.animate().alpha(0f).setDuration(200L).withEndAction {
                             progressBar.visibility = View.INVISIBLE
                         }.start()
-                        if (success && !tab.isHome) {
+                        if (success && !waitingForNetwork && !tab.isHome) {
                             val isolateGoogle = app.prefs.isolateGoogleAuthToSite || app.prefs.blockGoogleSso
                             if (GoogleSsoIsolationPolicy.shouldSchedulePostOAuthPurge(isolateGoogle, tab.visitedGoogleAuth, tab.url)) {
                                 scheduleSettledGoogleAuthPurge(tab)
