@@ -294,68 +294,62 @@ object AnimKit {
     }
 
     fun animateDrawerEntry(root: View, fromRight: Boolean) {
-        if (reducedMotionEnabled) return
-        root.animate().cancel()
-        root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        val shift = (root.resources.displayMetrics.widthPixels * 0.24f) * (if (fromRight) 1f else -1f)
+        if (reducedMotionEnabled) {
+            cancelManagedTransition(root)
+            root.alpha = 1f
+            root.translationX = 0f
+            root.scaleX = 1f
+            root.scaleY = 1f
+            return
+        }
+        val width = root.width.takeIf { it > 0 }?.toFloat()
+            ?: root.layoutParams?.width?.takeIf { it > 0 }?.toFloat()
+            ?: root.resources.displayMetrics.widthPixels * 0.72f
+        val shift = (width + 8f) * (if (fromRight) 1f else -1f)
         root.alpha = 0f
         root.translationX = shift
         root.scaleX = 0.97f
         root.scaleY = 0.97f
-        applyTransientMotionBlur(root, 10f, 1f, 220L)
-
-        val alphaAnim = ObjectAnimator.ofFloat(root, View.ALPHA, 0f, 1f).apply {
-            duration = 170L
-            interpolator = DEFAULT_EFFECTS
+        applyTransientMotionBlur(root, 5f, 0.5f, 200L)
+        val set = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(root, View.ALPHA, 0f, 1f).apply { duration = 160L; interpolator = DEFAULT_EFFECTS },
+                ObjectAnimator.ofFloat(root, View.TRANSLATION_X, shift, 0f).apply { duration = 250L; interpolator = STANDARD_FAST_SPATIAL },
+                ObjectAnimator.ofFloat(root, View.SCALE_X, 0.97f, 1f).apply { duration = 250L; interpolator = STANDARD_FAST_SPATIAL },
+                ObjectAnimator.ofFloat(root, View.SCALE_Y, 0.97f, 1f).apply { duration = 250L; interpolator = STANDARD_FAST_SPATIAL }
+            )
         }
-        val txAnim = ObjectAnimator.ofFloat(root, View.TRANSLATION_X, shift, 0f).apply {
-            duration = 320L
-            interpolator = EXPRESSIVE_DEFAULT_SPATIAL
-        }
-        val sxAnim = ObjectAnimator.ofFloat(root, View.SCALE_X, 0.97f, 1f).apply {
-            duration = 300L
-            interpolator = STANDARD_FAST_SPATIAL
-        }
-        val syAnim = ObjectAnimator.ofFloat(root, View.SCALE_Y, 0.97f, 1f).apply {
-            duration = 300L
-            interpolator = STANDARD_FAST_SPATIAL
-        }
-        AnimatorSet().apply {
-            playTogether(alphaAnim, txAnim, sxAnim, syAnim)
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    root.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-                override fun onAnimationCancel(animation: Animator) {
-                    root.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-            })
-            start()
-        }
+        startManagedTransition(root, set) { root.translationX = 0f }
     }
 
     fun animateDrawerExit(root: View, toRight: Boolean, onEnd: () -> Unit) {
+        animateDrawerExit(root, toRight, null, onEnd)
+    }
+
+    fun animateDrawerExit(root: View, toRight: Boolean, shiftDistancePx: Float?, onEnd: () -> Unit) {
         if (reducedMotionEnabled) {
+            cancelManagedTransition(root)
+            root.alpha = 1f
+            root.translationX = 0f
+            root.scaleX = 1f
+            root.scaleY = 1f
             onEnd()
             return
         }
-        root.animate().cancel()
-        root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        val shift = (root.resources.displayMetrics.widthPixels * 0.22f) * (if (toRight) 1f else -1f)
-        applyTransientMotionBlur(root, 8f, 0.5f, 145L)
-        root.animate()
-            .alpha(0f)
-            .translationX(shift)
-            .scaleX(0.97f)
-            .scaleY(0.97f)
-            .setDuration(155L)
-            .setInterpolator(EMPHASIZED_ACCEL)
-            .withEndAction {
-                root.setLayerType(View.LAYER_TYPE_NONE, null)
-                clearMotionBlur(root)
-                onEnd()
-            }
-            .start()
+        val width = root.width.takeIf { it > 0 }?.toFloat()
+            ?: root.layoutParams?.width?.takeIf { it > 0 }?.toFloat()
+            ?: root.resources.displayMetrics.widthPixels * 0.72f
+        val shift = (shiftDistancePx ?: (width + 8f)) * (if (toRight) 1f else -1f)
+        applyTransientMotionBlur(root, 4f, 0.5f, 145L)
+        val set = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(root, View.ALPHA, root.alpha, 0f).apply { duration = 155L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(root, View.TRANSLATION_X, root.translationX, shift).apply { duration = 175L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(root, View.SCALE_X, root.scaleX, 0.98f).apply { duration = 175L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(root, View.SCALE_Y, root.scaleY, 0.98f).apply { duration = 175L; interpolator = EMPHASIZED_ACCEL }
+            )
+        }
+        startManagedTransition(root, set, onEnd)
     }
 
     fun animateSectionSlide(container: View, direction: Int) {
