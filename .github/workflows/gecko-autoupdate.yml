@@ -115,7 +115,7 @@ jobs:
               output.write(f"current={current}\n")
               output.write(f"target={latest}\n")
               output.write(f"needed={'true' if latest != current else 'false'}\n")
-              output.write(f"rollback={'true' if rollback else 'false'}\\n")
+              output.write(f"rollback={'true' if rollback else 'false'}\n")
           PY
 
       - name: Apply candidate in temporary workspace only
@@ -254,7 +254,7 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
           test -s "$RUNNER_TEMP/release.jks"
 
-      - name: Update GeckoView, app version and engine identity
+      - name: Update GeckoView dependency and app version
         env:
           NEW_VERSION: ${{ steps.version.outputs.target }}
         shell: bash
@@ -286,25 +286,6 @@ jobs:
           with open(path, "w", encoding="utf-8") as file:
               file.write(text)
 
-          ua_path = "app/src/main/java/com/botova/browser/BotovaApp.kt"
-          with open(ua_path, encoding="utf-8") as file:
-              ua_text = file.read()
-          ua_lines = ua_text.splitlines(keepends=True)
-          changed = 0
-          major = version.split(".", 1)[0]
-          for index, line in enumerate(ua_lines):
-              if "Mozilla/5.0 (" not in line:
-                  continue
-              updated = re.sub(r"(rv:|Gecko/|Firefox/)\d+\.0\b",
-                               lambda match: re.sub(r"\d+\.0\b", major + ".0", match.group(0)),
-                               line)
-              if updated != line:
-                  ua_lines[index] = updated
-                  changed += 1
-          if changed != 2:
-              raise SystemExit(f"Expected to update two User-Agent lines, changed {changed}")
-          with open(ua_path, "w", encoding="utf-8") as file:
-              file.write("".join(ua_lines))
           PY
 
       - name: Run static audit, unit tests and signed release build
@@ -348,7 +329,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/build.gradle.kts app/src/main/java/com/botova/browser/BotovaApp.kt
+          git add app/build.gradle.kts
           git diff --cached --quiet && { echo "::error::No version changes staged"; exit 1; }
           git commit -m "Approve GeckoView $TARGET_VERSION after protected review"
           git push origin HEAD:main
