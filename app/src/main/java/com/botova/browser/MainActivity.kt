@@ -210,6 +210,7 @@ class MainActivity : Activity() {
     private var pendingFilePromptObj: GeckoSession.PromptDelegate.FilePrompt? = null
     private var pendingAndroidPermCallback: GeckoSession.PermissionDelegate.Callback? = null
     private var lastChromeIconKey: String = ""
+    private var lastRecordedPreviewRenderKey: String = ""
     // A single worker keeps pixel scaling/JPEG encoding away from Gecko's UI callbacks.
     // Only one capture may be queued or processed at a time, avoiding bitmap pile-ups.
     private val thumbnailWorkInFlight = AtomicBoolean(false)
@@ -2471,30 +2472,50 @@ class MainActivity : Activity() {
     }
 
     private fun renderRecordedPagePreview(tab: TabItem) {
-        if (tab.isPrivate) {
-            recordedPreviewImage.setImageDrawable(null)
-            recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
-        } else {
-            val bitmap = tab.thumbnail?.takeUnless { it.isRecycled }
-                ?: TabPreviewStore.load(this, tab.id, tab.previewFileName)?.also { tab.thumbnail = it }
-            recordedPreviewImage.setImageBitmap(bitmap)
-            recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
+        val online = isInternetAvailable()
+        val existingBitmap = tab.thumbnail?.takeUnless { it.isRecycled }
+        val initialKey = buildString {
+            append(tab.id).append('|')
+            append(tab.previewFileName.orEmpty()).append('|')
+            append(tab.previewTitle).append('|').append(tab.previewUrl).append('|')
+            append(tab.hasRecordedPage).append('|').append(online).append('|')
+            append(existingBitmap?.let { System.identityHashCode(it) } ?: 0)
         }
+        // updateChrome() runs for many unrelated state changes. Avoid re-decoding a
+        // saved thumbnail and re-binding identical text on every toolbar refresh.
+        if (initialKey == lastRecordedPreviewRenderKey) return
+
+        val bitmap = if (tab.isPrivate) {
+            null
+        } else {
+            existingBitmap ?: TabPreviewStore.load(this, tab.id, tab.previewFileName)?.also {
+                tab.thumbnail = it
+            }
+        }
+        recordedPreviewImage.setImageBitmap(bitmap)
+        recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
         recordedPreviewTitle.text = tab.previewTitle.ifBlank {
             tab.title.ifBlank { "Saved page" }
         }
         recordedPreviewUrl.text = tab.previewUrl.ifBlank { tab.url }
-        val hasVisualRecord = tab.hasRecordedPage &&
-            (!tab.isPrivate && (tab.thumbnail?.isRecycled == false || tab.previewFileName != null))
+        val hasVisualRecord = tab.hasRecordedPage && !tab.isPrivate &&
+            (bitmap != null || tab.previewFileName != null)
         recordedPreviewStatus.text = when {
-            isInternetAvailable() && hasVisualRecord ->
+            online && hasVisualRecord ->
                 "Reconnecting… your recorded page is being resumed."
-            isInternetAvailable() ->
+            online ->
                 "Reconnecting… destination is queued."
             hasVisualRecord ->
                 "Waiting for internet · your page record is preserved."
             else ->
                 "Waiting for internet · destination is queued."
+        }
+        lastRecordedPreviewRenderKey = buildString {
+            append(tab.id).append('|')
+            append(tab.previewFileName.orEmpty()).append('|')
+            append(tab.previewTitle).append('|').append(tab.previewUrl).append('|')
+            append(tab.hasRecordedPage).append('|').append(online).append('|')
+            append(bitmap?.let { System.identityHashCode(it) } ?: 0)
         }
     }
 
@@ -3929,7 +3950,7 @@ class MainActivity : Activity() {
         val isLoadingNow = tab?.isLoading == true && !isHome
         urlInput.hint = BrowserUiLabels.addressBarHint(app.prefs.activeSearchProvider.displayName, isPriv)
         val hostNow = extractHost(tab?.url ?: "")
-        val pausedNow = hostNow.isNotEmpty() && app.prefs.getPausedHosts().contains(hostNow.lowercase())
+        val pausedNow = app.prefs.isHostPaused(hostNow)
         UiKit.setA11yLabel(shieldIconView, BrowserUiLabels.shieldAccessibilityLabel(tab?.url, app.prefs.adBlockEnabled, pausedNow))
         UiKit.setA11yLabel(reloadBtn, if (isLoadingNow) "Stop loading" else "Reload page")
         UiKit.setA11yLabel(tabCountBtn, "${app.tabManager.tabs.size} open tabs. Tap to switch tabs")
