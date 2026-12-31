@@ -11,13 +11,21 @@ Botova Browser is an open-source, privacy-focused, and customizable Android web 
 [![Engine](https://img.shields.io/badge/Engine-Mozilla%20GeckoView%20162-FF7139?style=flat-square)](https://mozilla.github.io/geckoview/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0EA5E9?style=flat-square)](LICENSE)
 
-[Download Botova 4.0 APK](https://github.com/busyshubham24-boop/Botova-android/releases/download/v4.0/v4.apk) | [Official Website](https://botovabrowser.github.io/) | [Release Notes](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
+[Download Botova 4.0 APK](https://github.com/busyshubham24-boop/Botova-android/releases/download/v4.0/v4.apk) | [Official Website](https://botovabrowser.github.io/) | [Release Notes](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Architecture & Boundaries](ARCHITECTURE.md) | [Security](SECURITY.md)
 
 ## Overview
 
 Most independent Android browsers are lightweight wrappers around Android System WebView, which restricts them to Chromium's WebView engine and Google's update cycle. Mainstream browsers ship full engines, but often bundle telemetry, cloud sign-in prompts, or rigid interfaces.
 
 Botova takes a different path. It embeds **Mozilla GeckoView 162** directly in a clean Kotlin shell backed by a compiled Rust/C native core and automated JVM regression tests. Every feature—from ad blocking and tracking-parameter stripping to on-device DevTools and credential encryption—runs locally on your phone with zero Google Play Services, zero Firebase, and zero analytics SDKs.
+
+## Product Identity & Subsystem Boundaries
+
+Botova is a **fast, private, customizable GeckoView browser for Android**—not an unbounded all-in-one suite. Every capability sits inside one of three strict architectural rings (see [ARCHITECTURE.md](ARCHITECTURE.md)):
+
+- **Ring 1 — Trusted Core (Always On):** GeckoView 162 navigation/tabs, `libbotova_core.so` Rust/C filtering, fingerprint protection, and fail-closed verified updates. Nothing outside Ring 1 can weaken or hide security controls.
+- **Ring 2 — Isolated Features (Opt-In / Lazy):** Layout Studio & runtime JSON UI packs, Firefox WebExtensions manager, on-device DevTools JS terminal, and omnibar visual search. Each stays out of the way until opened and fails closed without breaking browsing.
+- **Ring 3 — OS-Delegated Services:** System autofill and external password managers stay behind Android platform boundaries rather than mixing into page DOM, extensions, or themes.
 
 ## What's New in Botova 4.0
 
@@ -100,9 +108,11 @@ Download `v4.apk` from [GitHub Releases (v4.0)](https://github.com/busyshubham24
 
 ```bash
 sha256sum -c v4.apk.sha256
+# Verified v4.apk SHA-256: 75ae7cdfa103c6ded28f99f475a9e86f509139f7f9a35d01ba161f091667ba45
+# Signer Cert SHA-256:    1ffc11bf95bcc1a28c55a26b134ea464b4b57e4a29d8e791db1b61dfb9055dad
 ```
 
-**Upgrade warning:** Botova 3.1 was signed with the GitHub Actions debug keystore, while 4.0 is signed with the configured long-lived release key. Android therefore will not install 4.0 as an in-place update over 3.1. Back up important data, uninstall 3.1, and then install 4.0. Uninstalling may erase local app data.
+**Upgrade warning:** Botova 3.1 was signed with the GitHub Actions debug keystore, while 4.0 is signed with the configured long-lived release key. Android therefore will not install 4.0 as an in-place update over 3.1. Back up important data, uninstall 3.1, and then install 4.0. Uninstalling may erase local app data. **Can't update with 3.1.**
 
 ## Build from Source
 
