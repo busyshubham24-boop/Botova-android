@@ -650,7 +650,9 @@ object AnimKit {
         view.translationY = fromY
         view.scaleX = 0.96f
         view.scaleY = 0.96f
+        beginMotionBlur(view)
         view.animate()
+            .setUpdateListener { updateMotionBlur(view) }
             .alpha(1f)
             .translationY(0f)
             .scaleX(1f)
@@ -658,6 +660,7 @@ object AnimKit {
             .setStartDelay((index * 24L).coerceAtMost(140L))
             .setDuration(260L)
             .setInterpolator(STANDARD_FAST_SPATIAL)
+            .withEndAction { clearMotionBlur(view) }
             .start()
     }
 
@@ -681,7 +684,9 @@ object AnimKit {
         root.scaleX = COLD_START_START_SCALE
         root.scaleY = COLD_START_START_SCALE
         root.translationY = shiftPx
+        beginMotionBlur(root)
         root.animate()
+            .setUpdateListener { updateMotionBlur(root) }
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
@@ -690,6 +695,7 @@ object AnimKit {
             .setInterpolator(STANDARD_FAST_SPATIAL)
             .withEndAction {
                 root.setLayerType(View.LAYER_TYPE_NONE, null)
+                clearMotionBlur(root)
             }
             .start()
     }
@@ -700,13 +706,15 @@ object AnimKit {
             return
         }
         view.animate().cancel()
+        beginMotionBlur(view)
         view.animate()
+            .setUpdateListener { updateMotionBlur(view) }
             .alpha(0f)
             .scaleX(0.84f)
             .scaleY(0.84f)
             .setDuration(155L)
             .setInterpolator(EMPHASIZED_ACCEL)
-            .withEndAction { onEnd() }
+            .withEndAction { clearMotionBlur(view); onEnd() }
             .start()
     }
 
@@ -756,12 +764,15 @@ object AnimKit {
         if (reducedMotionEnabled) return
         view.alpha = 0f
         view.translationX = -8f
+        beginMotionBlur(view)
         view.animate()
+            .setUpdateListener { updateMotionBlur(view) }
             .alpha(1f)
             .translationX(0f)
             .setStartDelay((index.coerceIn(0, 10) * 12L))
             .setDuration(170L)
             .setInterpolator(FAST_EFFECTS)
+            .withEndAction { clearMotionBlur(view) }
             .start()
     }
 
@@ -771,12 +782,15 @@ object AnimKit {
         view.animate().cancel()
         view.alpha = 0f
         view.translationY = 8f
+        beginMotionBlur(view)
         view.animate()
+            .setUpdateListener { updateMotionBlur(view) }
             .alpha(1f)
             .translationY(0f)
             .setStartDelay((index.coerceIn(0, 8) * 18L))
             .setDuration(200L)
             .setInterpolator(STANDARD_FAST_SPATIAL)
+            .withEndAction { clearMotionBlur(view) }
             .start()
     }
 }
