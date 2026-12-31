@@ -21,7 +21,7 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 
 ### Significant changes since 3.1
 - **Firefox WebExtensions manager:** added dedicated extension discovery/search, management UI, permission-aware install flows, and keyboard-safe search/settings layouts.
-- **Visual and text input:** paste images directly into the omnibar, combine image search with a typed query, use Botova-styled image context actions, and upload text files as page input.
+- **Visual search input:** paste images directly into the omnibar, combine image search with a typed query, and use Botova-styled image context actions.
 - **Tab and navigation upgrades:** added tab page-state previews, improved session restoration, a search overlay, pull-to-refresh, and an extension sidebar.
 - **Developer tools:** expanded the on-device inspector with a shell-style JavaScript terminal and improved console/network/DOM/storage workflows.
 - **Fingerprint and network privacy:** added a real GeckoView fingerprint-protection policy, consistent browser identity/locale handling, and network privacy controls.
