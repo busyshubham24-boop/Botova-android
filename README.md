@@ -25,7 +25,7 @@ Compared with 3.1, version 4.0 brings major changes across browser customization
 
 - **Runtime UI packs and Layout Studio:** edit semantic color tokens, density, spacing, radius, text scale, toolbar placement, menus, and settings layouts from JSON; create and adjust custom layouts.
 - **Firefox WebExtensions:** dedicated extension management and search, with keyboard-aware settings and search panels.
-- **Image and text input:** paste images into the omnibar, combine visual search with text, use Botova-styled image context actions, and provide text files as text input.
+- **Image input and contextual search:** paste images into the omnibar, combine visual search with a typed query, and use Botova-styled image context actions.
 - **Tab workflow:** page-state previews, improved session restoration, a search overlay, pull-to-refresh, and an extension sidebar.
 - **Developer tools:** a shell-style JavaScript terminal alongside improved on-device console, network, DOM, and storage tools.
 - **Privacy and native core:** GeckoView fingerprint-protection policy, consistent browser identity and locale, network privacy controls, and Rust/C core hardening.
