@@ -3490,7 +3490,8 @@ class MainActivity : Activity() {
         tab.isHomePage = false
         tab.url = targetUrl
         tab.blockedOnTab = 0
-        if (!online && !blockedByNsfw) {
+        val requiresNetwork = SessionRestorePolicy.isPersistableUrl(targetUrl)
+        if (requiresNetwork && !online && !blockedByNsfw) {
             tab.pendingNavigationUrl = targetUrl
             tab.isLoading = false
             tab.isHibernated = tab.session == null || tab.isHibernated
