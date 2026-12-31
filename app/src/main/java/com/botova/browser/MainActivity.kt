@@ -194,6 +194,8 @@ class MainActivity : Activity() {
     private var pendingPasswordImportCallback: (() -> Unit)? = null
     private var pendingVisualCallback: ((File, Bitmap) -> Unit)? = null
     private var stagedVisualUploadFile: File? = null
+    private var stagedVisualUploadTabId: String? = null
+    private var stagedVisualUploadHost: String? = null
     private var pendingFilePromptResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
     private var pendingFilePromptObj: GeckoSession.PromptDelegate.FilePrompt? = null
     private var pendingAndroidPermCallback: GeckoSession.PermissionDelegate.Callback? = null
@@ -653,14 +655,16 @@ class MainActivity : Activity() {
                 }
             },
             onOpenPrivateSearch = { url, stagedFile ->
-                stagedVisualUploadFile = stagedFile
                 captureActiveThumbnail()
-                app.tabManager.createTab(
+                val visualTab = app.tabManager.createTab(
                     url = url,
                     isPrivate = true,
                     select = true,
                     delegateBinder = ::bindSessionDelegates
                 )
+                stagedVisualUploadFile = stagedFile
+                stagedVisualUploadTabId = if (stagedFile != null) visualTab.id else null
+                stagedVisualUploadHost = if (stagedFile != null) Uri.parse(url).host?.lowercase() else null
                 attachActiveTab(forceResume = true, animateKind = "create")
                 if (stagedFile != null) {
                     SlideNotice.show(this, "Private visual search ready — tap upload to use stripped photo", "lens")
@@ -2290,12 +2294,27 @@ class MainActivity : Activity() {
                 )
                 attachActiveTab(forceResume = true, animateKind = "create")
             },
-            onFilePromptRequest = { _, prompt ->
+            onFilePromptRequest = { requestSession, prompt ->
                 val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
                 val staged = stagedVisualUploadFile
-                if (staged != null && staged.exists()) {
+                val requestHost = Uri.parse(tab.url).host?.lowercase()
+                val expectedHost = stagedVisualUploadHost
+                val isIntendedVisualSearchPrompt =
+                    staged != null &&
+                    staged.exists() &&
+                    tab.isPrivate &&
+                    tab.id == stagedVisualUploadTabId &&
+                    tab.id == app.tabManager.activeTabId &&
+                    requestSession === tab.session &&
+                    !expectedHost.isNullOrBlank() &&
+                    (requestHost == expectedHost ||
+                        requestHost == "www.$expectedHost" ||
+                        expectedHost == "www.$requestHost")
+                if (isIntendedVisualSearchPrompt) {
                     stagedVisualUploadFile = null
-                    res.complete(prompt.confirm(this@MainActivity, Uri.fromFile(staged)))
+                    stagedVisualUploadTabId = null
+                    stagedVisualUploadHost = null
+                    res.complete(prompt.confirm(this@MainActivity, Uri.fromFile(staged!!)))
                     res
                 } else {
                     pendingFilePromptResult = res
