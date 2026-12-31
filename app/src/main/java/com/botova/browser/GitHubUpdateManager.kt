@@ -558,35 +558,67 @@ object GitHubUpdateManager {
         onReady: () -> Unit,
         onError: (String) -> Unit
     ) {
+        val expectedSha = UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest)
         if (!UpdateVersionPolicy.isAllowedDownloadUrl(asset.downloadUrl)) {
             onError("Blocked untrusted download host")
             return
         }
+        if (expectedSha == null || asset.sizeBytes !in 1..UpdateVersionPolicy.MAX_APK_BYTES) {
+            onError("Release integrity metadata is missing; installation blocked")
+            return
+        }
+
         ioExecutor.execute {
-            val updatesDir = File(activity.cacheDir, "updates").apply { mkdirs() }
-            val tempFile = File(updatesDir, "botova-update.apk.part")
-            val finalFile = File(updatesDir, "botova-update.apk")
+            val updatesDir = File(activity.filesDir, "updates")
+            val tempFile = File(updatesDir, "botova-update-$expectedSha.apk.part")
+            val finalFile = File(updatesDir, "botova-update-$expectedSha.apk")
             var conn: HttpURLConnection? = null
             try {
-                if (tempFile.exists()) tempFile.delete()
+                if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+                    throw IllegalStateException("Cannot create update storage")
+                }
+                if (finalFile.exists()) {
+                    try {
+                        if (UpdateSecurityPolicy.sha256(finalFile).equals(expectedSha, ignoreCase = true)) {
+                            verifyApkForInstalledApp(activity.applicationContext, finalFile)
+                            mainHandler.post {
+                                if (!activity.isFinishing && !activity.isDestroyed) {
+                                    onReady()
+                                    launchApkInstaller(activity, finalFile)
+                                }
+                            }
+                            return@execute
+                        }
+                    } catch (_: Exception) {
+                        // A cached candidate that no longer verifies is never handed to Android.
+                    }
+                    finalFile.delete()
+                }
+
+                // A process death can leave only this .part file. Never reuse it as an APK.
+                if (tempFile.exists() && !tempFile.delete()) {
+                    throw IllegalStateException("Cannot remove incomplete update download")
+                }
                 conn = (URL(asset.downloadUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 12_000
                     readTimeout = 20_000
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "BotovaBrowser (Android)")
+                    setRequestProperty("Accept-Encoding", "identity")
                 }
                 val code = conn.responseCode
-                if (code !in 200..299) {
-                    throw IllegalStateException("Download failed (HTTP $code)")
-                }
-                val finalUrl = conn.url.toString()
-                if (!UpdateVersionPolicy.isAllowedDownloadUrl(finalUrl)) {
+                if (code !in 200..299) throw IllegalStateException("Download failed (HTTP $code)")
+                if (!UpdateVersionPolicy.isAllowedDownloadUrl(conn.url.toString())) {
                     throw SecurityException("Blocked redirect to untrusted host")
                 }
-                val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: asset.sizeBytes
-                if (totalBytes > UpdateVersionPolicy.MAX_APK_BYTES) {
-                    throw IllegalStateException("APK exceeds safety size limit")
+
+                val responseLength = conn.contentLengthLong
+                if (responseLength > 0L && responseLength != asset.sizeBytes) {
+                    throw SecurityException("APK length does not match release metadata")
+                }
+                if (responseLength > UpdateVersionPolicy.MAX_APK_BYTES) {
+                    throw SecurityException("APK exceeds safety size limit")
                 }
 
                 var downloaded = 0L
@@ -594,42 +626,52 @@ object GitHubUpdateManager {
                 var headerRead = 0
                 BufferedInputStream(conn.inputStream, 32 * 1024).use { input ->
                     FileOutputStream(tempFile).use { output ->
-                        val buf = ByteArray(32 * 1024)
+                        val buffer = ByteArray(32 * 1024)
                         var lastUiPct = -1
                         while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) continue
                             if (headerRead < 4) {
-                                val take = minOf(4 - headerRead, n)
-                                System.arraycopy(buf, 0, header, headerRead, take)
+                                val take = minOf(4 - headerRead, count)
+                                System.arraycopy(buffer, 0, header, headerRead, take)
                                 headerRead += take
                             }
-                            downloaded += n
-                            if (downloaded > UpdateVersionPolicy.MAX_APK_BYTES) {
-                                throw IllegalStateException("APK exceeded safety size limit")
+                            downloaded += count
+                            if (downloaded > asset.sizeBytes || downloaded > UpdateVersionPolicy.MAX_APK_BYTES) {
+                                throw SecurityException("APK exceeded its declared size")
                             }
-                            output.write(buf, 0, n)
-                            if (totalBytes > 0L) {
-                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastUiPct) {
-                                    lastUiPct = pct
-                                    val mbDone = String.format(Locale.US, "%.1f", downloaded / (1024.0 * 1024.0))
-                                    val mbTot = String.format(Locale.US, "%.1f", totalBytes / (1024.0 * 1024.0))
-                                    mainHandler.post { onProgress(pct, "Downloading $mbDone / $mbTot MB ($pct%)") }
-                                }
+                            output.write(buffer, 0, count)
+                            val percent = ((downloaded * 100L) / asset.sizeBytes).toInt().coerceIn(0, 100)
+                            if (percent != lastUiPct) {
+                                lastUiPct = percent
+                                val doneMb = String.format(Locale.US, "%.1f", downloaded / (1024.0 * 1024.0))
+                                val totalMb = String.format(Locale.US, "%.1f", asset.sizeBytes / (1024.0 * 1024.0))
+                                mainHandler.post { onProgress(percent, "Downloading $doneMb / $totalMb MB ($percent%)") }
                             }
                         }
+                        output.flush()
+                        output.fd.sync()
                     }
                 }
 
-                if (headerRead < 4 || !UpdateVersionPolicy.isValidApkHeader(header)) {
-                    tempFile.delete()
-                    throw IllegalStateException("Downloaded file is not a valid APK archive")
+                if (downloaded != asset.sizeBytes) {
+                    throw SecurityException("Download is incomplete")
                 }
-                if (finalFile.exists()) finalFile.delete()
+                if (headerRead < 4 || !UpdateVersionPolicy.isValidApkHeader(header)) {
+                    throw SecurityException("Downloaded file is not a valid APK archive")
+                }
+                val actualSha = UpdateSecurityPolicy.sha256(tempFile)
+                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                    throw SecurityException("APK SHA-256 verification failed")
+                }
+
+                // Match package ID, monotonically increasing versionCode, and the installed
+                // signing certificate before the installer is ever launched.
+                verifyApkForInstalledApp(activity.applicationContext, tempFile)
+
                 if (!tempFile.renameTo(finalFile)) {
-                    tempFile.copyTo(finalFile, overwrite = true)
-                    tempFile.delete()
+                    throw IllegalStateException("Could not atomically finalize verified APK")
                 }
 
                 mainHandler.post {
@@ -643,6 +685,52 @@ object GitHubUpdateManager {
             } finally {
                 conn?.disconnect()
             }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkForInstalledApp(context: Context, apkFile: File) {
+        val packageManager = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val installed = packageManager.getPackageInfo(context.packageName, flags)
+        val candidate = packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            ?: throw SecurityException("Android could not parse candidate APK")
+
+        if (candidate.packageName != context.packageName) {
+            throw SecurityException("APK package name does not match Botova")
+        }
+
+        val installedVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            installed.longVersionCode
+        } else {
+            installed.versionCode.toLong()
+        }
+        val candidateVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            candidate.longVersionCode
+        } else {
+            candidate.versionCode.toLong()
+        }
+        if (candidateVersionCode <= installedVersionCode) {
+            throw SecurityException("APK versionCode is not newer than the installed version")
+        }
+
+        fun signerDigests(info: PackageInfo): Set<String> {
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners
+            } else {
+                info.signatures
+            } ?: return emptySet()
+            return signatures.map { UpdateSecurityPolicy.sha256Bytes(it.toByteArray()) }.toSet()
+        }
+
+        val installedSigners = signerDigests(installed)
+        val candidateSigners = signerDigests(candidate)
+        if (installedSigners.isEmpty() || candidateSigners != installedSigners) {
+            throw SecurityException("APK signer does not match the installed Botova signing identity")
         }
     }
 
