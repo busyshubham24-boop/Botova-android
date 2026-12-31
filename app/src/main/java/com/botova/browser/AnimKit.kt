@@ -52,6 +52,40 @@ object AnimKit {
     val SPRING_OVERSHOOT = OvershootInterpolator(1.08f)
 
     private val blurClearTasks = WeakHashMap<View, Runnable>()
+    private val activeTransitions = WeakHashMap<View, Animator>()
+
+    /** One animation owner per view. A cancelled transition cannot run its completion callback. */
+    private fun startManagedTransition(view: View, animator: Animator, onEnd: () -> Unit = {}) {
+        val previous = activeTransitions.put(view, animator)
+        previous?.cancel()
+        view.animate().cancel()
+        view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        animator.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (activeTransitions[view] !== animation) return
+                activeTransitions.remove(view)
+                view.setLayerType(View.LAYER_TYPE_NONE, null)
+                clearMotionBlur(view)
+                onEnd()
+            }
+
+            override fun onAnimationCancel(animation: Animator) {
+                if (activeTransitions[view] !== animation) return
+                activeTransitions.remove(view)
+                view.setLayerType(View.LAYER_TYPE_NONE, null)
+                clearMotionBlur(view)
+            }
+        })
+        animator.start()
+    }
+
+    fun cancelManagedTransition(view: View) {
+        val active = activeTransitions.remove(view)
+        active?.cancel()
+        view.animate().cancel()
+        view.setLayerType(View.LAYER_TYPE_NONE, null)
+        clearMotionBlur(view)
+    }
 
     fun applyTransientMotionBlur(view: View, radiusX: Float, radiusY: Float, durationMs: Long = 170L) {
         if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
@@ -163,66 +197,100 @@ object AnimKit {
     }
 
     fun animateSheetEntry(root: View) {
-        if (reducedMotionEnabled) return
-        root.animate().cancel()
-        root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        if (reducedMotionEnabled) {
+            cancelManagedTransition(root)
+            root.alpha = 1f
+            root.translationY = 0f
+            root.scaleX = 1f
+            root.scaleY = 1f
+            return
+        }
         root.alpha = 0f
         root.translationY = 44f
         root.scaleX = 0.96f
         root.scaleY = 0.96f
-        applyTransientMotionBlur(root, 1f, 10f, 220L)
-
-        val alphaAnim = ObjectAnimator.ofFloat(root, View.ALPHA, 0f, 1f).apply {
-            duration = 175L
-            interpolator = DEFAULT_EFFECTS
+        applyTransientMotionBlur(root, 1f, 7f, 220L)
+        val set = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(root, View.ALPHA, 0f, 1f).apply { duration = 175L; interpolator = DEFAULT_EFFECTS },
+                ObjectAnimator.ofFloat(root, View.TRANSLATION_Y, 44f, 0f).apply { duration = 300L; interpolator = EXPRESSIVE_DEFAULT_SPATIAL },
+                ObjectAnimator.ofFloat(root, View.SCALE_X, 0.96f, 1f).apply { duration = 300L; interpolator = EXPRESSIVE_DEFAULT_SPATIAL },
+                ObjectAnimator.ofFloat(root, View.SCALE_Y, 0.96f, 1f).apply { duration = 300L; interpolator = EXPRESSIVE_DEFAULT_SPATIAL }
+            )
         }
-        val tyAnim = ObjectAnimator.ofFloat(root, View.TRANSLATION_Y, 44f, 0f).apply {
-            duration = 320L
-            interpolator = EXPRESSIVE_DEFAULT_SPATIAL
-        }
-        val sxAnim = ObjectAnimator.ofFloat(root, View.SCALE_X, 0.96f, 1f).apply {
-            duration = 320L
-            interpolator = EXPRESSIVE_DEFAULT_SPATIAL
-        }
-        val syAnim = ObjectAnimator.ofFloat(root, View.SCALE_Y, 0.96f, 1f).apply {
-            duration = 320L
-            interpolator = EXPRESSIVE_DEFAULT_SPATIAL
-        }
-        AnimatorSet().apply {
-            playTogether(alphaAnim, tyAnim, sxAnim, syAnim)
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    root.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-                override fun onAnimationCancel(animation: Animator) {
-                    root.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-            })
-            start()
-        }
+        startManagedTransition(root, set)
     }
 
     fun animateSheetExit(root: View, onEnd: () -> Unit) {
         if (reducedMotionEnabled) {
+            cancelManagedTransition(root)
+            root.alpha = 1f
+            root.translationY = 0f
+            root.scaleX = 1f
+            root.scaleY = 1f
             onEnd()
             return
         }
-        root.animate().cancel()
-        root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        applyTransientMotionBlur(root, 0.5f, 7f, 140L)
-        root.animate()
-            .alpha(0f)
-            .translationY(34f)
-            .scaleX(0.96f)
-            .scaleY(0.96f)
-            .setDuration(155L)
-            .setInterpolator(EMPHASIZED_ACCEL)
-            .withEndAction {
-                root.setLayerType(View.LAYER_TYPE_NONE, null)
-                clearMotionBlur(root)
-                onEnd()
-            }
-            .start()
+        applyTransientMotionBlur(root, 0.5f, 5f, 145L)
+        val set = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(root, View.ALPHA, root.alpha, 0f).apply { duration = 155L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(root, View.TRANSLATION_Y, root.translationY, 26f).apply { duration = 155L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(root, View.SCALE_X, root.scaleX, 0.98f).apply { duration = 155L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(root, View.SCALE_Y, root.scaleY, 0.98f).apply { duration = 155L; interpolator = EMPHASIZED_ACCEL }
+            )
+        }
+        startManagedTransition(root, set, onEnd)
+    }
+
+    /** Chrome-like omnibox transition: the suggestions surface unfolds from its top edge. */
+    fun animateSearchOverlayEntry(root: View) {
+        cancelManagedTransition(root)
+        if (reducedMotionEnabled) {
+            root.alpha = 1f
+            root.translationY = 0f
+            root.scaleY = 1f
+            return
+        }
+        root.pivotY = 0f
+        root.alpha = 0f
+        root.translationY = -8f
+        root.scaleY = 0.975f
+        val set = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(root, View.ALPHA, 0f, 1f).apply { duration = 145L; interpolator = DEFAULT_EFFECTS },
+                ObjectAnimator.ofFloat(root, View.TRANSLATION_Y, -8f, 0f).apply { duration = 225L; interpolator = STANDARD_FAST_SPATIAL },
+                ObjectAnimator.ofFloat(root, View.SCALE_Y, 0.975f, 1f).apply { duration = 225L; interpolator = STANDARD_FAST_SPATIAL }
+            )
+        }
+        startManagedTransition(root, set) {
+            root.pivotY = root.height / 2f
+            root.translationY = 0f
+            root.scaleY = 1f
+        }
+    }
+
+    fun animateSearchOverlayExit(root: View, onEnd: () -> Unit) {
+        if (reducedMotionEnabled) {
+            cancelManagedTransition(root)
+            root.alpha = 1f
+            root.translationY = 0f
+            root.scaleY = 1f
+            onEnd()
+            return
+        }
+        root.pivotY = 0f
+        val set = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(root, View.ALPHA, root.alpha, 0f).apply { duration = 125L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(root, View.TRANSLATION_Y, root.translationY, -5f).apply { duration = 150L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(root, View.SCALE_Y, root.scaleY, 0.985f).apply { duration = 150L; interpolator = EMPHASIZED_ACCEL }
+            )
+        }
+        startManagedTransition(root, set) {
+            root.pivotY = root.height / 2f
+            onEnd()
+        }
     }
 
     fun animateDrawerEntry(root: View, fromRight: Boolean) {
