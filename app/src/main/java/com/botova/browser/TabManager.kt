@@ -45,7 +45,8 @@ data class TabItem(
     var snapshotGeneration: Long = 0L,
     // Visual Search staging belongs to this tab and is never persisted.
     var stagedVisualUploadFile: File? = null,
-    var stagedVisualUploadHost: String? = null
+    var stagedVisualUploadHost: String? = null,
+    var stagedVisualSearchQuery: String = ""
 ) {
     val isHome: Boolean get() = isHomePage
 }
