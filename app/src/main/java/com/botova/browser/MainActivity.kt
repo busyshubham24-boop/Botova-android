@@ -3491,6 +3491,7 @@ class MainActivity : Activity() {
         // Offline navigation therefore creates a visible tab record, not a doomed request.
         tab.isHomePage = false
         tab.url = targetUrl
+        tab.savedSessionState = null
         tab.blockedOnTab = 0
         val requiresNetwork = SessionRestorePolicy.isPersistableUrl(targetUrl)
         if (requiresNetwork && !online && !blockedByNsfw) {
@@ -3506,7 +3507,6 @@ class MainActivity : Activity() {
         }
 
         tab.pendingNavigationUrl = null
-        tab.savedSessionState = null
         tab.isLoading = true
         tab.pageStatus = if (blockedByNsfw) TabPageStatus.LOADED.storageValue
             else TabPageStatus.LOADING.storageValue
