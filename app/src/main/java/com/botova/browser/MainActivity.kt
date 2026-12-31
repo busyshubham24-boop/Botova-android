@@ -991,7 +991,17 @@ class MainActivity : Activity() {
             onPullToRefresh = {
                 val tab = app.tabManager.getActiveTab()
                 if (tab != null && !tab.isHome && lastScrollY <= 0) {
-                    if (tab.isLoading) tab.session?.stop() else requestTabReload(tab)
+                    if (tab.isLoading) {
+                        tab.session?.stop()
+                    } else {
+                        requestTabReload(tab)
+                        // Offline/pending reloads don't receive a Gecko page-stop callback.
+                        (activityRoot as? GestureChromeLayout)?.post {
+                            if (!tab.isLoading) {
+                                (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
+                            }
+                        }
+                    }
                     true
                 } else false
             }
@@ -1002,6 +1012,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
+
+        (activityRoot as? GestureChromeLayout)?.bringToFront()
 
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3381,6 +3393,7 @@ class MainActivity : Activity() {
                 app.tabManager.persistTabs()
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
                         progressTrickleAnim?.cancel()
                         AnimKit.animateFadeOut(progressBar, 200L) {
                             progressBar.visibility = View.INVISIBLE
