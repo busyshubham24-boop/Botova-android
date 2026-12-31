@@ -13,6 +13,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
 
 /**
  * First-class extension UI host:
@@ -259,6 +260,10 @@ class ExtensionUiCoordinator(
                 background = UiKit.roundedBg(activity, UiKit.BG_CARD, 12, UiKit.BORDER_SUBTLE)
                 setPadding(UiKit.dp(activity, 11), UiKit.dp(activity, 10), UiKit.dp(activity, 10), UiKit.dp(activity, 10))
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = UiKit.dp(activity, 7) }
+            }
+            val textCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 if (enabled && action?.enabled != false) {
                     setOnClickListener {
                         try { action?.click() } catch (_: Exception) {}
@@ -266,20 +271,82 @@ class ExtensionUiCoordinator(
                     }
                 }
             }
-            val textCol = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            }
             textCol.addView(UiKit.label(activity, ext.metaData.name?.takeIf { it.isNotBlank() } ?: ext.id, 13f, UiKit.TEXT_PRIMARY, bold = true).apply {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
-            textCol.addView(UiKit.label(activity, if (!enabled) "Disabled" else if (action != null) "Enabled · action available" else "Enabled", 10.5f, UiKit.TEXT_MUTED))
+            textCol.addView(UiKit.label(activity, if (!enabled) "Disabled" else if (action != null) "Enabled · tap to run" else "Enabled", 10.5f, UiKit.TEXT_MUTED))
             row.addView(textCol)
-            row.addView(UiKit.label(activity, if (enabled) "ON" else "OFF", 10f, if (enabled) UiKit.COLOR_SUCCESS else UiKit.TEXT_MUTED, bold = true).apply {
-                background = UiKit.roundedBg(activity, if (enabled) app.prefs.accent.softHex else UiKit.BG_SURFACE, 7)
-                setPadding(UiKit.dp(activity, 7), UiKit.dp(activity, 4), UiKit.dp(activity, 7), UiKit.dp(activity, 4))
-            })
+
+            val optionsUrl = ext.metaData.optionsPageUrl
+            if (!optionsUrl.isNullOrBlank()) {
+                val optionsButton = ImageView(activity).apply {
+                    setImageDrawable(UiKit.iconDrawable("settings", UiKit.TEXT_SECONDARY))
+                    contentDescription = "Open ${ext.metaData.name ?: "extension"} options"
+                    background = UiKit.roundedBg(activity, Color.TRANSPARENT, 8)
+                    setPadding(UiKit.dp(activity, 6), UiKit.dp(activity, 6), UiKit.dp(activity, 6), UiKit.dp(activity, 6))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(activity, 32), UiKit.dp(activity, 32))
+                    setOnClickListener {
+                        closeExtensionSidebar()
+                        onOpenUrlInNewTab(optionsUrl)
+                    }
+                }
+                row.addView(optionsButton)
+            }
+
+            if (!ext.isBuiltIn) {
+                val toggle = android.widget.Switch(activity).apply {
+                    isChecked = enabled
+                    contentDescription = "Enable ${ext.metaData.name ?: ext.id}"
+                    isEnabled = true
+                }
+                val listener = android.widget.CompoundButton.OnCheckedChangeListener { button, checked ->
+                    button.isEnabled = false
+                    val controller = try { app.geckoRuntime.webExtensionController } catch (_: Exception) {
+                        button.setOnCheckedChangeListener(null)
+                        button.isChecked = enabled
+                        button.isEnabled = true
+                        return@OnCheckedChangeListener
+                    }
+                    val result = try {
+                        if (checked) controller.enable(ext, WebExtensionController.EnableSource.USER)
+                        else controller.disable(ext, WebExtensionController.EnableSource.USER)
+                    } catch (error: Exception) {
+                        null
+                    }
+                    if (result == null) {
+                        button.setOnCheckedChangeListener(null)
+                        button.isChecked = enabled
+                        button.isEnabled = true
+                        SlideNotice.show(activity, "Could not change extension state", "close", UiKit.COLOR_DANGER)
+                        return@OnCheckedChangeListener
+                    }
+                    result.accept(
+                        { updated ->
+                            activity.runOnUiThread {
+                                if (updated != null) app.installedExtensionsCache[updated.id.lowercase()] = updated
+                                app.extensionManager.notifyChanged()
+                                render()
+                            }
+                        },
+                        {
+                            activity.runOnUiThread {
+                                button.setOnCheckedChangeListener(null)
+                                button.isChecked = enabled
+                                button.isEnabled = true
+                                SlideNotice.show(activity, "Extension change failed", "close", UiKit.COLOR_DANGER)
+                            }
+                        }
+                    )
+                }
+                toggle.setOnCheckedChangeListener(listener)
+                row.addView(toggle)
+            } else {
+                row.addView(UiKit.label(activity, if (enabled) "ON" else "OFF", 10f, if (enabled) UiKit.COLOR_SUCCESS else UiKit.TEXT_MUTED, bold = true).apply {
+                    background = UiKit.roundedBg(activity, if (enabled) app.prefs.accent.softHex else UiKit.BG_SURFACE, 7)
+                    setPadding(UiKit.dp(activity, 7), UiKit.dp(activity, 4), UiKit.dp(activity, 7), UiKit.dp(activity, 4))
+                })
+            }
             list.addView(row)
         }
         scroll.addView(list)
