@@ -1250,37 +1250,25 @@ class MainActivity : Activity() {
     }
 
     private fun compressToolbar(force: Boolean = false) {
-        if (isVideoFullscreen) return
-        if (isBarCompressed) return
+        if (isVideoFullscreen || isBarCompressed) return
         val tab = app.tabManager.getActiveTab()
         if (!force && (tab == null || tab.isHome || urlInput.isFocused)) return
         isBarCompressed = true
 
-        val shift = if (app.prefs.bottomOmnibar) omnibarContainer.height.toFloat().coerceAtLeast(120f) else -omnibarContainer.height.toFloat().coerceAtLeast(120f)
-        AnimKit.applyTransientMotionBlur(omnibarContainer, 0.5f, 8f, 180L)
-        omnibarContainer.animate()
-            .translationY(shift)
-            .alpha(0f)
-            .scaleY(0.92f)
-            .setDuration(200L)
-            .setInterpolator(AnimKit.EMPHASIZED_ACCEL)
-            .withEndAction {
-                if (isBarCompressed) omnibarContainer.visibility = View.GONE
-            }
-            .start()
-
-        restoreBarBtn.alpha = 0f
-        restoreBarBtn.scaleX = 0.75f
-        restoreBarBtn.scaleY = 0.75f
-        restoreBarBtn.visibility = View.VISIBLE
+        val shift = if (app.prefs.bottomOmnibar) {
+            omnibarContainer.height.toFloat().coerceAtLeast(120f)
+        } else {
+            -omnibarContainer.height.toFloat().coerceAtLeast(120f)
+        }
         restoreBarBtn.bringToFront()
-        restoreBarBtn.animate()
-            .alpha(app.prefs.barDotOpacity / 100f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(230L)
-            .setInterpolator(AnimKit.SPRING_OVERSHOOT)
-            .start()
+        AnimKit.animateToolbarCompress(
+            toolbar = omnibarContainer,
+            restoreButton = restoreBarBtn,
+            shiftPx = shift,
+            restoreAlpha = app.prefs.barDotOpacity / 100f
+        ) {
+            if (isBarCompressed) omnibarContainer.visibility = View.GONE
+        }
     }
 
     private fun expandToolbar(animated: Boolean = true) {
@@ -1288,28 +1276,17 @@ class MainActivity : Activity() {
         isBarCompressed = false
         omnibarContainer.visibility = View.VISIBLE
         if (animated) {
-            AnimKit.applyTransientMotionBlur(omnibarContainer, 0.5f, 8f, 190L)
-            omnibarContainer.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .scaleY(1f)
-                .setDuration(220L)
-                .setInterpolator(AnimKit.EMPHASIZED_DECEL)
-                .start()
+            AnimKit.animateToolbarExpand(omnibarContainer, restoreBarBtn) {}
         } else {
+            AnimKit.cancelManagedTransition(omnibarContainer)
             omnibarContainer.translationY = 0f
             omnibarContainer.alpha = 1f
             omnibarContainer.scaleY = 1f
+            restoreBarBtn.visibility = View.GONE
+            restoreBarBtn.alpha = 0f
+            restoreBarBtn.scaleX = 0.75f
+            restoreBarBtn.scaleY = 0.75f
         }
-        restoreBarBtn.animate()
-            .alpha(0f)
-            .scaleX(0.75f)
-            .scaleY(0.75f)
-            .setDuration(150L)
-            .withEndAction {
-                restoreBarBtn.visibility = View.GONE
-            }
-            .start()
     }
 
     private fun assembleLayoutOrder() {
