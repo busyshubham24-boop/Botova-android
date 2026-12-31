@@ -63,6 +63,10 @@ class MainActivity : Activity() {
         private const val REQ_IMPORT_PASSWORDS_CSV = 4017
         private const val REQ_GECKO_ANDROID_PERMS = 4018
         private const val REQ_POST_NOTIFICATIONS = 4019
+        private const val REQ_PICK_XPI = 4020
+        private const val REQ_PICK_LAYOUT = 4021
+        private const val REQ_SAVE_LAYOUT = 4022
+        private const val MAX_LAYOUT_IMPORT_CHARS = 256 * 1024
     }
 
     private lateinit var app: BotovaApp
@@ -92,6 +96,8 @@ class MainActivity : Activity() {
     private lateinit var homeOverlay: FrameLayout
     private lateinit var homeManager: HomeScreenManager
     private var _settingsController: ControlCenterDialog? = null
+    private var pendingLayoutExportJson: String? = null
+    private lateinit var extensionUi: ExtensionUiCoordinator
     private val settingsController: ControlCenterDialog
         get() = _settingsController ?: ControlCenterDialog(
             context = this,
@@ -106,6 +112,10 @@ class MainActivity : Activity() {
             onOpenUrl = { url -> navigateInput(url) },
             onImportPasswordsCsv = { onDone -> launchPasswordCsvImporter(onDone) },
             onAddShortcutRequested = { onAdded -> showAddShortcutDialog(onAdded) },
+            onPickXpiFile = { launchXpiPicker() },
+            onOpenExtensionOptions = { url -> openExtensionUrlInNewTab(url) },
+            onPickLayoutFile = { launchLayoutImporter() },
+            onSaveLayoutFile = { json, name -> launchLayoutExporter(json, name) },
             onVisibilityChanged = { visible ->
                 if (!app.prefs.settingsFloatingMode) {
                     AnimKit.setBackdropBlur(rootLayout, visible, 12f)
@@ -215,6 +225,13 @@ class MainActivity : Activity() {
         }
 
         buildUi()
+        if (app.prefs.layoutSafeMode) {
+            rootLayout.post {
+                if (!isFinishing && !isDestroyed) {
+                    SlideNotice.show(this, "Safe Mode active: UI loaded with safe defaults", "shield")
+                }
+            }
+        }
         val shouldRunSilentCacheCleanup = if (savedInstanceState == null) {
             LaunchCacheMaintenancePolicy.shouldClearCaches(app.prefs.incrementLaunchCount())
         } else false
@@ -226,11 +243,22 @@ class MainActivity : Activity() {
         applyImmersiveMode()
         wireShieldCallbacks()
 
+        app.extensionManager.onExtensionsChanged = {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (::extensionUi.isInitialized) {
+                    extensionUi.syncInstalledExtensions()
+                    extensionUi.render()
+                }
+                updateChrome()
+            }
+        }
         val deferColdStartSession = ColdStartLaunchPolicy.shouldDeferSessionCreation(
             isGeckoReady = app.isGeckoReady(),
             allowDeferredBoot = true
         )
-        val incomingUrl = intent?.dataString
+        val handledXpiAtLaunch = handleXpiIntent(intent)
+        val incomingUrl = if (handledXpiAtLaunch) null else intent?.dataString
         if (app.tabManager.tabs.isEmpty()) {
             if (!incomingUrl.isNullOrBlank()) {
                 app.tabManager.createTab(
@@ -313,6 +341,8 @@ class MainActivity : Activity() {
         rootLayout.postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
             app.adBlockSync.syncIfDue(force = false)
+            extensionUi.syncInstalledExtensions()
+            app.extensionManager.checkForUpdates(force = false)
             GitHubUpdateManager.checkIfDueInBackground(this, app.prefs) { release ->
                 if (isFinishing || isDestroyed) return@checkIfDueInBackground
                 if (UpdateVersionPolicy.shouldAutoInstall(app.prefs.autoInstallUpdates, release)) {
@@ -382,6 +412,8 @@ class MainActivity : Activity() {
             return
         }
         app.adBlockSync.syncIfDue(force = false)
+        app.extensionManager.checkForUpdates(force = false)
+        extensionUi.syncInstalledExtensions()
         attachActiveTab(forceResume = true, animateKind = "none")
         homeManager.refresh(forceRebuild = false)
         homeManager.refreshStatsAndClock()
@@ -405,6 +437,7 @@ class MainActivity : Activity() {
         app.shieldBridge.onBlockedHit = null
         app.nsfwGuardBridge.onNsfwBlocked = null
         app.shieldBridge.onRulesSyncedToEngine = null
+        if (::extensionUi.isInitialized) extensionUi.hidePopup()
         searchSuggestionClient.shutdown()
         homeManager.destroy()
         _settingsController?.destroy()
@@ -425,6 +458,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (handleXpiIntent(intent)) return
         val url = intent?.dataString
         if (!url.isNullOrBlank()) {
             app.tabManager.createTab(url = url, isPrivate = false, select = true, delegateBinder = ::bindSessionDelegates)
@@ -523,6 +557,34 @@ class MainActivity : Activity() {
                             }
                         }
                     }.start()
+                }
+            }
+            REQ_PICK_XPI -> {
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { uri -> sideloadExtensionFromUri(uri) }
+                }
+            }
+            REQ_PICK_LAYOUT -> {
+                if (resultCode == RESULT_OK) {
+                    data?.data?.let { uri ->
+                        val text = readLayoutFileText(uri)
+                        if (text != null) {
+                            _settingsController?.importLayoutText(text)
+                        } else {
+                            SlideNotice.show(this, "Could not read layout file", "close", UiKit.COLOR_DANGER)
+                        }
+                    }
+                }
+            }
+            REQ_SAVE_LAYOUT -> {
+                val json = pendingLayoutExportJson
+                pendingLayoutExportJson = null
+                if (resultCode == RESULT_OK && data?.data != null && json != null) {
+                    if (writeLayoutFile(data.data!!, json)) {
+                        SlideNotice.show(this, "Layout saved as .botova-ui", "check")
+                    } else {
+                        SlideNotice.show(this, "Could not save layout file", "close", UiKit.COLOR_DANGER)
+                    }
                 }
             }
             REQ_WEB_FILE_UPLOAD -> {
@@ -750,6 +812,19 @@ class MainActivity : Activity() {
     }
 
     private fun applyFullThemeRefresh() {
+        try {
+            applyFullThemeRefreshInternal()
+        } catch (_: Exception) {
+            // Runtime recovery: a broken custom layout falls back to the hard-coded safe pack.
+            app.prefs.enterLayoutSafeMode("Layout refresh failed")
+            try {
+                applyFullThemeRefreshInternal()
+                SlideNotice.show(this, "Layout error: Safe Mode enabled", "shield", UiKit.COLOR_DANGER)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun applyFullThemeRefreshInternal() {
         UiKit.syncTheme(this, app.prefs)
         applySystemBarColors()
         activityRoot.setBackgroundColor(UiKit.BG_BAR)
@@ -771,6 +846,7 @@ class MainActivity : Activity() {
         findInput.setHintTextColor(UiKit.TEXT_MUTED)
         findInput.background = UiKit.roundedBg(this, UiKit.BG_CARD, 11, UiKit.BORDER_LIGHT)
         restoreBarBtn.background = UiKit.roundedBg(this, UiKit.BG_GLASS, 21, UiKit.BORDER_SUBTLE, 1)
+        applyToolbarStyle()
         lastChromeIconKey = ""
         _devToolsSheet?.applyTheme()
         assembleLayoutOrder()
@@ -859,7 +935,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        activityRoot = FrameLayout(this).apply {
+        activityRoot = GestureChromeLayout(this) { dir -> handleLayoutGesture(dir) }.apply {
             setBackgroundColor(UiKit.BG_BAR)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -937,10 +1013,6 @@ class MainActivity : Activity() {
             )
         }
 
-        omnibarContainer = buildOmnibar()
-        suggestionsPanel = buildSuggestionsPanel()
-        assembleLayoutOrder()
-
         overlayHost = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -948,12 +1020,28 @@ class MainActivity : Activity() {
             )
         }
 
+        extensionUi = ExtensionUiCoordinator(
+            activity = this,
+            app = app,
+            popupHost = overlayHost,
+            activeSessionProvider = { app.tabManager.getActiveTab()?.session },
+            activePrivateProvider = { app.tabManager.getActiveTab()?.isPrivate == true },
+            onCreateExtensionTab = { url, isPrivate -> createExtensionTab(url, isPrivate) },
+            onOpenUrlInNewTab = { url -> openExtensionUrlInNewTab(url) },
+            onChromeChanged = { updateChrome() }
+        )
+
+        omnibarContainer = buildOmnibar()
+        suggestionsPanel = buildSuggestionsPanel()
+        assembleLayoutOrder()
+
         // ControlCenterDialog & DevToolsSheet are created lazily on first open for instant cold start.
 
         activityRoot.addView(rootLayout)
         activityRoot.addView(overlayHost)
         setContentView(activityRoot)
         homeManager.refresh(forceRebuild = true)
+        applyToolbarStyle()
     }
 
     private fun positionRestoreButton() {
@@ -1372,6 +1460,7 @@ class MainActivity : Activity() {
         UiKit.setA11yLabel(newTabBtn, "New tab")
         UiKit.setA11yLabel(menuBtn, "Browser menu")
         outer.addView(bar)
+        outer.addView(extensionUi.actionStrip)
         outer.addView(secondaryActionBar)
         return outer
     }
@@ -1380,17 +1469,19 @@ class MainActivity : Activity() {
         if (!::omnibarPrimaryRow.isInitialized || !::secondaryActionBar.isInitialized) return
         val dm = resources.displayMetrics
         val widthDp = ((dm.widthPixels / dm.density).toInt()).coerceAtLeast(320)
+        val barSchema = app.prefs.activeUiThemeSpec().toolbar
+        val slotSet = UiThemeSpec.sanitizeSlots(barSchema.slots.ifEmpty { UiThemeSpec.DEFAULT_TOOLBAR_SLOTS }).toSet()
         val enabled = mutableListOf<ToolbarButton>()
-        if (app.prefs.showBarBackBtn) enabled.add(ToolbarButton.BACK)
-        if (app.prefs.showBarReloadBtn) enabled.add(ToolbarButton.RELOAD)
-        if (app.prefs.showBarHomeBtn) enabled.add(ToolbarButton.HOME)
-        if (app.prefs.showBarBookmarkBtn) enabled.add(ToolbarButton.BOOKMARK)
-        if (app.prefs.showBarDevToolsBtn) enabled.add(ToolbarButton.DEVTOOLS)
-        if (app.prefs.showBarNewTabBtn) enabled.add(ToolbarButton.NEW_TAB)
+        if (app.prefs.showBarBackBtn && "back" in slotSet) enabled.add(ToolbarButton.BACK)
+        if (app.prefs.showBarReloadBtn && "reload" in slotSet) enabled.add(ToolbarButton.RELOAD)
+        if (app.prefs.showBarHomeBtn && "home" in slotSet) enabled.add(ToolbarButton.HOME)
+        if (app.prefs.showBarBookmarkBtn && "bookmark" in slotSet) enabled.add(ToolbarButton.BOOKMARK)
+        if (app.prefs.showBarDevToolsBtn && "devtools" in slotSet) enabled.add(ToolbarButton.DEVTOOLS)
+        if (app.prefs.showBarNewTabBtn && "new_tab" in slotSet) enabled.add(ToolbarButton.NEW_TAB)
 
         val focused = ::urlInput.isInitialized && urlInput.isFocused
-        val structuralPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = false)
-        val focusPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = focused)
+        val structuralPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = false, schema = barSchema)
+        val focusPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = focused, schema = barSchema)
 
         fun viewFor(btn: ToolbarButton): View = when (btn) {
             ToolbarButton.BACK -> backBtn
@@ -1402,27 +1493,41 @@ class MainActivity : Activity() {
         }
 
         val allOptionalViews = listOf(backBtn, reloadBtn, homeBtn, bookmarkBtn, devToolsBtn, newTabBtn)
-        val structuralKey = "$widthDp|${structuralPlan.primaryButtons.joinToString(",")}|${structuralPlan.overflowButtons.joinToString(",")}"
+        val orderedSlotIds = UiThemeSpec.sanitizeSlots(barSchema.slots.ifEmpty { UiThemeSpec.DEFAULT_TOOLBAR_SLOTS })
+        val structuralKey = "$widthDp|${orderedSlotIds.joinToString(",")}|${barSchema.secondarySlots.joinToString(",")}|" +
+            "${structuralPlan.primaryButtons.joinToString(",")}|${structuralPlan.overflowButtons.joinToString(",")}"
         if (structuralKey != lastToolbarLayoutKey) {
             lastToolbarLayoutKey = structuralKey
-            // Never detach addressPill (which hosts focused urlInput) — only reparent sibling buttons.
+            // Never detach a focused addressPill (it hosts urlInput + IME); reparent siblings around it.
+            if (!focused) (addressPill.parent as? ViewGroup)?.removeView(addressPill)
             (allOptionalViews + listOf(tabCountBtn, menuBtn)).forEach { v ->
                 (v.parent as? ViewGroup)?.removeView(v)
             }
-            if (addressPill.parent == null) {
-                omnibarPrimaryRow.addView(addressPill)
+            val added = HashSet<String>()
+            orderedSlotIds.forEach { id ->
+                when (id) {
+                    "address" -> if (added.add(id) && addressPill.parent == null) omnibarPrimaryRow.addView(addressPill)
+                    "tab_count" -> if (added.add(id)) omnibarPrimaryRow.addView(tabCountBtn)
+                    "menu" -> if (added.add(id)) omnibarPrimaryRow.addView(menuBtn)
+                    else -> {
+                        val btn = ToolbarButton.fromSlotId(id)
+                        if (btn != null && btn in structuralPlan.primaryButtons && added.add(id)) {
+                            val v = viewFor(btn)
+                            v.layoutParams = LinearLayout.LayoutParams(UiKit.dp(this, 36), UiKit.dp(this, 36))
+                            omnibarPrimaryRow.addView(v)
+                        }
+                    }
+                }
             }
-            if (ToolbarButton.BACK in structuralPlan.primaryButtons) {
-                backBtn.layoutParams = LinearLayout.LayoutParams(UiKit.dp(this, 36), UiKit.dp(this, 36))
-                omnibarPrimaryRow.addView(backBtn, 0)
-            }
-            structuralPlan.primaryButtons.filter { it != ToolbarButton.BACK }.forEach { btn ->
+            // Safety net: address pill, tab count and menu must always exist in the bar.
+            if (addressPill.parent == null) omnibarPrimaryRow.addView(addressPill)
+            if ("tab_count" !in added) omnibarPrimaryRow.addView(tabCountBtn)
+            if ("menu" !in added) omnibarPrimaryRow.addView(menuBtn)
+            structuralPlan.primaryButtons.filter { it.slotId !in added }.forEach { btn ->
                 val v = viewFor(btn)
                 v.layoutParams = LinearLayout.LayoutParams(UiKit.dp(this, 36), UiKit.dp(this, 36))
                 omnibarPrimaryRow.addView(v)
             }
-            omnibarPrimaryRow.addView(tabCountBtn)
-            omnibarPrimaryRow.addView(menuBtn)
 
             structuralPlan.overflowButtons.forEach { btn ->
                 val v = viewFor(btn)
@@ -1430,6 +1535,7 @@ class MainActivity : Activity() {
                 secondaryActionBar.addView(v)
             }
         }
+        extensionUi.actionStrip.visibility = if (barSchema.showExtensions) extensionUi.actionStrip.visibility else View.GONE
 
         // Toggle visibility only on focus transitions so addressPill keeps focus & IME without crashing.
         addressPill.visibility = View.VISIBLE
@@ -2383,6 +2489,8 @@ class MainActivity : Activity() {
             }
         }
 
+        if (::extensionUi.isInitialized) extensionUi.attachToSession(session)
+
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!title.isNullOrBlank()) {
@@ -2800,6 +2908,7 @@ class MainActivity : Activity() {
         }
 
         layoutAdaptiveOmnibar()
+        if (::extensionUi.isInitialized) extensionUi.render()
 
         val isBookmarked = tab != null && tab.url.startsWith("http") && app.prefs.isBookmarked(tab.url)
         val isDevOpen = _devToolsSheet?.root?.visibility == View.VISIBLE
@@ -3158,6 +3267,219 @@ class MainActivity : Activity() {
                 )
             }
         ).show()
+    }
+
+    private fun applyToolbarStyle() {
+        if (!::omnibarContainer.isInitialized || !::omnibarPrimaryRow.isInitialized) return
+        val spec = app.prefs.activeUiThemeSpec()
+        val floating = spec.toolbar.style == "floating"
+        if (floating) {
+            if (::rootLayout.isInitialized) rootLayout.setBackgroundColor(UiKit.BG_BASE)
+            omnibarContainer.setBackgroundColor(Color.TRANSPARENT)
+            val side = UiKit.dp(this, 8)
+            omnibarContainer.setPadding(side, UiKit.dp(this, 4), side, UiKit.dp(this, 4))
+            omnibarPrimaryRow.background = UiKit.roundedBg(this, UiKit.BG_GLASS, 22, UiKit.BORDER_SUBTLE, 1)
+            omnibarPrimaryRow.elevation = UiKit.dp(this, 7).toFloat()
+        } else {
+            if (::rootLayout.isInitialized) rootLayout.setBackgroundColor(UiKit.BG_BAR)
+            omnibarContainer.setBackgroundColor(UiKit.BG_BAR)
+            omnibarContainer.setPadding(0, 0, 0, 0)
+            omnibarPrimaryRow.background = null
+            omnibarPrimaryRow.elevation = 0f
+        }
+    }
+
+    private fun handleLayoutGesture(direction: SwipeDirection) {
+        if (isFinishing || isDestroyed) return
+        val action = SwipeGesturePolicy.actionFor(app.prefs.activeUiThemeSpec(), direction)
+        if (action == "none" || action.isBlank()) return
+        try {
+            when (action) {
+                "back" -> app.tabManager.getActiveTab()?.let { handleSmartBack(it) }
+                "forward" -> app.tabManager.getActiveTab()?.session?.goForward()
+                "reload" -> {
+                    val tab = app.tabManager.getActiveTab() ?: return
+                    when {
+                        tab.isHome -> homeManager.refresh(forceRebuild = true)
+                        tab.isLoading -> tab.session?.stop()
+                        else -> tab.session?.reload()
+                    }
+                }
+                "new_tab" -> {
+                    captureActiveThumbnail()
+                    app.tabManager.createTab(url = "", isPrivate = false, select = true, delegateBinder = ::bindSessionDelegates)
+                    attachActiveTab(forceResume = true, animateKind = "create")
+                    homeManager.refresh(forceRebuild = true)
+                }
+                "tabs" -> openTabSwitcher()
+                "home" -> app.tabManager.getActiveTab()?.let { goHome(it) }
+                "toggle_toolbar" -> if (isBarCompressed) expandToolbar() else compressToolbar(force = true)
+                "side_tab" -> sideTabController.open(0)
+                "menu" -> openBrowserMenu()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun launchLayoutImporter() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_LAYOUT)
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Could not open layout file picker", "close", UiKit.COLOR_DANGER)
+        }
+    }
+
+    private fun launchLayoutExporter(json: String, name: String) {
+        pendingLayoutExportJson = json
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = LayoutSchema.MIME_TYPE
+            putExtra(Intent.EXTRA_TITLE, name.ifBlank { "botova-layout${UiThemeSpec.FILE_EXTENSION}" })
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_SAVE_LAYOUT)
+        } catch (_: Exception) {
+            pendingLayoutExportJson = null
+            SlideNotice.show(this, "Could not open save dialog", "close", UiKit.COLOR_DANGER)
+        }
+    }
+
+    private fun readLayoutFileText(uri: Uri): String? = try {
+        contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+            val sb = StringBuilder()
+            val buf = CharArray(4096)
+            while (sb.length < MAX_LAYOUT_IMPORT_CHARS) {
+                val n = reader.read(buf)
+                if (n <= 0) break
+                sb.append(buf, 0, n)
+            }
+            sb.toString()
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun writeLayoutFile(uri: Uri, json: String): Boolean = try {
+        val out = contentResolver.openOutputStream(uri, "wt") ?: return false
+        out.use { stream ->
+            stream.write(json.toByteArray(Charsets.UTF_8))
+            stream.flush()
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun launchXpiPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/x-xpinstall", "application/zip", "application/octet-stream"))
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_XPI)
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Could not open file picker", "close", UiKit.COLOR_DANGER)
+        }
+    }
+
+    private fun sideloadExtensionFromUri(uri: Uri) {
+        SlideNotice.show(this, "Sideloading .xpi extension...", "extensions")
+        app.extensionManager.sideloadFromUri(uri) { ext, err ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (ext != null) {
+                    SlideNotice.show(this, "${ext.metaData.name ?: "Extension"} installed", "check")
+                    _settingsController?.refreshIfOpen()
+                    extensionUi.syncInstalledExtensions()
+                    updateChrome()
+                } else {
+                    SlideNotice.show(this, "Sideload failed: ${err?.message ?: "invalid .xpi file"}", "close", UiKit.COLOR_DANGER)
+                }
+            }
+        }
+    }
+
+    private fun handleXpiIntent(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        if (intent.action != Intent.ACTION_VIEW) return false
+        val scheme = data.scheme?.lowercase()
+        if (scheme != "content" && scheme != "file") return false
+        val mime = intent.type.orEmpty()
+        val path = data.toString().substringBefore('?')
+        val isXpi = mime == "application/x-xpinstall" || path.endsWith(".xpi", ignoreCase = true) ||
+            app.extensionManager.isXpiFileName(data.lastPathSegment)
+        if (!isXpi) return false
+        sideloadExtensionFromUri(data)
+        return true
+    }
+
+    private fun openExtensionUrlInNewTab(url: String) {
+        if (isFinishing || isDestroyed || url.isBlank()) return
+        try {
+            captureActiveThumbnail()
+            app.tabManager.createTab(
+                url = url,
+                isPrivate = false,
+                select = true,
+                delegateBinder = ::bindSessionDelegates
+            )
+            attachActiveTab(forceResume = true, animateKind = "create")
+            updateChrome()
+        } catch (_: Exception) {}
+    }
+
+    /** Creates a live GeckoSession + tab for WebExtension tabs.create / options pages. */
+    private fun createExtensionTab(url: String, isPrivate: Boolean): GeckoSession? {
+        if (isFinishing || isDestroyed) return null
+        return try {
+            val settings = GeckoSessionSettings.Builder()
+                .usePrivateMode(isPrivate)
+                .useTrackingProtection(true)
+                .allowJavascript(app.prefs.jsEnabled)
+                .userAgentMode(
+                    if (app.prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                    else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                )
+                .userAgentOverride(BotovaApp.resolveUserAgent(app.prefs.desktopMode))
+                .viewportMode(
+                    if (app.prefs.desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                    else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                )
+                .build()
+            val newSession = GeckoSession(settings)
+            val newTab = TabItem(
+                url = url,
+                title = url,
+                isPrivate = isPrivate,
+                isHomePage = false,
+                isLoading = true,
+                isHibernated = false,
+                session = newSession,
+                awaitingGeckoOpen = true
+            )
+            bindSessionDelegates(newTab, newSession)
+            try { newSession.open(app.geckoRuntime) } catch (_: Exception) {}
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                captureActiveThumbnail()
+                app.tabManager.tabs.add(newTab)
+                app.tabManager.setActiveId(newTab.id)
+                app.tabManager.persistTabs()
+                attachActiveTab(forceResume = true, animateKind = "create")
+                updateChrome()
+            }
+            newSession
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun openControlCenter(

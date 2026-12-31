@@ -57,13 +57,21 @@ object UiKit {
     }
 
     fun syncTheme(context: Context, prefs: PrefsManager) {
-        themeSpec = prefs.activeUiThemeSpec()
-        isLightMode = prefs.isEffectiveLightMode(context)
-        densityScale = prefs.uiDensity.scale
-        showDescriptions = prefs.showDescriptions
-        currentIconTheme = prefs.iconTheme
-        AnimKit.motionBlurEnabled = prefs.motionBlurEnabled
-        AnimKit.syncReducedMotion(context)
+        try {
+            themeSpec = prefs.activeUiThemeSpec()
+            isLightMode = prefs.isEffectiveLightMode(context)
+            densityScale = prefs.uiDensity.scale
+            showDescriptions = prefs.showDescriptions
+            currentIconTheme = prefs.iconTheme
+            AnimKit.motionBlurEnabled = prefs.motionBlurEnabled
+            AnimKit.syncReducedMotion(context)
+        } catch (_: Exception) {
+            // Hard-coded fallback: never let a bad layout block first paint.
+            prefs.enterLayoutSafeMode("Theme sync failed")
+            themeSpec = UiThemeSpec.SAFE_MODE
+            densityScale = 1f
+            showDescriptions = true
+        }
     }
 
     // Design System spacing, radii, and accessibility tokens

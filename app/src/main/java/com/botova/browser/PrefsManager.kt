@@ -645,6 +645,10 @@ class PrefsManager(private val appContext: Context) {
                 blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
+                dohEnabled = true
+                dohPresetId = DohPreset.QUAD9.id
+                echEnabled = true
+                webrtcLeakProtection = true
                 autoHibernateTabs = true
                 nsfwFilterEnabled = false
                 newTabOnRestart = true
@@ -690,6 +694,10 @@ class PrefsManager(private val appContext: Context) {
                 blockGoogleSso = false
                 stripTrackingParams = true
                 httpsOnly = true
+                dohEnabled = true
+                dohPresetId = DohPreset.QUAD9.id
+                echEnabled = true
+                webrtcLeakProtection = true
                 autoHibernateTabs = true
                 nsfwFilterEnabled = false
                 newTabOnRestart = true
@@ -835,56 +843,114 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getBoolean("compact_settings_v3", true)
         set(v) = prefs.edit().putBoolean("compact_settings_v3", v).apply()
 
+    // ==================== SAFE MODE / LAYOUT RECOVERY ====================
+    var layoutSafeMode: Boolean
+        get() = prefs.getBoolean("ui_layout_safe_mode", false)
+        set(v) = prefs.edit().putBoolean("ui_layout_safe_mode", v).apply()
+
+    var layoutSafeModeReason: String
+        get() = prefs.getString("ui_layout_safe_reason", "") ?: ""
+        set(v) = prefs.edit().putString("ui_layout_safe_reason", v).apply()
+
+    /** Hard-coded fallback. Never reads custom JSON, so it works even when a saved pack is corrupt. */
+    fun enterLayoutSafeMode(reason: String = "") {
+        layoutSafeMode = true
+        layoutSafeModeReason = reason.take(180)
+        prefs.edit()
+            .putString("ui_theme_spec_id", UiThemeSpec.ID_SAFE)
+            .putBoolean("bottom_omnibar", true)
+            .putBoolean("compact_menu_v3", true)
+            .putBoolean("compact_settings_v3", true)
+            .putBoolean("settings_floating_mode", false)
+            .putBoolean("show_descriptions", true)
+            .putBoolean("bar_btn_devtools", false)
+            .putBoolean("bar_btn_back", false)
+            .putBoolean("bar_btn_reload", false)
+            .putBoolean("bar_btn_home", false)
+            .putBoolean("bar_btn_bookmark", false)
+            .putBoolean("bar_btn_newtab", false)
+            .apply()
+    }
+
     fun activeUiThemeSpec(): UiThemeSpec {
+        if (layoutSafeMode) return UiThemeSpec.SAFE_MODE
         val id = uiThemeSpecId
+        if (id == UiThemeSpec.ID_SAFE) return UiThemeSpec.SAFE_MODE
         if (id == UiThemeSpec.ID_CUSTOM) {
-            return UiThemeSpec.fromJson(uiThemeSpecJson) ?: UiThemeSpec.MINIMAL
+            val parsed = try { UiThemeSpec.fromJson(uiThemeSpecJson) } catch (_: Exception) { null }
+            if (parsed == null) {
+                enterLayoutSafeMode("Saved custom layout could not be read")
+                return UiThemeSpec.SAFE_MODE
+            }
+            return parsed
         }
         // Old "security" id maps to the Developer mode so saved settings never break.
         val resolved = if (id == "security") UiThemeSpec.ID_DEVELOPER else id
-        return UiThemeSpec.builtin(resolved) ?: UiThemeSpec.MINIMAL
+        return UiThemeSpec.builtin(resolved) ?: UiThemeSpec.SAFE_MODE
     }
 
     fun applyUiThemePreset(id: String) {
         val spec = UiThemeSpec.builtin(id) ?: return
+        layoutSafeMode = false
+        layoutSafeModeReason = ""
         uiThemeSpecId = spec.id
         applyUiThemeLayout(spec)
     }
 
+    /** Strict: rejects any schema-invalid pack so a broken layout can never be saved. */
     fun applyCustomUiThemeSpec(raw: String): UiThemeSpec? {
-        val spec = UiThemeSpec.fromJson(raw) ?: return null
-        uiThemeSpecJson = spec.toJsonString()
-        uiThemeSpecId = UiThemeSpec.ID_CUSTOM
-        applyUiThemeLayout(spec)
-        return spec
+        val validation = LayoutSchema.validate(raw)
+        if (!validation.ok) return null
+        val spec = try { UiThemeSpec.fromJson(raw) } catch (_: Exception) { null } ?: return null
+        return try {
+            uiThemeSpecJson = spec.toJsonString()
+            uiThemeSpecId = UiThemeSpec.ID_CUSTOM
+            layoutSafeMode = false
+            layoutSafeModeReason = ""
+            applyUiThemeLayout(spec)
+            spec
+        } catch (_: Exception) {
+            enterLayoutSafeMode("Custom layout could not be applied")
+            null
+        }
     }
 
     fun resetUiThemeSpec() {
+        layoutSafeMode = false
+        layoutSafeModeReason = ""
         uiThemeSpecId = UiThemeSpec.ID_MINIMAL
         uiThemeSpecJson = ""
         applyUiThemeLayout(UiThemeSpec.MINIMAL)
     }
 
     private fun applyUiThemeLayout(spec: UiThemeSpec) {
-        when (spec.toolbarPosition) {
-            "top" -> bottomOmnibar = false
-            "bottom" -> bottomOmnibar = true
-        }
-        when (spec.menuStyle) {
-            "compact" -> compactMenu = true
-            "classic" -> compactMenu = false
-        }
-        when (spec.settingsStyle) {
-            "compact" -> compactSettings = true
-            "classic" -> compactSettings = false
-        }
-        when (spec.showDescriptions) {
-            "on" -> showDescriptions = true
-            "off" -> showDescriptions = false
-        }
-        when (spec.pinDevTools) {
-            "on" -> showBarDevToolsBtn = true
-            "off" -> showBarDevToolsBtn = false
+        try {
+            when (spec.toolbarPosition) {
+                "top" -> bottomOmnibar = false
+                "bottom" -> bottomOmnibar = true
+            }
+            when (spec.toolbar.position) {
+                "top" -> bottomOmnibar = false
+                "bottom" -> bottomOmnibar = true
+            }
+            when (spec.menuStyle) {
+                "compact" -> compactMenu = true
+                "classic" -> compactMenu = false
+            }
+            when (spec.settingsStyle) {
+                "compact" -> compactSettings = true
+                "classic" -> compactSettings = false
+            }
+            when (spec.showDescriptions) {
+                "on" -> showDescriptions = true
+                "off" -> showDescriptions = false
+            }
+            when (spec.pinDevTools) {
+                "on" -> showBarDevToolsBtn = true
+                "off" -> showBarDevToolsBtn = false
+            }
+        } catch (_: Exception) {
+            enterLayoutSafeMode("Layout settings failed to apply")
         }
     }
 
@@ -1725,10 +1791,92 @@ class PrefsManager(private val appContext: Context) {
         return if (nsfwFilterEnabled) NsfwFilter.enforceSafeSearch(url) else url
     }
 
+    // Network privacy: native GeckoView DoH/TRR, ECH, and WebRTC leak protection
+    var dohEnabled: Boolean
+        get() = prefs.getBoolean("doh_enabled", false)
+        set(v) = prefs.edit().putBoolean("doh_enabled", v).apply()
+
+    var dohPresetId: String
+        get() = prefs.getString("doh_preset", DohPreset.QUAD9.id) ?: DohPreset.QUAD9.id
+        set(v) = prefs.edit().putString("doh_preset", DohPreset.fromId(v).id).apply()
+
+    var dohCustomUrl: String
+        get() = prefs.getString("doh_custom_url", "") ?: ""
+        set(v) = prefs.edit().putString("doh_custom_url", v.trim()).apply()
+
+    var nextDnsProfileId: String
+        get() = prefs.getString("nextdns_profile_id", "") ?: ""
+        set(v) = prefs.edit().putString("nextdns_profile_id", v.trim()).apply()
+
+    var dohFallbackToSystem: Boolean
+        get() = prefs.getBoolean("doh_fallback_to_system", false)
+        set(v) = prefs.edit().putBoolean("doh_fallback_to_system", v).apply()
+
+    var echEnabled: Boolean
+        get() = prefs.getBoolean("ech_enabled", true)
+        set(v) = prefs.edit().putBoolean("ech_enabled", v).apply()
+
+    var webrtcLeakProtection: Boolean
+        get() = prefs.getBoolean("webrtc_leak_protection", true)
+        set(v) = prefs.edit().putBoolean("webrtc_leak_protection", v).apply()
+
+    fun resolveDohConfig(): ResolvedDohConfig = NetworkPrivacyPolicy.resolve(
+        enabled = dohEnabled,
+        presetId = dohPresetId,
+        customUrl = dohCustomUrl,
+        nextDnsProfileId = nextDnsProfileId,
+        fallbackToSystem = dohFallbackToSystem
+    )
+
     // Filter list sync
     var repoAdAwayEnabled: Boolean
         get() = prefs.getBoolean("repo_adaway", true)
         set(v) = prefs.edit().putBoolean("repo_adaway", v).apply()
+
+    var repoEasyListEnabled: Boolean
+        get() = prefs.getBoolean("repo_easylist", true)
+        set(v) = prefs.edit().putBoolean("repo_easylist", v).apply()
+
+    var repoEasyPrivacyEnabled: Boolean
+        get() = prefs.getBoolean("repo_easyprivacy", true)
+        set(v) = prefs.edit().putBoolean("repo_easyprivacy", v).apply()
+
+    var repoOisdEnabled: Boolean
+        get() = prefs.getBoolean("repo_oisd", true)
+        set(v) = prefs.edit().putBoolean("repo_oisd", v).apply()
+
+    var lastExtensionUpdateCheckMs: Long
+        get() = prefs.getLong("last_ext_update_check_ms", 0L)
+        set(v) = prefs.edit().putLong("last_ext_update_check_ms", v).apply()
+
+    @Synchronized
+    fun getExtensionMeta(guid: String): Pair<String, String>? {
+        val raw = prefs.getString("extension_meta_json", null) ?: return null
+        return try {
+            val obj = JSONObject(raw).optJSONObject(guid.trim().lowercase()) ?: return null
+            val label = obj.optString("l", "")
+            val version = obj.optString("v", "")
+            if (label.isEmpty()) null else label to version
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun setExtensionMeta(guid: String, label: String, version: String) {
+        val key = guid.trim().lowercase()
+        if (key.isEmpty()) return
+        val raw = prefs.getString("extension_meta_json", null)
+        val root = try {
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        try {
+            root.put(key, JSONObject().put("l", label).put("v", version))
+            prefs.edit().putString("extension_meta_json", root.toString()).apply()
+        } catch (_: Exception) {}
+    }
 
     var repoAnudeepEnabled: Boolean
         get() = prefs.getBoolean("repo_anudeep", true)

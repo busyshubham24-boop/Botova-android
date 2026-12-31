@@ -35,6 +35,7 @@ import java.util.Locale
 
 data class AddonCatalogItem(
     val id: String,
+    val slug: String,
     val name: String,
     val matchKeyword: String,
     val desc: String,
@@ -85,9 +86,20 @@ class ControlCenterDialog(
     private val onOpenUrl: (String) -> Unit,
     private val onImportPasswordsCsv: (onDone: () -> Unit) -> Unit = {},
     private val onAddShortcutRequested: (onAdded: () -> Unit) -> Unit = {},
+    private val onPickXpiFile: () -> Unit = {},
+    private val onOpenExtensionOptions: (String) -> Unit = {},
+    private val onPickLayoutFile: () -> Unit = {},
+    private val onSaveLayoutFile: (json: String, name: String) -> Unit = { _, _ -> },
     private val onVisibilityChanged: (visible: Boolean) -> Unit = {}
 ) {
+    private var layoutStudio: LayoutStudio? = null
+    private var uiPackRefresh: (() -> Unit)? = null
     private val installingExtIds = mutableSetOf<String>()
+    private var amoSearchQuery: String = ""
+    private var amoSearchResults: List<AmoAddon> = emptyList()
+    private var amoSearchInFlight: Boolean = false
+    private var amoSearchAttempted: Boolean = false
+    private var extensionUpdateSummary: String = ""
     private var passwordSearchQuery: String = ""
     private val revealedPasswordIds = mutableSetOf<String>()
     private var selectedTab = 0
@@ -97,6 +109,9 @@ class ControlCenterDialog(
     private var isCustomizeRemoveMode = false
     private val thumbExecutor = Executors.newSingleThreadExecutor()
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val extensionSettingsUi by lazy {
+        ExtensionSettingsUi(context, app, uiHandler, onPickXpiFile, onOpenExtensionOptions)
+    }
 
     private var scrimView: View? = null
     private var panelContainer: FrameLayout? = null
@@ -108,6 +123,9 @@ class ControlCenterDialog(
             SettingMeta("privacy.google_sso", "Hide sign-in popups", "Privacy"),
             SettingMeta("privacy.clean_links", "Clean shared links", "Privacy"),
             SettingMeta("privacy.https_only", "Always use HTTPS", "Privacy"),
+            SettingMeta("privacy.doh", "Secure DNS (DoH)", "Privacy"),
+            SettingMeta("privacy.ech", "Encrypted Client Hello (ECH)", "Privacy"),
+            SettingMeta("privacy.webrtc_leak", "Block WebRTC IP leaks", "Privacy"),
             SettingMeta("privacy.nsfw", "Block adult content", "Privacy"),
             SettingMeta("privacy.new_tab_restart", "Start with a new tab", "Privacy"),
             SettingMeta("privacy.sleep_tabs", "Sleep unused tabs", "Privacy"),
@@ -126,6 +144,9 @@ class ControlCenterDialog(
             SettingMeta("design.toolbar", "Toolbar buttons", "Design"),
             SettingMeta("design.search_engine", "Search engine", "Design"),
             SettingMeta("design.extensions", "Extensions", "Design"),
+            SettingMeta("blocklists.easylist", "EasyList", "Blocklists"),
+            SettingMeta("blocklists.easyprivacy", "EasyPrivacy", "Blocklists"),
+            SettingMeta("blocklists.oisd", "OISD Big", "Blocklists"),
             SettingMeta("blocklists.adaway", "AdAway hosts", "Blocklists"),
             SettingMeta("blocklists.anudeep", "AnudeepND servers", "Blocklists"),
             SettingMeta("blocklists.stevenblack", "StevenBlack unified", "Blocklists"),
@@ -135,7 +156,8 @@ class ControlCenterDialog(
 
     private val extensionCatalog = listOf(
         AddonCatalogItem(
-            id = "uBlock0@rayhill.net",
+            id = "uBlock0@raymondhill.net",
+            slug = "ublock-origin",
             name = "uBlock Origin",
             matchKeyword = "ublock",
             desc = "Advanced ad and cosmetic blocker",
@@ -143,6 +165,7 @@ class ControlCenterDialog(
         ),
         AddonCatalogItem(
             id = "addon@darkreader.org",
+            slug = "darkreader",
             name = "Dark Reader",
             matchKeyword = "dark reader",
             desc = "Custom dark themes for any site",
@@ -150,6 +173,7 @@ class ControlCenterDialog(
         ),
         AddonCatalogItem(
             id = "jid1-MnnxcxisBPnSXQ@jetpack",
+            slug = "privacy-badger17",
             name = "Privacy Badger",
             matchKeyword = "privacy badger",
             desc = "Automatically learns to block trackers",
@@ -157,6 +181,7 @@ class ControlCenterDialog(
         ),
         AddonCatalogItem(
             id = "sponsorBlocker@ajay.app",
+            slug = "sponsorblock",
             name = "SponsorBlock",
             matchKeyword = "sponsorblock",
             desc = "Skips sponsored parts in YouTube videos",
@@ -164,6 +189,7 @@ class ControlCenterDialog(
         ),
         AddonCatalogItem(
             id = "{aecec67f-0d10-4fa7-b7c7-609a2db280cf}",
+            slug = "violentmonkey",
             name = "Violentmonkey",
             matchKeyword = "violentmonkey",
             desc = "Run custom userscripts on web pages",
@@ -178,6 +204,8 @@ class ControlCenterDialog(
     fun isOpen(): Boolean = isShowing
 
     fun destroy() {
+        try { layoutStudio?.dismiss() } catch (_: Exception) {}
+        layoutStudio = null
         uiHandler.removeCallbacksAndMessages(null)
         try { thumbExecutor.shutdownNow() } catch (_: Exception) {}
     }
@@ -896,6 +924,66 @@ class ControlCenterDialog(
                 SlideNotice.show(context, if (it) "HTTPS-only enabled" else "HTTPS-only disabled", "lock")
             }, refresh
         )
+        val dohPreset = DohPreset.fromId(app.prefs.dohPresetId)
+        val dohSummary = if (!app.prefs.dohEnabled) {
+            "Off · uses system DNS"
+        } else {
+            "${dohPreset.label} · ${if (app.prefs.dohFallbackToSystem) "with fallback" else "strict DNS-over-HTTPS"}"
+        }
+        addRemovableGroupRow(shieldGroup, "privacy.doh",
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(UiKit.sdp(context, 13), UiKit.sdp(context, 10), UiKit.sdp(context, 12), UiKit.sdp(context, 10))
+                setOnClickListener {
+                    AnimKit.animateTap(this) { showDohDialog(accent, app.prefs.accent.softHex, refresh) }
+                }
+                val col = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                col.addView(UiKit.label(context, "Secure DNS (DoH)", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+                if (UiKit.showDescriptions) {
+                    col.addView(UiKit.label(context, dohSummary, 11.5f, UiKit.TEXT_SECONDARY))
+                }
+                addView(col)
+                addView(UiKit.pillButton(
+                    context,
+                    if (app.prefs.dohEnabled) "On" else "Off",
+                    if (app.prefs.dohEnabled) app.prefs.accent.softHex else UiKit.BG_SURFACE,
+                    if (app.prefs.dohEnabled) accent else UiKit.TEXT_SECONDARY,
+                    if (app.prefs.dohEnabled) accent else UiKit.BORDER_LIGHT
+                ) { showDohDialog(accent, app.prefs.accent.softHex, refresh) })
+            }, refresh
+        )
+        addRemovableGroupRow(shieldGroup, "privacy.ech",
+            UiKit.toggleRow(
+                context,
+                "Encrypted Client Hello (ECH)",
+                "Hides the real site name from the network when the server supports ECH. Best with Secure DNS on.",
+                app.prefs.echEnabled,
+                accent,
+                grouped = true
+            ) {
+                app.prefs.echEnabled = it
+                app.applyNetworkPrivacyPrefs()
+                SlideNotice.show(context, if (it) "ECH enabled" else "ECH disabled", "lock")
+            }, refresh
+        )
+        addRemovableGroupRow(shieldGroup, "privacy.webrtc_leak",
+            UiKit.toggleRow(
+                context,
+                "Block WebRTC IP leaks",
+                "Shows only your public IP to WebRTC sites and hides local network addresses.",
+                app.prefs.webrtcLeakProtection,
+                accent,
+                grouped = true
+            ) {
+                app.prefs.webrtcLeakProtection = it
+                app.applyNetworkPrivacyPrefs()
+                SlideNotice.show(context, if (it) "WebRTC IP leak protection on" else "WebRTC IP leak protection off", "shield")
+            }, refresh
+        )
         addRemovableGroupRow(shieldGroup, "privacy.nsfw",
             UiKit.toggleRow(context, "Block adult content", "Extra local domain filter (not a guarantee of complete classification) plus provider SafeSearch where supported", app.prefs.nsfwFilterEnabled, accent, grouped = true) {
                 onNsfwChanged(it)
@@ -1403,6 +1491,24 @@ class ControlCenterDialog(
         }
         box.addView(row)
         box.addView(UiKit.spacer(context, 8))
+        if (app.prefs.layoutSafeMode) {
+            val reason = app.prefs.layoutSafeModeReason
+            box.addView(UiKit.label(
+                context,
+                "Safe Mode active: hard-coded safe layout is in use." +
+                    if (reason.isNotBlank()) " Reason: $reason" else "",
+                11f,
+                UiKit.COLOR_DANGER,
+                bold = true
+            ).apply {
+                background = UiKit.roundedBg(context, soft, 9, accent, 1)
+                setPadding(UiKit.dp(context, 8), UiKit.dp(context, 6), UiKit.dp(context, 8), UiKit.dp(context, 6))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiKit.dp(context, 8) }
+            })
+        }
         val summary = UiKit.label(
             context,
             "Active: ${current.name}  ·  radius ${"%.2f".format(current.radiusScale)}x  ·  density ${"%.2f".format(current.densityScale)}x  ·  text ${"%.2f".format(current.textScale)}x",
@@ -1411,7 +1517,7 @@ class ControlCenterDialog(
         box.addView(summary)
         box.addView(UiKit.spacer(context, 8))
         val actionRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        actionRow.addView(UiKit.pillButton(context, "Edit JSON", soft, accent, accent) { showUiPackEditor(refresh) })
+        actionRow.addView(UiKit.pillButton(context, "Layout Studio", soft, accent, accent) { openLayoutStudio(refresh) })
         actionRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
         actionRow.addView(UiKit.pillButton(context, "Copy / Export", UiKit.BG_SURFACE, UiKit.TEXT_PRIMARY, UiKit.BORDER_LIGHT) { exportUiPack() })
         actionRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
@@ -1423,11 +1529,41 @@ class ControlCenterDialog(
             UiKit.syncTheme(context, app.prefs)
             onThemeOrLayoutChanged()
             refresh()
-            SlideNotice.show(context, "UI pack reset", "restore")
+            SlideNotice.show(context, "Layout reset to safe defaults", "restore")
         })
         box.addView(actionRow)
         card.addView(box)
         body.addView(card)
+    }
+
+    private fun openLayoutStudio(refresh: () -> Unit, initialJson: String? = null) {
+        uiPackRefresh = refresh
+        layoutStudio?.dismiss()
+        val studio = LayoutStudio(
+            context = context,
+            app = app,
+            initialJson = initialJson ?: app.prefs.activeUiThemeSpec().toJsonString(pretty = true),
+            onPickLayoutFile = onPickLayoutFile,
+            onSaveLayoutFile = onSaveLayoutFile,
+            onApplied = {
+                app.prefs.syncCurrentToActiveProfile()
+                UiKit.syncTheme(context, app.prefs)
+                onThemeOrLayoutChanged()
+                refresh()
+            },
+            onSafeReset = {
+                onThemeOrLayoutChanged()
+                refresh()
+            }
+        )
+        layoutStudio = studio
+        studio.show()
+    }
+
+    /** Called after a .botova-ui file is read by the host activity. */
+    fun importLayoutText(raw: String) {
+        val studio = layoutStudio
+        if (studio != null && studio.isShowing()) studio.loadJson(raw) else openLayoutStudio(uiPackRefresh ?: {}, raw)
     }
 
     private fun showUiPackEditor(refresh: () -> Unit) {
@@ -2400,7 +2536,7 @@ class ControlCenterDialog(
                     val cachedSig = sigOf(cached)
                     if (forceImmediate || extContainer.childCount == 0 || cachedSig != lastRenderedSig) {
                         lastRenderedSig = cachedSig
-                        renderExtensionsList(extContainer, cached, accent) { reloadExtensionsUi(true) }
+                        extensionSettingsUi.render(extContainer, cached, accent) { reloadExtensionsUi(true) }
                     }
                     app.geckoRuntime.webExtensionController.list().accept(
                         { installedList ->
@@ -2410,7 +2546,7 @@ class ControlCenterDialog(
                                 if (!extContainer.isAttachedToWindow) return@post
                                 if (nextSig != lastRenderedSig) {
                                     lastRenderedSig = nextSig
-                                    renderExtensionsList(extContainer, merged, accent) { reloadExtensionsUi(true) }
+                                    extensionSettingsUi.render(extContainer, merged, accent) { reloadExtensionsUi(true) }
                                 }
                                 if (pendingScrollToExtensions) {
                                     pendingScrollToExtensions = false
@@ -3066,6 +3202,96 @@ class ControlCenterDialog(
         }
     }
 
+    private fun showDohDialog(accent: Int, soft: Int, refresh: () -> Unit) {
+        var selected = if (app.prefs.dohEnabled) DohPreset.fromId(app.prefs.dohPresetId) else DohPreset.OFF
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val choicesWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val customEt = UiKit.styledEditText(context, "Custom DoH URL (https://...)", app.prefs.dohCustomUrl)
+        val nextIdEt = UiKit.styledEditText(context, "NextDNS profile ID (optional)", app.prefs.nextDnsProfileId)
+        val fallbackCheck = android.widget.CheckBox(context).apply {
+            text = "Allow fallback to system DNS (less strict)"
+            isChecked = app.prefs.dohFallbackToSystem
+            setTextColor(UiKit.TEXT_PRIMARY)
+            textSize = 12.5f
+        }
+        fun syncFieldVisibility() {
+            customEt.visibility = if (selected == DohPreset.CUSTOM) View.VISIBLE else View.GONE
+            nextIdEt.visibility = if (selected == DohPreset.NEXTDNS) View.VISIBLE else View.GONE
+        }
+        fun renderChoices() {
+            choicesWrap.removeAllViews()
+            DohPreset.values().forEach { preset ->
+                val isSel = preset == selected
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = UiKit.roundedBg(
+                        context,
+                        if (isSel) soft else UiKit.BG_CARD,
+                        10,
+                        if (isSel) accent else UiKit.BORDER_SUBTLE,
+                        1
+                    )
+                    setPadding(UiKit.dp(context, 11), UiKit.dp(context, 8), UiKit.dp(context, 11), UiKit.dp(context, 8))
+                    setOnClickListener {
+                        AnimKit.animateTap(this) {
+                            selected = preset
+                            renderChoices()
+                            syncFieldVisibility()
+                        }
+                    }
+                }
+                row.addView(UiKit.label(context, "${if (isSel) "●" else "○"}  ${preset.label}", 13f, if (isSel) accent else UiKit.TEXT_PRIMARY, bold = isSel))
+                if (preset.summary.isNotBlank()) {
+                    row.addView(UiKit.label(context, preset.summary, 11f, UiKit.TEXT_SECONDARY))
+                }
+                choicesWrap.addView(row)
+                choicesWrap.addView(UiKit.spacer(context, 5))
+            }
+        }
+        renderChoices()
+        syncFieldVisibility()
+        box.addView(choicesWrap)
+        box.addView(UiKit.spacer(context, 6))
+        box.addView(customEt)
+        box.addView(UiKit.spacer(context, 6))
+        box.addView(nextIdEt)
+        box.addView(UiKit.spacer(context, 6))
+        box.addView(fallbackCheck)
+        box.addView(UiKit.spacer(context, 4))
+        box.addView(UiKit.label(context, "DoH preset endpoints are validated by libbotova_core.so. Changes apply to open tabs after reload.", 10.5f, UiKit.TEXT_MUTED))
+
+        val scroll = ScrollView(context).apply { addView(box) }
+        UiKit.showModalDialog(
+            context = context,
+            title = "Secure DNS (DNS-over-HTTPS)",
+            content = scroll,
+            positiveText = "Save",
+            negativeText = "Cancel",
+            accentColor = accent,
+            onPositive = {
+                val customUrl = customEt.text.toString().trim()
+                val nextId = nextIdEt.text.toString().trim()
+                when {
+                    selected == DohPreset.CUSTOM && !NetworkPrivacyPolicy.isValidCustomUrl(customUrl) ->
+                        SlideNotice.show(context, "Enter a valid https:// DoH endpoint", "close", UiKit.COLOR_WARN)
+                    selected == DohPreset.NEXTDNS && nextId.isNotEmpty() && !Regex("^[A-Za-z0-9-]{1,32}$").matches(nextId) ->
+                        SlideNotice.show(context, "NextDNS profile ID must be letters, numbers, or dashes", "close", UiKit.COLOR_WARN)
+                    else -> {
+                        app.prefs.dohCustomUrl = customUrl
+                        app.prefs.nextDnsProfileId = nextId
+                        app.prefs.dohFallbackToSystem = fallbackCheck.isChecked
+                        app.prefs.dohEnabled = selected != DohPreset.OFF
+                        app.prefs.dohPresetId = if (selected == DohPreset.OFF) app.prefs.dohPresetId else selected.id
+                        app.applyRuntimePrivacySettings()
+                        refresh()
+                        val label = if (selected == DohPreset.OFF) "Off" else selected.label
+                        SlideNotice.show(context, "Secure DNS: $label", "lock")
+                    }
+                }
+            }
+        )
+    }
+
     // ==================== 4. BLOCKLISTS ====================
     private fun renderBlocklists(body: LinearLayout, accent: Int, refresh: () -> Unit) {
         val st = app.adBlockSync.getStatus()
@@ -3081,13 +3307,31 @@ class ControlCenterDialog(
         statusCard.addView(UiKit.label(context, "Active blocklists", 14f, UiKit.TEXT_PRIMARY, bold = true))
         statusCard.addView(UiKit.label(context, "${st.domainCount} rules active  |  Updated $lastStr", 12f, accent, bold = true))
         if (UiKit.showDescriptions) {
-            statusCard.addView(UiKit.label(context, "${st.summary}. Updates automatically once a day, or tap Sync now.", 11.5f, UiKit.TEXT_SECONDARY).apply {
+            statusCard.addView(UiKit.label(context, "${st.summary}. Syncs EasyList, EasyPrivacy, OISD and other lists once a day, or tap Sync now.", 11.5f, UiKit.TEXT_SECONDARY).apply {
                 setPadding(0, UiKit.dp(context, 3), 0, 0)
             })
         }
         body.addView(statusCard)
 
         val repoGroup = UiKit.groupCard(context)
+        addRemovableGroupRow(repoGroup, "blocklists.easylist",
+            UiKit.toggleRow(context, "EasyList", "Community ad-blocking rules (ABP syntax)", app.prefs.repoEasyListEnabled, accent, grouped = true) {
+                app.prefs.repoEasyListEnabled = it
+                SlideNotice.show(context, "EasyList ${if (it) "enabled" else "disabled"}", "shield")
+            }, refresh
+        )
+        addRemovableGroupRow(repoGroup, "blocklists.easyprivacy",
+            UiKit.toggleRow(context, "EasyPrivacy", "Community tracking and analytics rules", app.prefs.repoEasyPrivacyEnabled, accent, grouped = true) {
+                app.prefs.repoEasyPrivacyEnabled = it
+                SlideNotice.show(context, "EasyPrivacy ${if (it) "enabled" else "disabled"}", "shield")
+            }, refresh
+        )
+        addRemovableGroupRow(repoGroup, "blocklists.oisd",
+            UiKit.toggleRow(context, "OISD Big", "Large multi-purpose ad, tracker, and malware list", app.prefs.repoOisdEnabled, accent, grouped = true) {
+                app.prefs.repoOisdEnabled = it
+                SlideNotice.show(context, "OISD list ${if (it) "enabled" else "disabled"}", "shield")
+            }, refresh
+        )
         addRemovableGroupRow(repoGroup, "blocklists.adaway",
             UiKit.toggleRow(context, "AdAway hosts", "Core ad server blocklist", app.prefs.repoAdAwayEnabled, accent, grouped = true) {
                 app.prefs.repoAdAwayEnabled = it

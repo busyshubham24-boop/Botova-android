@@ -51,6 +51,8 @@ class BotovaApp : Application() {
     fun isGeckoReady(): Boolean = _geckoRuntime != null
     lateinit var adBlockSync: AdBlockSyncManager
         private set
+    lateinit var extensionManager: ExtensionManager
+        private set
     lateinit var shieldBridge: ShieldBridge
         private set
     lateinit var nsfwGuardBridge: NsfwGuardBridge
@@ -60,7 +62,7 @@ class BotovaApp : Application() {
     val passwordManager: PasswordManager by lazy { PasswordManager(this) }
 
     val installedExtensionsCache = ConcurrentHashMap<String, WebExtension>()
-    private val mainHandler = Handler(Looper.getMainLooper())
+    val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -79,6 +81,7 @@ class BotovaApp : Application() {
         nsfwGuardBridge = NsfwGuardBridge(::ensureGeckoRuntime, prefs)
         shieldBridge = ShieldBridge(::ensureGeckoRuntime, prefs)
         adBlockSync = AdBlockSyncManager(this, prefs)
+        extensionManager = ExtensionManager(this)
         adBlockSync.addListener { _, domains ->
             if (domains != null) {
                 shieldBridge.pushDomains(domains)
@@ -93,7 +96,8 @@ class BotovaApp : Application() {
         _geckoRuntime?.let { return it }
 
         val contentBlocking = buildContentBlockingSettings()
-        val runtimeSettings = GeckoRuntimeSettings.Builder()
+        val doh = prefs.resolveDohConfig()
+        val settingsBuilder = GeckoRuntimeSettings.Builder()
             .contentBlocking(contentBlocking)
             .javaScriptEnabled(prefs.jsEnabled)
             .preferredColorScheme(resolveGeckoColorScheme())
@@ -107,7 +111,13 @@ class BotovaApp : Application() {
             .consoleOutput(false)
             .remoteDebuggingEnabled(false)
             .automaticFontSizeAdjustment(true)
-            .build()
+        if (doh.enabled) {
+            settingsBuilder.trustedRecursiveResolverMode(doh.mode)
+            settingsBuilder.trustedRecursiveResolverUri(doh.uri)
+        } else {
+            settingsBuilder.trustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_OFF)
+        }
+        val runtimeSettings = settingsBuilder.build()
 
         val created = GeckoRuntime.create(this, runtimeSettings)
         created.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
@@ -161,6 +171,7 @@ class BotovaApp : Application() {
             }
         })
         _geckoRuntime = created
+        applyNetworkPrivacyPrefs(created)
 
         if (runtimeBootScheduled.compareAndSet(false, true)) {
             mainHandler.post {
@@ -431,6 +442,9 @@ class BotovaApp : Application() {
         settings.allowInsecureConnections =
             if (prefs.httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY
             else GeckoRuntimeSettings.ALLOW_ALL
+        val doh = prefs.resolveDohConfig()
+        NetworkPrivacyPolicy.applyRuntimeSettings(geckoRuntime, doh)
+        applyNetworkPrivacyPrefs(geckoRuntime)
         val strict = isStrictPrivacyPreset()
         val policy = prefs.cookiePolicy
         settings.contentBlocking.setAntiTracking(
@@ -446,6 +460,11 @@ class BotovaApp : Application() {
         if (::nsfwGuardBridge.isInitialized) {
             nsfwGuardBridge.pushState()
         }
+    }
+
+    fun applyNetworkPrivacyPrefs(runtime: GeckoRuntime? = _geckoRuntime) {
+        val rt = runtime ?: return
+        NetworkPrivacyPolicy.applyRuntimePrefs(rt, prefs.echEnabled, prefs.webrtcLeakProtection)
     }
 
     @Suppress("DEPRECATION")
