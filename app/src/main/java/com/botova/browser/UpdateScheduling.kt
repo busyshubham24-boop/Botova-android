@@ -39,6 +39,13 @@ object UpdateSchedulePolicy {
         lastCheckedDay.isNullOrBlank() || lastCheckedDay != localDayKey(nowMs, zoneId)
 }
 
+/** Process-wide lock shared by foreground and WorkManager checks. */
+object UpdateDailyCheckGate {
+    @Synchronized
+    fun claim(prefs: PrefsManager, dayKey: String, nowMs: Long): Boolean =
+        prefs.beginDailyUpdateCheck(dayKey, nowMs)
+}
+
 object UpdateScheduler {
     private const val MIDNIGHT_TAG = "botova-update-midnight"
     private const val CATCH_UP_PREFIX = "botova-update-catch-up-"
