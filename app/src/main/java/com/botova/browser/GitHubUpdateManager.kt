@@ -240,8 +240,7 @@ object GitHubUpdateManager {
         activity: Activity,
         release: GitHubReleaseInfo
     ) {
-        val apk = release.apkAsset ?: return
-        if (activity.isFinishing || activity.isDestroyed) return
+        if (release.apkAsset == null || activity.isFinishing || activity.isDestroyed) return
         SlideNotice.show(activity, "Downloading Botova ${release.displayVersion}...", "download")
         downloadAndInstallApk(
             activity = activity,
@@ -426,59 +425,6 @@ object GitHubUpdateManager {
         } finally {
             conn?.disconnect()
         }
-    }
-
-    private fun encodePendingRelease(release: GitHubReleaseInfo): String {
-        val asset = release.apkAsset ?: throw IllegalArgumentException("Missing APK asset")
-        val approval = release.approvalMetadata ?: throw IllegalArgumentException("Missing approval")
-        return JSONObject()
-            .put("tag", release.tagName)
-            .put("name", release.releaseName)
-            .put("display", release.displayVersion)
-            .put("notes", release.releaseNotes)
-            .put("url", release.htmlUrl)
-            .put("published", release.publishedAtMs)
-            .put("approved", approval.securityApproved)
-            .put("rollout", approval.rolloutPercent)
-            .put("reviewed", approval.reviewedAtMs)
-            .put("gecko", approval.geckoViewVersion)
-            .put("rollback", approval.engineRollback)
-            .put("asset", JSONObject()
-                .put("name", asset.name)
-                .put("url", asset.downloadUrl)
-                .put("size", asset.sizeBytes)
-                .put("digest", asset.sha256Digest))
-            .toString()
-    }
-
-    private fun decodePendingRelease(raw: String): GitHubReleaseInfo {
-        val json = JSONObject(raw)
-        val assetJson = json.getJSONObject("asset")
-        val asset = ReleaseApkAsset(
-            name = assetJson.getString("name"),
-            downloadUrl = assetJson.getString("url"),
-            sizeBytes = assetJson.getLong("size"),
-            sha256Digest = assetJson.getString("digest")
-        )
-        require(UpdateVersionPolicy.isAllowedDownloadUrl(asset.downloadUrl))
-        require(UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest) != null)
-        val approval = ReleaseApprovalMetadata(
-            securityApproved = json.getBoolean("approved"),
-            rolloutPercent = json.getInt("rollout"),
-            reviewedAtMs = json.getLong("reviewed"),
-            geckoViewVersion = json.getString("gecko"),
-            engineRollback = json.optBoolean("rollback", false)
-        )
-        return GitHubReleaseInfo(
-            tagName = json.getString("tag"),
-            releaseName = json.getString("name"),
-            displayVersion = json.getString("display"),
-            releaseNotes = json.getString("notes"),
-            htmlUrl = json.getString("url"),
-            apkAsset = asset,
-            publishedAtMs = json.getLong("published"),
-            approvalMetadata = approval
-        )
     }
 
     fun showUpdateDialog(
