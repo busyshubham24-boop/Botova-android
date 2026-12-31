@@ -370,10 +370,11 @@ class ExtensionUiCoordinator(
         extensionSidebar = null
         val panel = (overlay as? FrameLayout)?.getChildAt(0)
         if (panel != null) {
+            val panelWidth = panel.width.takeIf { it > 0 } ?: panel.layoutParams?.width?.coerceAtLeast(0) ?: 0
             AnimKit.animateDrawerExit(
                 panel,
                 toRight = true,
-                shiftDistancePx = (panel.width + UiKit.dp(activity, 24)).toFloat()
+                shiftDistancePx = (panelWidth + UiKit.dp(activity, 24)).toFloat()
             ) {
                 try { (overlay.parent as? android.view.ViewGroup)?.removeView(overlay) } catch (_: Exception) {}
             }
