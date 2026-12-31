@@ -89,6 +89,7 @@ object UpdateScheduler {
         val targetEpoch = UpdateSchedulePolicy.nextLocalMidnightEpochMs(now)
         val delay = (targetEpoch - now).coerceAtLeast(1L)
         val request = OneTimeWorkRequestBuilder<GitHubUpdateCheckWorker>()
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.MINUTES)
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .setConstraints(networkConstraints())
             .setInputData(workDataOf(GitHubUpdateCheckWorker.KEY_KIND to GitHubUpdateCheckWorker.KIND_MIDNIGHT))
