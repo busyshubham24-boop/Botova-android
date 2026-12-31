@@ -150,6 +150,7 @@ class MainActivity : Activity() {
     private lateinit var hideBarBtn: ImageView
     private lateinit var progressBar: ProgressBar
     private lateinit var suggestionsPanel: LinearLayout
+    private lateinit var clearRecentSearchesBtn: ImageView
     private var searchOverlayOpen = false
     private var searchOverlayReturnUrl = ""
     private var suppressSearchOverlayWatcher = false
@@ -1885,6 +1886,32 @@ class MainActivity : Activity() {
                 }
             }
         })
+        clearRecentSearchesBtn = ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("trash", UiKit.TEXT_SECONDARY))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 30), UiKit.dp(this@MainActivity, 30)).apply {
+                marginStart = UiKit.dp(this@MainActivity, 3)
+            }
+            setPadding(UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6))
+            contentDescription = "Clear recent searches"
+            visibility = View.GONE
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    UiKit.showModalDialog(
+                        context = this@MainActivity,
+                        title = "Clear recent searches?",
+                        content = UiKit.label(this@MainActivity, "This removes the saved list of your ten recent non-private searches.", 13f, UiKit.TEXT_SECONDARY),
+                        positiveText = "Clear",
+                        negativeText = "Cancel",
+                        accentColor = UiKit.COLOR_DANGER,
+                        onPositive = {
+                            app.prefs.clearRecentSearches()
+                            renderRecentSearchOverlay()
+                        }
+                    )
+                }
+            }
+        }
+        headerRow.addView(clearRecentSearchesBtn)
         panel.addView(headerRow)
 
         suggestionsListContainer = LinearLayout(this).apply {
@@ -1975,7 +2002,8 @@ class MainActivity : Activity() {
         suggestionsHeaderTv.text = "Recent searches"
         suggestionsEnginePill.text = "Engine: ${app.prefs.activeSearchProvider.displayName}"
         suggestionsListContainer.removeAllViews()
-        val items = if (app.tabManager.getActiveTab()?.isPrivate == true) emptyList() else app.prefs.getRecentSearches()
+        val items = if (app.tabManager.getActiveTab()?.isPrivate == true || app.prefs.privateSearchMode) emptyList() else app.prefs.getRecentSearches()
+        clearRecentSearchesBtn.visibility = if (items.isNotEmpty()) View.VISIBLE else View.GONE
         if (items.isEmpty()) {
             suggestionsListContainer.addView(UiKit.label(this, "No recent searches yet", 13f, UiKit.TEXT_SECONDARY).apply {
                 setPadding(UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 18), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 18))
@@ -2036,6 +2064,7 @@ class MainActivity : Activity() {
         if (!searchOverlayOpen) return
         searchOverlayOpen = false
         searchSuggestionClient.cancel()
+        clearRecentSearchesBtn.visibility = View.GONE
         suggestionsPanel.visibility = View.GONE
         suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = LinearLayout.LayoutParams.WRAP_CONTENT }
         (suggestionsPanel.getChildAt(1) as? android.widget.ScrollView)?.let { scroll ->
@@ -2054,6 +2083,7 @@ class MainActivity : Activity() {
 
     private fun hideAddressBarSuggestions() {
         searchOverlayOpen = false
+        if (::clearRecentSearchesBtn.isInitialized) clearRecentSearchesBtn.visibility = View.GONE
         searchSuggestionClient.cancel()
         if (::suggestionsPanel.isInitialized) {
             suggestionsListContainer.removeAllViews()
