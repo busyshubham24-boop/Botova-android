@@ -575,7 +575,9 @@ object AnimKit {
             homeOverlay.alpha = 0f
             homeOverlay.scaleX = 0.97f
             homeOverlay.scaleY = 0.97f
+            beginMotionBlur(homeOverlay)
             homeOverlay.animate()
+                .setUpdateListener { updateMotionBlur(homeOverlay) }
                 .alpha(1f)
                 .translationX(0f)
                 .translationY(0f)
@@ -583,13 +585,16 @@ object AnimKit {
                 .scaleY(1f)
                 .setDuration(240L)
                 .setInterpolator(STANDARD_FAST_SPATIAL)
+                .withEndAction { clearMotionBlur(homeOverlay) }
                 .start()
         } else {
             if (homeOverlay.visibility != View.VISIBLE) {
                 onHidden?.invoke()
                 return
             }
+            beginMotionBlur(homeOverlay)
             homeOverlay.animate()
+                .setUpdateListener { updateMotionBlur(homeOverlay) }
                 .alpha(0f)
                 .scaleX(1.02f)
                 .scaleY(1.02f)
@@ -702,13 +707,16 @@ object AnimKit {
         view.scaleX = 0.94f
         view.scaleY = 0.94f
         view.translationY = 10f
+        beginMotionBlur(view)
         view.animate()
+            .setUpdateListener { updateMotionBlur(view) }
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
             .translationY(0f)
             .setDuration(260L)
             .setInterpolator(EXPRESSIVE_FAST_SPATIAL)
+            .withEndAction { clearMotionBlur(view) }
             .start()
     }
 
