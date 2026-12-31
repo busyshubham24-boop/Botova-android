@@ -20,6 +20,7 @@ import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -50,7 +51,7 @@ object UpdateVersionPolicy {
     const val REPO_OWNER = "busyshubham24-boop"
     const val REPO_NAME = "Botova-android"
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
-    const val RELEASES_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=20"
+    const val RELEASES_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=100"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
     const val MAX_APK_BYTES = 250L * 1024L * 1024L
 
@@ -129,12 +130,12 @@ object UpdateVersionPolicy {
 
     fun selectBestApkAsset(assets: List<ReleaseApkAsset>): ReleaseApkAsset? {
         val apks = assets.filter {
-            it.name.endsWith(".apk", ignoreCase = true) && isAllowedDownloadUrl(it.downloadUrl)
+            it.name.endsWith(".apk", ignoreCase = true) &&
+                !it.name.contains("debug", ignoreCase = true) &&
+                isAllowedDownloadUrl(it.downloadUrl)
         }
         if (apks.isEmpty()) return null
-        return apks.firstOrNull { it.name.contains("arm64", ignoreCase = true) }
-            ?: apks.firstOrNull { !it.name.contains("debug", ignoreCase = true) }
-            ?: apks.first()
+        return apks.firstOrNull { it.name.contains("arm64", ignoreCase = true) } ?: apks.first()
     }
 
     fun isValidApkHeader(headerBytes: ByteArray): Boolean =
@@ -265,6 +266,23 @@ object GitHubUpdateManager {
         }
     }
 
+    private fun readUtf8Limited(connection: HttpURLConnection, maximumBytes: Int): String {
+        val output = ByteArrayOutputStream(minOf(maximumBytes, 16 * 1024))
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                total += count
+                if (total > maximumBytes) throw SecurityException("Remote response exceeded size limit")
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toByteArray().toString(Charsets.UTF_8)
+    }
+
     private fun fetchRemotePolicyBlocking(currentVersion: String): RemoteUpdatePolicy {
         var conn: HttpURLConnection? = null
         try {
@@ -284,7 +302,7 @@ object GitHubUpdateManager {
                 throw SecurityException("Untrusted update policy host")
             }
             if (conn.contentLengthLong > 32_768L) throw SecurityException("Update policy too large")
-            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val raw = readUtf8Limited(conn, 32_768)
             return UpdateSecurityPolicy.parseRemotePolicy(raw)
         } finally {
             conn?.disconnect()
@@ -317,8 +335,7 @@ object GitHubUpdateManager {
             val code = conn.responseCode
             if (code == 404) return UpdateCheckResult.UpToDate(currentVersion, "no-published-release")
             if (code !in 200..299) return UpdateCheckResult.Error("GitHub release metadata unavailable")
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            if (body.length > 4_000_000) return UpdateCheckResult.Error("Release metadata exceeds size limit")
+            val body = readUtf8Limited(conn, 4_000_000)
             val releases = JSONArray(body)
             val installedGecko = BuildConfig.GECKOVIEW_VERSION
 
@@ -389,7 +406,8 @@ object GitHubUpdateManager {
                     )
                 )
             }
-            UpdateCheckResult.UpToDate(currentVersion, "no-approved-geckoview-release")        } catch (e: Exception) {
+            UpdateCheckResult.UpToDate(currentVersion, "no-approved-geckoview-release")
+        } catch (e: Exception) {
             UpdateCheckResult.Error(e.message ?: "Update safety checks could not be completed")
         } finally {
             conn?.disconnect()
