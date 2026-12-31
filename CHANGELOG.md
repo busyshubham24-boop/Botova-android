@@ -38,6 +38,7 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 
 ### Fixed
 - **DevTools sizing crash**: preserve the host-created layout-parameter subtype and clamp sheet height safely on small windows.
+- **Fingerprint protection and identity consistency**: GeckoView Fingerprinting Protection is now on by default for normal and Private tabs with a hardened target set (Privacy → Fingerprint protection). User agent is pinned to the engine version, the page locale matches `Accept-Language`, and desktop mode is renamed to "Desktop user agent" with a warning that the phone is still detectable. Known limits: WebGL, audio, and voices are not hidden.
 - **DevTools Terminal layout**: reserve a visible input row with an explicit minimum height while the output scroll view takes remaining space.
 - **Compact Settings navigation**: Back returns from More categories to the More panel before returning to the category launcher.
 - **Classic first-run layout**: new installs and UI-pack resets now use the full Classic menu and Settings layout.

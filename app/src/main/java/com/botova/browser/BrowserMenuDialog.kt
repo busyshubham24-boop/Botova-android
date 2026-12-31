@@ -73,7 +73,7 @@ class BrowserMenuDialog(
         MenuItemMeta("lib_downloads", "Downloads"),
         MenuItemMeta("lib_passwords", "Passwords"),
         MenuItemMeta("tog_shield", "Ad & tracker shield"),
-        MenuItemMeta("tog_desktop", "Desktop site"),
+        MenuItemMeta("tog_desktop", "Desktop user agent"),
         MenuItemMeta("tog_dark", "Force dark pages"),
         MenuItemMeta("tog_nsfw", "NSFW filter"),
         MenuItemMeta("tog_toolbar_pos", "Toolbar position"),
@@ -823,7 +823,7 @@ class BrowserMenuDialog(
                     badgeAccent = if (app.prefs.adBlockEnabled) accent else null
                 ) { closeThen(onToggleShield) },
                 "tog_desktop" to MenuEntryDef(
-                    "tog_desktop", "desktop", "Desktop site",
+                    "tog_desktop", "desktop", "Desktop user agent",
                     badge = if (app.prefs.desktopMode) "On" else "Off",
                     badgeAccent = if (app.prefs.desktopMode) accent else null
                 ) { closeThen(onToggleDesktop) },
@@ -1346,7 +1346,7 @@ class BrowserMenuDialog(
                     rows.add(makeRow("share", "Share page", enabled = hasUrl) { if (hasUrl) closeThen(onShare) })
                     rows.add(makeRow("search", "Find in page", enabled = hasUrl) { if (hasUrl) closeThen(onFindInPage) })
                     rows.add(makeRow(
-                        "desktop", "Desktop site",
+                        "desktop", "Desktop user agent",
                         badge = if (app.prefs.desktopMode) "On" else "Off",
                         activeColor = if (app.prefs.desktopMode) accentNow else null
                     ) { closeThen(onToggleDesktop) })

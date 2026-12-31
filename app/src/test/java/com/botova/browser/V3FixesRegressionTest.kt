@@ -60,7 +60,7 @@ class V3FixesRegressionTest {
 
     @Test
     fun standardFirefoxUserAgentsConfiguredForMobileAndDesktop() {
-        val mobile = BotovaApp.resolveUserAgent(desktopMode = false)
+        val mobile = UserAgentPolicy.resolveUserAgent(desktopMode = false)
         assertTrue(mobile.contains("Android"))
         assertTrue(mobile.contains("Mobile"))
         val mobileMajor = firefoxMajor(mobile)
@@ -68,7 +68,7 @@ class V3FixesRegressionTest {
         assertTrue(mobile.contains("rv:${mobileMajor!!}.0"))
         assertTrue(mobile.contains("Gecko/${mobileMajor}.0"))
 
-        val desktop = BotovaApp.resolveUserAgent(desktopMode = true)
+        val desktop = UserAgentPolicy.resolveUserAgent(desktopMode = true)
         assertTrue(desktop.contains("Linux x86_64"))
         val desktopMajor = firefoxMajor(desktop)
         assertNotNull(desktopMajor)

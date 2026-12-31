@@ -2336,7 +2336,7 @@ class MainActivity : Activity() {
                         if (app.prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                         else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
                     )
-                    .userAgentOverride(BotovaApp.resolveUserAgent(app.prefs.desktopMode))
+                    .userAgentOverride(UserAgentPolicy.resolveUserAgent(app.prefs.desktopMode))
                     .viewportMode(
                         if (app.prefs.desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
                         else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
@@ -2942,7 +2942,7 @@ class MainActivity : Activity() {
                 app.prefs.desktopMode = !app.prefs.desktopMode
                 app.tabManager.applySessionSettingsToActive()
                 tab?.session?.reload()
-                SlideNotice.show(this, if (app.prefs.desktopMode) "Desktop site enabled" else "Mobile site restored", "desktop")
+                SlideNotice.show(this, if (app.prefs.desktopMode) "Desktop user agent on" else "Mobile user agent restored", "desktop")
             },
             onToggleForceDark = {
                 app.prefs.forcedDark = !app.prefs.forcedDark

@@ -748,6 +748,10 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getBoolean("js_enabled", true)
         set(v) = prefs.edit().putBoolean("js_enabled", v).apply()
 
+    var fingerprintProtection: Boolean
+        get() = prefs.getBoolean("fingerprint_protection", FingerprintProtectionPolicy.DEFAULT_ENABLED)
+        set(v) = prefs.edit().putBoolean("fingerprint_protection", v).apply()
+
     var desktopMode: Boolean
         get() = prefs.getBoolean("desktop_mode", false)
         set(v) = prefs.edit().putBoolean("desktop_mode", v).apply()

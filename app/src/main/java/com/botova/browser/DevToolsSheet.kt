@@ -1117,11 +1117,11 @@ class DevToolsSheet(
 
         val host = getCurrentHost()
         val group = UiKit.groupCard(context)
-        group.addView(UiKit.toggleRow(context, "Desktop site", "Request desktop layout on this tab", app.prefs.desktopMode, accent, grouped = true) {
+        group.addView(UiKit.toggleRow(context, "Desktop user agent", "Sends a desktop user agent and layout. Sites can still detect your phone (touch, screen, and other signals).", app.prefs.desktopMode, accent, grouped = true) {
             app.prefs.desktopMode = it
             app.tabManager.applySessionSettingsToActive()
             onSettingChanged()
-            SlideNotice.show(context, if (it) "Desktop site enabled" else "Mobile site restored", "desktop")
+            SlideNotice.show(context, if (it) "Desktop user agent on" else "Mobile user agent restored", "desktop")
         })
         group.addView(UiKit.divider(context, 12))
         group.addView(UiKit.toggleRow(context, "JavaScript", "Allow scripts to run on web pages", app.prefs.jsEnabled, accent, grouped = true) {
