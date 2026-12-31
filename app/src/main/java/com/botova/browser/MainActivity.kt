@@ -39,6 +39,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -1933,6 +1934,7 @@ class MainActivity : Activity() {
             renderRecentSearchOverlay()
             return
         }
+        if (::clearRecentSearchesBtn.isInitialized) clearRecentSearchesBtn.visibility = View.GONE
         val provider = app.prefs.activeSearchProvider
         val activeTab = app.tabManager.getActiveTab()
         val isPrivateCtx = activeTab?.isPrivate == true || app.prefs.privateSearchMode
@@ -2212,19 +2214,29 @@ class MainActivity : Activity() {
                 { bitmap ->
                     if (bitmap == null || isFinishing || isDestroyed) return@accept
                     Thread {
-                        val saved = try {
-                            MediaStore.Images.Media.insertImage(
-                                contentResolver,
-                                bitmap,
-                                "Botova-page-snapshot-${System.currentTimeMillis()}",
-                                "Visible page snapshot captured in Botova"
-                            )
+                        val snapshotUri = try {
+                            val snapshotDir = File(cacheDir, "snapshots")
+                            if (!snapshotDir.exists() && !snapshotDir.mkdirs()) {
+                                throw IllegalStateException("Could not create snapshot cache")
+                            }
+                            val snapshotFile = File(snapshotDir, "page-${System.currentTimeMillis()}.png")
+                            FileOutputStream(snapshotFile).use { out ->
+                                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                                    throw IllegalStateException("Could not encode page snapshot")
+                                }
+                                out.flush()
+                            }
+                            snapshotDir.listFiles()
+                                ?.sortedByDescending { it.lastModified() }
+                                ?.drop(4)
+                                ?.forEach { old -> try { old.delete() } catch (_: Exception) {} }
+                            FileProvider.getUriForFile(this, "$packageName.fileprovider", snapshotFile)
                         } catch (_: Exception) { null }
                         try { bitmap.recycle() } catch (_: Exception) {}
                         runOnUiThread {
                             if (isFinishing || isDestroyed) return@runOnUiThread
-                            if (saved.isNullOrBlank()) {
-                                SlideNotice.show(this, "Could not save the page snapshot", "close", UiKit.COLOR_DANGER)
+                            if (snapshotUri == null) {
+                                SlideNotice.show(this, "Could not prepare the page snapshot", "close", UiKit.COLOR_DANGER)
                             } else {
                                 try {
                                     val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -2232,12 +2244,12 @@ class MainActivity : Activity() {
                                         android.content.ClipData.newUri(
                                             contentResolver,
                                             "Visible page snapshot",
-                                            Uri.parse(saved)
+                                            snapshotUri
                                         )
                                     )
                                     SlideNotice.show(this, "Visible page snapshot copied", "copy")
                                 } catch (_: Exception) {
-                                    SlideNotice.show(this, "Snapshot saved, but clipboard copy failed", "close", UiKit.COLOR_WARN)
+                                    SlideNotice.show(this, "Snapshot is ready, but clipboard copy failed", "close", UiKit.COLOR_WARN)
                                 }
                             }
                         }
@@ -2259,7 +2271,9 @@ class MainActivity : Activity() {
     private fun bindSessionDelegates(tab: TabItem, session: GeckoSession) {
         session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
-                lastScrollY = scrollY
+                if (session === app.tabManager.getActiveTab()?.session) {
+                    lastScrollY = scrollY
+                }
             }
         }
 
@@ -2967,6 +2981,7 @@ class MainActivity : Activity() {
         allowDeferredBoot: Boolean = false
     ) {
         val tab = app.tabManager.getActiveTab() ?: return
+        lastScrollY = 0
         // Instant cold-start fast path: paint Frame 1 (Home or web-tab chrome) immediately
         // without blocking onCreate() on GeckoRuntime.create() or GeckoView SurfaceView init.
         val deferNow = tab.session == null && !app.isGeckoReady() && (tab.isHome || allowDeferredBoot)
@@ -3781,6 +3796,10 @@ class MainActivity : Activity() {
     private fun handleBackNavigation() {
         if (searchOverlayOpen) {
             dismissSearchOverlay(restoreUrl = true)
+            return
+        }
+        if (::extensionUi.isInitialized && extensionUi.isSidebarOpen) {
+            extensionUi.closeExtensionSidebar()
             return
         }
         if (isVideoFullscreen) {
