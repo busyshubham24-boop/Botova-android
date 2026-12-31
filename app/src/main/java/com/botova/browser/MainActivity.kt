@@ -3129,6 +3129,11 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (!PopupSessionPolicy.shouldDenyNewSession(isFinishing, isDestroyed)) {
                         captureActiveThumbnail()
+                        app.tabManager.getActiveTab()?.session?.let { oldSession ->
+                            if (oldSession !== newSession) {
+                                try { oldSession.setActive(false) } catch (_: Exception) {}
+                            }
+                        }
                         app.tabManager.tabs.add(newTab)
                         app.tabManager.setActiveId(newTab.id)
                         geckoView.post {
