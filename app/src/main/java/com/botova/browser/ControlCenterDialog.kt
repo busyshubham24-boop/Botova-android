@@ -2345,8 +2345,8 @@ class ControlCenterDialog(
 
         // Browser controls: separate address-bar placement from the buttons shown there.
         if (showSec("toolbar")) {
-            body.addView(UiKit.sectionHeader(context, "Address bar placement"))
             val barGroup = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            barGroup.addView(UiKit.sectionHeader(context, "Address bar placement"))
             val positionCard = UiKit.groupCard(context)
             val posRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2389,7 +2389,7 @@ class ControlCenterDialog(
             barGroup.addView(positionCard)
 
             fun addControlGroup(title: String, items: List<Triple<String, String, Pair<Boolean, (Boolean) -> Unit>>>) {
-                body.addView(UiKit.sectionHeader(context, title))
+                barGroup.addView(UiKit.sectionHeader(context, title))
                 val card = UiKit.groupCard(context)
                 items.forEachIndexed { index, item ->
                     if (index > 0) card.addView(UiKit.divider(context, 12))
