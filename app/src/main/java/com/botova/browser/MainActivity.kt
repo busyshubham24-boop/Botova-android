@@ -1993,7 +1993,7 @@ class MainActivity : Activity() {
         }
         suggestionsHeaderTv.visibility = View.VISIBLE
         suggestionsHeaderTv.text = "Suggestions via ${provider.displayName}"
-        val shouldAnimatePanel = suggestionsPanel.visibility != View.VISIBLE
+        val shouldAnimatePanel = suggestionsPanel.visibility != View.VISIBLE || searchPanelExitPending
         searchPanelExitPending = false
         suggestionsPanel.visibility = View.VISIBLE
         if (shouldAnimatePanel) AnimKit.animateSearchOverlayEntry(suggestionsPanel)
@@ -2045,7 +2045,7 @@ class MainActivity : Activity() {
 
     private fun renderRecentSearchOverlay() {
         if (!::suggestionsPanel.isInitialized || !searchOverlayOpen) return
-        val shouldAnimatePanel = suggestionsPanel.visibility != View.VISIBLE
+        val shouldAnimatePanel = suggestionsPanel.visibility != View.VISIBLE || searchPanelExitPending
         searchPanelExitPending = false
         searchSuggestionClient.cancel()
         suggestionsHeaderTv.visibility = View.VISIBLE
