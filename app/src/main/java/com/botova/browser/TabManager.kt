@@ -136,6 +136,7 @@ class TabManager(
         val (rawSaved, rawActiveIdx) = prefs.getSavedSessionTabs()
         val (saved, savedActiveIdx) = SessionRestorePolicy.sanitizeRestoredTabs(rawSaved, rawActiveIdx)
         if (saved.isNotEmpty()) {
+            val online = isNetworkAvailable()
             saved.forEach { rec ->
                 val isHomeRec = SessionRestorePolicy.isHomeSentinel(rec.url)
                 tabs.add(
@@ -148,8 +149,8 @@ class TabManager(
                         isHibernated = !isHomeRec,
                         previewFileName = rec.previewFileName,
                         pendingNavigationUrl = rec.pendingNavigationUrl
-                            ?: if (!isHomeRec && !networkAvailable) rec.url else null,
-                        pageStatus = if (!isHomeRec && !networkAvailable && rec.pendingNavigationUrl.isNullOrBlank())
+                            ?: if (!isHomeRec && !online) rec.url else null,
+                        pageStatus = if (!isHomeRec && !online && rec.pendingNavigationUrl.isNullOrBlank())
                             TabPageStatus.WAITING_FOR_NETWORK.storageValue else rec.pageStatus,
                         hasRecordedPage = rec.hasRecordedPage,
                         previewUrl = rec.previewUrl,
