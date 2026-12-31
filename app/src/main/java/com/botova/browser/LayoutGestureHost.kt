@@ -187,6 +187,10 @@ class GestureChromeLayout(
         })
     }
 
+    fun bringIndicatorToFront() {
+        refreshIndicator.bringToFront()
+    }
+
     /** Called by the active tab's page lifecycle when refresh navigation settles. */
     fun setPullRefreshing(refreshing: Boolean) {
         if (refreshing) refreshIndicator.beginRefresh() else refreshIndicator.finishRefresh()
