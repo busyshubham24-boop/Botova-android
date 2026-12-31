@@ -5,29 +5,33 @@
 Botova Browser is an open-source, privacy-focused, and customizable Android web browser built directly on **Mozilla GeckoView 162** (`arm64-v8a`) instead of Chromium or Android System WebView. Paired with a native Rust and C JNI filtering core (`libbotova_core.so`), Botova delivers fast page loads, built-in ad and tracker blocking, per-site Google Auth isolation, Firefox WebExtensions, live JSON UI packs, on-device mobile DevTools, and a local hardware-backed password vault—with zero telemetry and zero cloud accounts.
 
 [![Android CI](https://github.com/busyshubham24-boop/Botova-android/actions/workflows/ci.yml/badge.svg)](https://github.com/busyshubham24-boop/Botova-android/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/busyshubham24-boop/Botova-android?style=flat-square&color=1D4ED8&label=Release)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1)
-[![Android](https://img.shields.io/badge/Android-8.0%20to%2016%20(API%2026--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1)
-[![ABI](https://img.shields.io/badge/ABI-arm64--v8a-171717?style=flat-square)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1)
+[![Release](https://img.shields.io/github/v/release/busyshubham24-boop/Botova-android?style=flat-square&color=1D4ED8&label=Release)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0)
+[![Android](https://img.shields.io/badge/Android-8.0%20to%2016%20(API%2026--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0)
+[![ABI](https://img.shields.io/badge/ABI-arm64--v8a-171717?style=flat-square)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0)
 [![Engine](https://img.shields.io/badge/Engine-Mozilla%20GeckoView%20162-FF7139?style=flat-square)](https://mozilla.github.io/geckoview/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0EA5E9?style=flat-square)](LICENSE)
 
-[Download Botova 3.1 APK](https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk) | [Official Website](https://botovabrowser.github.io/) | [Release Notes](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
+[Download Botova 4.0 APK](https://github.com/busyshubham24-boop/Botova-android/releases/download/v4.0/Botova-4.0-arm64.apk) | [Official Website](https://botovabrowser.github.io/) | [Release Notes](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
 
 ## Overview
 
 Most independent Android browsers are lightweight wrappers around Android System WebView, which restricts them to Chromium's WebView engine and Google's update cycle. Mainstream browsers ship full engines, but often bundle telemetry, cloud sign-in prompts, or rigid interfaces.
 
-Botova takes a different path. It embeds **Mozilla GeckoView 162** directly in a clean Kotlin shell backed by a compiled Rust/C native core and 24 automated JUnit test suites (125 tests). Every feature—from ad blocking and tracking-parameter stripping to on-device DevTools and credential encryption—runs locally on your phone with zero Google Play Services, zero Firebase, and zero analytics SDKs.
+Botova takes a different path. It embeds **Mozilla GeckoView 162** directly in a clean Kotlin shell backed by a compiled Rust/C native core and automated JVM regression tests. Every feature—from ad blocking and tracking-parameter stripping to on-device DevTools and credential encryption—runs locally on your phone with zero Google Play Services, zero Firebase, and zero analytics SDKs.
 
-## What's New in Botova 3.1
+## What's New in Botova 4.0
 
-Botova 3.1 builds on the 3.0 release with targeted stability, speed, and usability improvements across daily browsing:
+Compared with 3.1, version 4.0 brings major changes across browser customization, extensions, visual input, tab workflows, privacy, DevTools, and update security:
 
-- **Popup, Redirect, and OAuth Crash Fixes:** Eliminated `GeckoSession` attach-race crashes on `target="_blank"` popups and Cloudflare redirect flows, fixed Android 11+ external app auth handoffs, and removed hardware-layer render glitches on `GeckoView`.
-- **Google Search Click Reliability:** Preserved in-page `javascript:` links and excluded Google `/url?` and `/aclk?` redirect endpoints from tracking-parameter stripping so search results open cleanly on the first tap.
-- **Calm New Tab Page and 12-Row Chrome-Style Settings:** Replaced the multi-widget drag Home screen with a clean New Tab Page (slide-out Library pill for Bookmarks/History/Quick Clear, centered clock, and a 4-column shortcut grid with inline `+`), rebuilt Settings into a 12-row drill-down list, and added a top-level **History & clear data** shortcut to the browser menu.
-- **Faster Page Loads and Android 16 Hardening:** Narrowed `botova_shield` `onBeforeRequest` filters to skip static CSS, fonts, media, and WebSockets, made `content.js` page-hook injection lazy, added smooth TTFB progress feedback, added Android 13–16+ predictive back support (`OnBackInvokedDispatcher`), and resolved all Android Lint errors.
+- **Runtime UI packs and Layout Studio:** edit semantic color tokens, density, spacing, radius, text scale, toolbar placement, menus, and settings layouts from JSON; create and adjust custom layouts.
+- **Firefox WebExtensions:** dedicated extension management and search, with keyboard-aware settings and search panels.
+- **Image and text input:** paste images into the omnibar, combine visual search with text, use Botova-styled image context actions, and provide text files as text input.
+- **Tab workflow:** page-state previews, improved session restoration, a search overlay, pull-to-refresh, and an extension sidebar.
+- **Developer tools:** a shell-style JavaScript terminal alongside improved on-device console, network, DOM, and storage tools.
+- **Privacy and native core:** GeckoView fingerprint-protection policy, consistent browser identity and locale, network privacy controls, and Rust/C core hardening.
+- **Safer updates:** persistent local-midnight checks, digest/package/version/signer verification, fail-closed approval and revocation, staged rollout, cached-candidate revalidation, and explicit GeckoView rollback.
 
+`v4.0` keeps GeckoView candidate promotion separate from normal app updates; a newly published engine version is not installed merely because it is the latest Maven version.
 ## Core Features
 
 ### Privacy, Ad Blocking, and Google Auth Isolation
@@ -83,7 +87,7 @@ To compare results:
 
 | Component | Details |
 | :--- | :--- |
-| **Version** | `3.1` (`versionCode = 6`) |
+| **Version** | `3.1` (`versionCode = 7`) |
 | **Rendering Engine** | Mozilla GeckoView `162` (`arm64-v8a`) |
 | **Application & Native Core** | Kotlin + Rust/C JNI (`libbotova_core.so`) |
 | **Android Support** | Android 8.0 to Android 16 (`minSdk 26`, `targetSdk 36`, `compileSdk 37.2`) |
@@ -92,13 +96,13 @@ To compare results:
 
 ## Install and Verify
 
-Download [`V3.1.apk`](https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk) (91.8 MB) from [GitHub Releases (v3.1)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v3.1) and verify the [SHA-256 checksum](https://github.com/busyshubham24-boop/Botova-android/releases/download/v3.1/V3.1.apk.sha256):
+Download `Botova-4.0-arm64.apk` from [GitHub Releases (v4.0)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0) and verify it using the accompanying `.sha256` asset:
 
 ```bash
-sha256sum V3.1.apk
-# 602fb3c952c129bad68b34803648e559d7eaf7f72d11509d0f8a655bea7627a6
+sha256sum -c Botova-4.0-arm64.apk.sha256
 ```
 
+**Upgrade warning:** Botova 3.1 was signed with the GitHub Actions debug keystore, while 4.0 is signed with the configured long-lived release key. Android therefore will not install 4.0 as an in-place update over 3.1. Back up important data, uninstall 3.1, and then install 4.0. Uninstalling may erase local app data.
 ## Build from Source
 
 Building Botova requires **JDK 17** and the Android SDK (`compileSdk 37.2`, `buildToolsVersion 37.0.0`). Release signing is supplied via environment variables (`BOTOVA_RELEASE_STORE_FILE`, `BOTOVA_RELEASE_STORE_PASSWORD`, `BOTOVA_RELEASE_KEY_ALIAS`, `BOTOVA_RELEASE_KEY_PASSWORD`) and is never stored in source.
