@@ -2167,6 +2167,65 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Copies the currently visible GeckoView viewport. GeckoView's native context-menu callback
+     * does not expose the targeted media element's bounds, so this is intentionally labelled as
+     * a page snapshot rather than claiming to crop an exact video frame.
+     */
+    private fun copyVisiblePageSnapshot() {
+        val view = _geckoView
+        if (view == null) {
+            SlideNotice.show(this, "The page is not ready to capture", "close", UiKit.COLOR_WARN)
+            return
+        }
+        try {
+            view.capturePixels().accept(
+                { bitmap ->
+                    if (bitmap == null || isFinishing || isDestroyed) return@accept
+                    Thread {
+                        val saved = try {
+                            MediaStore.Images.Media.insertImage(
+                                contentResolver,
+                                bitmap,
+                                "Botova-page-snapshot-${System.currentTimeMillis()}",
+                                "Visible page snapshot captured in Botova"
+                            )
+                        } catch (_: Exception) { null }
+                        try { bitmap.recycle() } catch (_: Exception) {}
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (saved.isNullOrBlank()) {
+                                SlideNotice.show(this, "Could not save the page snapshot", "close", UiKit.COLOR_DANGER)
+                            } else {
+                                try {
+                                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        android.content.ClipData.newUri(
+                                            contentResolver,
+                                            "Visible page snapshot",
+                                            Uri.parse(saved)
+                                        )
+                                    )
+                                    SlideNotice.show(this, "Visible page snapshot copied", "copy")
+                                } catch (_: Exception) {
+                                    SlideNotice.show(this, "Snapshot saved, but clipboard copy failed", "close", UiKit.COLOR_WARN)
+                                }
+                            }
+                        }
+                    }.start()
+                },
+                {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            SlideNotice.show(this, "Could not capture the visible page", "close", UiKit.COLOR_WARN)
+                        }
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Could not capture the visible page", "close", UiKit.COLOR_WARN)
+        }
+    }
+
     private fun bindSessionDelegates(tab: TabItem, session: GeckoSession) {
         session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
@@ -2664,7 +2723,7 @@ class MainActivity : Activity() {
                     GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> {
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle("Video")
-                            .setItems(arrayOf("Download video", "Copy video URL")) { _, which ->
+                            .setItems(arrayOf("Download video", "Copy video URL", "Copy visible page snapshot")) { _, which ->
                                 when (which) {
                                     0 -> downloadManager.startFromMediaUrl(mediaUrl, "video/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
                                     1 -> {
@@ -2672,6 +2731,7 @@ class MainActivity : Activity() {
                                         clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Video URL", mediaUrl))
                                         SlideNotice.show(this@MainActivity, "Video URL copied", "copy")
                                     }
+                                    2 -> copyVisiblePageSnapshot()
                                 }
                             }.show()
                     }
