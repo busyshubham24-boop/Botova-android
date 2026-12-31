@@ -63,6 +63,7 @@ private class PullRefreshIndicator(context: Context) : View(context) {
     private var refreshing = false
     private var spinAnimator: ValueAnimator? = null
     private var fadeAnimator: ValueAnimator? = null
+    private var entranceAnimator: ValueAnimator? = null
 
     init {
         isClickable = false
@@ -77,7 +78,7 @@ private class PullRefreshIndicator(context: Context) : View(context) {
         pullProgress = (distancePx / thresholdPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
         indicatorAlpha = pullProgress
         alpha = indicatorAlpha
-        translationY = (18f * density) * pullProgress
+        translationY = (24f * density) * pullProgress
         visibility = if (pullProgress > 0.01f) VISIBLE else INVISIBLE
         invalidate()
     }
@@ -86,10 +87,23 @@ private class PullRefreshIndicator(context: Context) : View(context) {
         fadeAnimator?.cancel()
         refreshing = true
         pullProgress = 1f
-        indicatorAlpha = 1f
-        alpha = 1f
-        translationY = 18f * density
+        indicatorAlpha = 0f
+        alpha = 0f
+        translationY = 0f
         visibility = VISIBLE
+        entranceAnimator?.cancel()
+        entranceAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                val progress = it.animatedValue as Float
+                indicatorAlpha = progress
+                alpha = progress
+                translationY = (24f * density) * (1f - progress)
+                invalidate()
+            }
+            start()
+        }
         spinAnimator?.cancel()
         spinAnimator = ValueAnimator.ofFloat(rotation, rotation + 360f).apply {
             duration = 850L
@@ -108,6 +122,8 @@ private class PullRefreshIndicator(context: Context) : View(context) {
         refreshing = false
         spinAnimator?.cancel()
         spinAnimator = null
+        entranceAnimator?.cancel()
+        entranceAnimator = null
         fadeAnimator?.cancel()
         fadeAnimator = null
         pullProgress = 0f
@@ -173,6 +189,7 @@ private class PullRefreshIndicator(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         spinAnimator?.cancel()
         fadeAnimator?.cancel()
+        entranceAnimator?.cancel()
         super.onDetachedFromWindow()
     }
 }
@@ -192,6 +209,7 @@ class GestureChromeLayout(
     private val refreshThreshold = 84f * resources.displayMetrics.density
     private val refreshIndicator = PullRefreshIndicator(context)
     private var refreshAnchor: View? = null
+    private var refreshWatchdog: Runnable? = null
 
     init {
         clipChildren = false
@@ -200,7 +218,7 @@ class GestureChromeLayout(
             (44f * resources.displayMetrics.density).toInt(),
             android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
         ).apply {
-            topMargin = 0
+            topMargin = (24f * resources.displayMetrics.density).toInt()
         })
     }
 
@@ -220,7 +238,8 @@ class GestureChromeLayout(
         anchor.getLocationOnScreen(anchorLocation)
         getLocationOnScreen(hostLocation)
         val lp = refreshIndicator.layoutParams as? LayoutParams ?: return
-        val targetTop = (anchorLocation[1] - hostLocation[1] + (4f * resources.displayMetrics.density).toInt())
+        // Keep the indicator clearly below the address/search bar, not on its edge.
+        val targetTop = (anchorLocation[1] - hostLocation[1] + (24f * resources.displayMetrics.density).toInt())
             .coerceAtLeast(paddingTop)
         if (lp.topMargin != targetTop) {
             lp.topMargin = targetTop
@@ -239,7 +258,21 @@ class GestureChromeLayout(
 
     /** Called by the active tab's page lifecycle when refresh navigation settles. */
     fun setPullRefreshing(refreshing: Boolean) {
-        if (refreshing) refreshIndicator.beginRefresh() else refreshIndicator.finishRefresh(immediate = true)
+        refreshWatchdog?.let { removeCallbacks(it) }
+        refreshWatchdog = null
+        if (refreshing) {
+            refreshIndicator.beginRefresh()
+            // Gecko can omit a matching stop callback for cancelled/cached reloads.
+            // Never leave the refresh affordance spinning indefinitely.
+            val watchdog = Runnable {
+                refreshIndicator.finishRefresh(immediate = true)
+                refreshWatchdog = null
+            }
+            refreshWatchdog = watchdog
+            postDelayed(watchdog, 20_000L)
+        } else {
+            refreshIndicator.finishRefresh(immediate = true)
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -273,7 +306,7 @@ class GestureChromeLayout(
                         val handledAsRefresh = dir == SwipeDirection.DOWN &&
                             try { onPullToRefresh?.invoke() == true } catch (_: Exception) { false }
                         if (handledAsRefresh) {
-                            refreshIndicator.beginRefresh()
+                            setPullRefreshing(true)
                         } else {
                             refreshIndicator.setPull(0f, refreshThreshold)
                             try { onSwipe(dir) } catch (_: Exception) {}
