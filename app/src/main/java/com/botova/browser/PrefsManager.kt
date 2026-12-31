@@ -614,6 +614,49 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getLong("last_update_check_ms", 0L)
         set(v) = prefs.edit().putLong("last_update_check_ms", v).apply()
 
+    /**
+     * Atomically claims this device-local calendar day before starting an update request.
+     * It prevents concurrent foreground/WorkManager checks and collapses long-offline periods
+     * into one catch-up check instead of replaying each missed day.
+     */
+    @Synchronized
+    fun beginDailyUpdateCheck(dayKey: String, nowMs: Long): Boolean {
+        if (!autoCheckUpdates || dayKey.isBlank()) return false
+        val lastDay = prefs.getString("last_update_check_local_day", null)
+        if (!UpdateSchedulePolicy.isCheckDue(lastDay, nowMs)) return false
+
+        // Migrate the previous timestamp cadence without repeating a check already performed today.
+        if (lastDay.isNullOrBlank()) {
+            val legacyCheck = prefs.getLong("last_update_check_ms", 0L)
+            if (legacyCheck > 0L && UpdateSchedulePolicy.localDayKey(legacyCheck) == dayKey) {
+                prefs.edit().putString("last_update_check_local_day", dayKey).commit()
+                return false
+            }
+        }
+        return prefs.edit()
+            .putString("last_update_check_local_day", dayKey)
+            .putLong("last_update_check_ms", nowMs)
+            .commit()
+    }
+
+    var pendingUpdateReleaseJson: String?
+        get() = prefs.getString("pending_update_release_json", null)
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrBlank()) editor.remove("pending_update_release_json")
+            else editor.putString("pending_update_release_json", value)
+            editor.commit()
+        }
+
+    @Synchronized
+    fun getOrCreateUpdateRolloutCohortId(): String {
+        val existing = prefs.getString("update_rollout_cohort_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = UUID.randomUUID().toString()
+        prefs.edit().putString("update_rollout_cohort_id", created).commit()
+        return created
+    }
+
     var shortcutStyle: ShortcutStyle
         get() = ShortcutStyle.fromId(prefs.getString("home_shortcut_style", ShortcutStyle.PILL.id))
         set(v) = prefs.edit().putString("home_shortcut_style", v.id).apply()
