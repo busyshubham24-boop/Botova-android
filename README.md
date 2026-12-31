@@ -87,11 +87,11 @@ To compare results:
 
 | Component | Details |
 | :--- | :--- |
-| **Version** | `3.1` (`versionCode = 7`) |
+| **Version** | `4.0` (`versionCode = 7`) |
 | **Rendering Engine** | Mozilla GeckoView `162` (`arm64-v8a`) |
 | **Application & Native Core** | Kotlin + Rust/C JNI (`libbotova_core.so`) |
 | **Android Support** | Android 8.0 to Android 16 (`minSdk 26`, `targetSdk 36`, `compileSdk 37.2`) |
-| **Release Hardening** | R8 code shrinking and resource shrinking enabled; 24 JUnit test suites (125 tests) |
+| **Release Hardening** | R8 code/resource shrinking; automated JVM regression tests; signed release APK verification |
 | **Package ID** | `com.botova.browser` |
 
 ## Install and Verify
@@ -103,6 +103,7 @@ sha256sum -c Botova-4.0-arm64.apk.sha256
 ```
 
 **Upgrade warning:** Botova 3.1 was signed with the GitHub Actions debug keystore, while 4.0 is signed with the configured long-lived release key. Android therefore will not install 4.0 as an in-place update over 3.1. Back up important data, uninstall 3.1, and then install 4.0. Uninstalling may erase local app data.
+
 ## Build from Source
 
 Building Botova requires **JDK 17** and the Android SDK (`compileSdk 37.2`, `buildToolsVersion 37.0.0`). Release signing is supplied via environment variables (`BOTOVA_RELEASE_STORE_FILE`, `BOTOVA_RELEASE_STORE_PASSWORD`, `BOTOVA_RELEASE_KEY_ALIAS`, `BOTOVA_RELEASE_KEY_PASSWORD`) and is never stored in source.
