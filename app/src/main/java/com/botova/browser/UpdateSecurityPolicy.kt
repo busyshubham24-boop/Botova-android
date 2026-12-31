@@ -9,6 +9,7 @@ import java.time.Instant
 data class RemoteUpdatePolicy(
     val updatesEnabled: Boolean,
     val blockedTags: Set<String>,
+    val blockedGeckoVersions: Set<String>,
     val minimumReleaseAgeHours: Long,
     val minimumReviewAgeHours: Long,
     val maximumRolloutPercent: Int
@@ -35,7 +36,7 @@ object UpdateSecurityPolicy {
         require(raw.length in 2..32_768) { "Update policy is missing or oversized" }
         val json = JSONObject(raw)
         require(json.optInt("schema_version", -1) == 1) { "Unsupported update policy schema" }
-        require(json.has("updates_enabled") && json.has("blocked_tags") &&
+        require(json.has("updates_enabled") && json.has("blocked_tags") && json.has("blocked_gecko_versions") &&
             json.has("minimum_release_age_hours") && json.has("minimum_review_age_hours") &&
             json.has("maximum_rollout_percent")) { "Incomplete update policy" }
 
@@ -46,6 +47,17 @@ object UpdateSecurityPolicy {
                 val tag = blocked.optString(i).trim()
                 require(tag.isNotBlank() && tag.length <= 128) { "Invalid blocked tag" }
                 add(tag)
+            }
+        }
+        val blockedGecko = json.optJSONArray("blocked_gecko_versions")
+            ?: throw IllegalArgumentException("Invalid blocked GeckoView version list")
+        val blockedGeckoVersions = buildSet {
+            for (i in 0 until blockedGecko.length()) {
+                val version = blockedGecko.optString(i).trim()
+                require(version.matches(Regex("\\d+(?:\\.\\d+)+"))) {
+                    "Invalid blocked GeckoView version"
+                }
+                add(version)
             }
         }
         val releaseAge = json.optLong("minimum_release_age_hours", -1L)
@@ -59,6 +71,7 @@ object UpdateSecurityPolicy {
         return RemoteUpdatePolicy(
             updatesEnabled = json.getBoolean("updates_enabled"),
             blockedTags = blockedTags,
+            blockedGeckoVersions = blockedGeckoVersions,
             minimumReleaseAgeHours = releaseAge,
             minimumReviewAgeHours = reviewAge,
             maximumRolloutPercent = rollout
@@ -93,7 +106,8 @@ object UpdateSecurityPolicy {
         nowMs: Long,
         installationCohortId: String
     ): Boolean {
-        if (!policy.updatesEnabled || tagName.isBlank() || tagName in policy.blockedTags) return false
+        if (!policy.updatesEnabled || tagName.isBlank() || tagName in policy.blockedTags ||
+            approval.geckoViewVersion in policy.blockedGeckoVersions) return false
         if (!approval.securityApproved) return false
         if (approval.rolloutPercent > policy.maximumRolloutPercent) return false
         if (publishedAtMs <= 0L || approval.reviewedAtMs <= 0L) return false
