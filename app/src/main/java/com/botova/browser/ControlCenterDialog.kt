@@ -148,7 +148,7 @@ class ControlCenterDialog(
             SettingMeta("design.wallpaper", "Home wallpaper", "Design"),
             SettingMeta("design.accent", "Accent color", "Design"),
             SettingMeta("design.app_icon", "App icon", "Design"),
-            SettingMeta("design.toolbar", "Toolbar buttons", "Design"),
+            SettingMeta("design.toolbar", "Browser controls", "Interface"),
             SettingMeta("design.search_engine", "Search engine", "Design"),
             SettingMeta("design.extensions", "Extensions", "Design"),
             SettingMeta("blocklists.easylist", "EasyList", "Blocklists"),
@@ -440,7 +440,7 @@ class ControlCenterDialog(
             }
         }
 
-        val tabTitles = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists", "Removed")
+        val tabTitles = listOf("Privacy", "Interface", "Profiles", "Library", "Blocklists", "Removed")
         val tabViewCache = HashMap<Int, LinearLayout>()
         val tabBtns = mutableListOf<TextView>()
 
@@ -1425,7 +1425,7 @@ class ControlCenterDialog(
         })
         val items = listOf(
             Triple("Privacy", "shield", 0),
-            Triple("Design", "sliders", 1),
+            Triple("Interface", "sliders", 1),
             Triple("Library", "bookmark", 3),
             Triple("More", "dots", -1)
         )
@@ -1470,7 +1470,7 @@ class ControlCenterDialog(
                     card.addView(UiKit.label(context, title, 14f, UiKit.TEXT_PRIMARY, bold = true))
                     val sub = when (title) {
                         "Privacy" -> "Shield, HTTPS, sign-in"
-                        "Design" -> "Theme, colors, browser controls"
+                        "Interface" -> "Theme, colors, browser controls"
                         "Library" -> "History, downloads, logins"
                         else -> "Profiles, blocklists, removed"
                     }
