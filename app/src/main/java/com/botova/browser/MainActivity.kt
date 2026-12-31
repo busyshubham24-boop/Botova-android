@@ -1163,6 +1163,11 @@ class MainActivity : Activity() {
             setRefreshAnchor(viewportContainer)
             bringIndicatorToFront()
         }
+        viewportContainer.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+                (activityRoot as? GestureChromeLayout)?.setRefreshAnchor(viewportContainer)
+            }
+        }
         homeManager.refresh(forceRebuild = true)
         applyToolbarStyle()
     }
@@ -3960,13 +3965,14 @@ class MainActivity : Activity() {
         val decor = window.decorView
         val imeVisible = ViewCompat.getRootWindowInsets(decor)
             ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-        urlInput.clearFocus()
         if (!imeVisible) {
+            urlInput.clearFocus()
             showBrowserMenuDialogNow()
             return
         }
 
         hideKeyboard()
+        urlInput.clearFocus()
         fun showAfterImeCloses(attempt: Int) {
             val stillVisible = ViewCompat.getRootWindowInsets(decor)
                 ?.isVisible(WindowInsetsCompat.Type.ime()) == true
