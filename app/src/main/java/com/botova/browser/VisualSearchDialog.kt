@@ -36,6 +36,7 @@ class VisualSearchDialog(
     private val app: BotovaApp,
     private val selectedProvider: SearchProvider,
     private val initialQuery: String = "",
+    private val autoPickImage: Boolean = false,
     private val onPickFromGallery: (onReady: (File, Bitmap) -> Unit) -> Unit,
     private val onCaptureFromCamera: (onReady: (File, Bitmap) -> Unit) -> Unit,
     private val onOpenPrivateSearch: (url: String, stagedImageFile: File?, searchQuery: String) -> Unit
@@ -320,5 +321,8 @@ class VisualSearchDialog(
         dialog.show()
         ViewCompat.requestApplyInsets(scrim)
         AnimKit.animateSheetEntry(root)
+        if (autoPickImage) {
+            onPickFromGallery { file, bmp -> onImagePrepared(file, bmp) }
+        }
     }
 }
