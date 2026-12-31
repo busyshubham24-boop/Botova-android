@@ -1013,8 +1013,6 @@ class MainActivity : Activity() {
             )
         }
 
-        (activityRoot as? GestureChromeLayout)?.bringToFront()
-
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(UiKit.BG_BAR)
@@ -1159,6 +1157,7 @@ class MainActivity : Activity() {
         // ControlCenterDialog & DevToolsSheet are created lazily on first open for instant cold start.
 
         activityRoot.addView(rootLayout)
+        (activityRoot as? GestureChromeLayout)?.bringIndicatorToFront()
         activityRoot.addView(overlayHost)
         setContentView(activityRoot)
         homeManager.refresh(forceRebuild = true)
