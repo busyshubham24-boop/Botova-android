@@ -211,10 +211,10 @@ class GestureChromeLayout(
 
     private fun updateRefreshIndicatorPosition() {
         val anchor = refreshAnchor ?: return
-        if (anchor.width <= 0 || anchor.height <= 0 || width <= 0) {
-            post { updateRefreshIndicatorPosition() }
-            return
-        }
+        // The next host/viewport layout pass will call this again once both views
+        // have geometry. Do not repost here: a detached or hidden viewport must not
+        // create an endless main-thread callback loop.
+        if (!anchor.isAttachedToWindow || anchor.width <= 0 || anchor.height <= 0 || width <= 0) return
         val anchorLocation = IntArray(2)
         val hostLocation = IntArray(2)
         anchor.getLocationOnScreen(anchorLocation)
