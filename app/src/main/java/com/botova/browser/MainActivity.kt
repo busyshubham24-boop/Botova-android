@@ -193,9 +193,6 @@ class MainActivity : Activity() {
     private var pendingWallpaperCallback: (() -> Unit)? = null
     private var pendingPasswordImportCallback: (() -> Unit)? = null
     private var pendingVisualCallback: ((File, Bitmap) -> Unit)? = null
-    private var stagedVisualUploadFile: File? = null
-    private var stagedVisualUploadTabId: String? = null
-    private var stagedVisualUploadHost: String? = null
     private var pendingFilePromptResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
     private var pendingFilePromptObj: GeckoSession.PromptDelegate.FilePrompt? = null
     private var pendingAndroidPermCallback: GeckoSession.PermissionDelegate.Callback? = null
@@ -662,9 +659,8 @@ class MainActivity : Activity() {
                     select = true,
                     delegateBinder = ::bindSessionDelegates
                 )
-                stagedVisualUploadFile = stagedFile
-                stagedVisualUploadTabId = if (stagedFile != null) visualTab.id else null
-                stagedVisualUploadHost = if (stagedFile != null) Uri.parse(url).host?.lowercase() else null
+                visualTab.stagedVisualUploadFile = stagedFile
+                visualTab.stagedVisualUploadHost = if (stagedFile != null) Uri.parse(url).host?.lowercase() else null
                 attachActiveTab(forceResume = true, animateKind = "create")
                 if (stagedFile != null) {
                     SlideNotice.show(this, "Private visual search ready — tap upload to use stripped photo", "lens")
@@ -2296,14 +2292,13 @@ class MainActivity : Activity() {
             },
             onFilePromptRequest = { requestSession, prompt ->
                 val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-                val staged = stagedVisualUploadFile
+                val staged = tab.stagedVisualUploadFile
                 val requestHost = Uri.parse(tab.url).host?.lowercase()
-                val expectedHost = stagedVisualUploadHost
+                val expectedHost = tab.stagedVisualUploadHost
                 val isIntendedVisualSearchPrompt =
                     staged != null &&
                     staged.exists() &&
                     tab.isPrivate &&
-                    tab.id == stagedVisualUploadTabId &&
                     tab.id == app.tabManager.activeTabId &&
                     requestSession === tab.session &&
                     !expectedHost.isNullOrBlank() &&
@@ -2311,11 +2306,9 @@ class MainActivity : Activity() {
                         requestHost == "www.$expectedHost" ||
                         expectedHost == "www.$requestHost")
                 if (isIntendedVisualSearchPrompt) {
-                    // Consume the one-shot staged file before showing UI, so a second or
-                    // background prompt cannot reuse it. Require an explicit user decision.
-                    stagedVisualUploadFile = null
-                    stagedVisualUploadTabId = null
-                    stagedVisualUploadHost = null
+                    // Consume this tab's one-shot staged file before showing consent.
+                    tab.stagedVisualUploadFile = null
+                    tab.stagedVisualUploadHost = null
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Share selected image?")
                         .setMessage("The page at $requestHost will receive the sanitized image you chose for Visual Search. Continue?")
@@ -2655,6 +2648,20 @@ class MainActivity : Activity() {
             ) {
                 val u = url ?: ""
                 if (u.isNotBlank() && u != "about:blank" && !u.startsWith("data:text/html")) {
+                    // A staged image is valid only for the Visual Search provider page
+                    // that was opened for it. Navigation to another host invalidates it.
+                    val currentHost = Uri.parse(u).host?.lowercase()
+                    val stagedHost = tab.stagedVisualUploadHost
+                    if (tab.stagedVisualUploadFile != null &&
+                        (currentHost.isNullOrBlank() || stagedHost.isNullOrBlank() ||
+                            (currentHost != stagedHost &&
+                                currentHost != "www.$stagedHost" &&
+                                stagedHost != "www.$currentHost"))
+                    ) {
+                        tab.stagedVisualUploadFile?.delete()
+                        tab.stagedVisualUploadFile = null
+                        tab.stagedVisualUploadHost = null
+                    }
                     tab.url = u
                     tab.isHomePage = false
                 }
