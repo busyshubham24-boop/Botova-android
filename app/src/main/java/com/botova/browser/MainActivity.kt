@@ -2353,10 +2353,17 @@ class MainActivity : Activity() {
             tab.title.ifBlank { "Saved page" }
         }
         recordedPreviewUrl.text = tab.previewUrl.ifBlank { tab.url }
-        recordedPreviewStatus.text = if (isInternetAvailable()) {
-            "Reconnecting… your recorded page is being resumed."
-        } else {
-            "Waiting for internet · your page record is preserved."
+        val hasVisualRecord = tab.hasRecordedPage &&
+            (!tab.isPrivate && (tab.thumbnail?.isRecycled == false || tab.previewFileName != null))
+        recordedPreviewStatus.text = when {
+            isInternetAvailable() && hasVisualRecord ->
+                "Reconnecting… your recorded page is being resumed."
+            isInternetAvailable() ->
+                "Reconnecting… destination is queued."
+            hasVisualRecord ->
+                "Waiting for internet · your page record is preserved."
+            else ->
+                "Waiting for internet · destination is queued."
         }
     }
 
@@ -3424,6 +3431,7 @@ class MainActivity : Activity() {
      */
     private fun requestTabReload(tab: TabItem) {
         if (tab.isHome || tab.url.isBlank()) return
+        tab.savedSessionState = null
         val requiresNetwork = SessionRestorePolicy.isPersistableUrl(tab.url)
         val online = isInternetAvailable()
         app.tabManager.setNetworkAvailable(online)
