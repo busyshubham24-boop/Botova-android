@@ -236,6 +236,9 @@ class ControlCenterDialog(
         revealedPasswordIds.clear()
         val panel = panelContainer
         val scrim = scrimView
+        // The IME listener is scoped to this overlay instance; detach it before
+        // removing the panel so a later keyboard event cannot resize stale views.
+        ViewCompat.setOnApplyWindowInsetsListener(overlayHost, null)
         activeRefresh = null
         activeBackHandler = null
         currentPage = SettingsPage.ROOT
