@@ -11,10 +11,15 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.speech.RecognizerIntent
 import android.text.TextUtils
@@ -96,6 +101,11 @@ class MainActivity : Activity() {
     private lateinit var restoreBarBtn: FrameLayout
     private lateinit var restoreDotInner: View
     private lateinit var homeOverlay: FrameLayout
+    private lateinit var recordedPreviewOverlay: FrameLayout
+    private lateinit var recordedPreviewImage: ImageView
+    private lateinit var recordedPreviewTitle: TextView
+    private lateinit var recordedPreviewUrl: TextView
+    private lateinit var recordedPreviewStatus: TextView
     private lateinit var homeManager: HomeScreenManager
     private var _settingsController: ControlCenterDialog? = null
     private var pendingLayoutExportJson: String? = null
@@ -201,6 +211,9 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     private var backInvokedCallback: Any? = null
     private var progressTrickleAnim: android.animation.ObjectAnimator? = null
+    private val networkStateHandler = Handler(Looper.getMainLooper())
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var pendingNetworkSync: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -218,6 +231,7 @@ class MainActivity : Activity() {
             )
         }
         app = BotovaApp.instance
+        app.tabManager.setNetworkAvailable(isInternetAvailable())
         downloadManager = BrowserDownloadManager(this, app)
         UiKit.syncTheme(this, app.prefs)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(UiKit.BG_BASE))
@@ -412,6 +426,8 @@ class MainActivity : Activity() {
         super.onResume()
         SlideNotice.bindActivityWindow(window)
         applyImmersiveMode()
+        registerNetworkCallback()
+        syncNetworkAvailability()
         if (skipFirstResumeRefresh) {
             skipFirstResumeRefresh = false
             return
@@ -425,6 +441,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        unregisterNetworkCallback()
         super.onPause()
         captureActiveThumbnail()
         app.tabManager.persistTabs()
@@ -434,6 +451,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkCallback()
         if (isFinishing && app.prefs.clearHistoryOnExit) {
             app.prefs.clearHistory()
         }
@@ -1016,6 +1034,55 @@ class MainActivity : Activity() {
             onOpenSideTab = { initialTab -> sideTabController.open(initialTab) }
         )
         viewportContainer.addView(homeOverlay)
+
+        recordedPreviewImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        recordedPreviewOverlay = FrameLayout(this).apply {
+            visibility = View.GONE
+            isClickable = true
+            setBackgroundColor(UiKit.BG_BASE)
+            addView(recordedPreviewImage)
+            val shade = View(this@MainActivity).apply {
+                setBackgroundColor(0x66000000)
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            addView(shade)
+            val details = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiKit.roundedBg(this@MainActivity, UiKit.BG_SURFACE, 16, UiKit.BORDER_SUBTLE)
+                setPadding(UiKit.dp(this@MainActivity, 16), UiKit.dp(this@MainActivity, 14),
+                    UiKit.dp(this@MainActivity, 16), UiKit.dp(this@MainActivity, 14))
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM
+                ).apply {
+                    setMargins(UiKit.dp(this@MainActivity, 16), 0, UiKit.dp(this@MainActivity, 16), UiKit.dp(this@MainActivity, 18))
+                }
+            }
+            recordedPreviewTitle = UiKit.label(this@MainActivity, "Saved page", 16f, UiKit.TEXT_PRIMARY, bold = true)
+            recordedPreviewUrl = UiKit.label(this@MainActivity, "", 11f, UiKit.TEXT_SECONDARY).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, UiKit.dp(this@MainActivity, 3), 0, 0)
+            }
+            recordedPreviewStatus = UiKit.label(this@MainActivity, "Waiting for internet", 12f, UiKit.TEXT_SECONDARY).apply {
+                setPadding(0, UiKit.dp(this@MainActivity, 8), 0, 0)
+            }
+            details.addView(recordedPreviewTitle)
+            details.addView(recordedPreviewUrl)
+            details.addView(recordedPreviewStatus)
+            addView(details)
+        }
+        viewportContainer.addView(recordedPreviewOverlay)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(this@MainActivity, 2))
@@ -2137,6 +2204,42 @@ class MainActivity : Activity() {
                         val old = tab.thumbnail
                         tab.thumbnail = scaled
                         if (old != null && old !== scaled && !old.isRecycled) old.recycle()
+                        tab.hasRecordedPage = true
+                        tab.previewUrl = tab.url
+                        tab.previewTitle = tab.title
+                        if (!tab.isPrivate) {
+                            val generation = ++tab.snapshotGeneration
+                            val capturedUrl = tab.url
+                            val copyForDisk = try { scaled.copy(Bitmap.Config.RGB_565, false) } catch (_: Exception) { null }
+                            if (copyForDisk != null) {
+                                Thread({
+                                    val fileName = TabPreviewStore.save(
+                                        this@MainActivity,
+                                        tab.id,
+                                        System.currentTimeMillis(),
+                                        copyForDisk
+                                    )
+                                    if (!copyForDisk.isRecycled) copyForDisk.recycle()
+                                    runOnUiThread {
+                                        if (fileName == null) return@runOnUiThread
+                                        val stillCurrent = tab.snapshotGeneration == generation &&
+                                            tab.url == capturedUrl && app.tabManager.tabs.any { it.id == tab.id } &&
+                                            !tab.isPrivate
+                                        if (stillCurrent) {
+                                            val previous = tab.previewFileName
+                                            tab.previewFileName = fileName
+                                            if (previous != fileName) TabPreviewStore.delete(this@MainActivity, tab.id, previous)
+                                            app.tabManager.persistTabs()
+                                            if (tab.id == app.tabManager.activeTabId && recordedPreviewOverlay.visibility == View.VISIBLE) {
+                                                renderRecordedPagePreview(tab)
+                                            }
+                                        } else {
+                                            TabPreviewStore.delete(this@MainActivity, tab.id, fileName)
+                                        }
+                                    }
+                                }, "botova-tab-preview-save").apply { isDaemon = true; start() }
+                            }
+                        }
                     }
                     runOnUiThread { finish() }
                 },
@@ -2161,17 +2264,87 @@ class MainActivity : Activity() {
 
     private fun isInternetAvailable(): Boolean {
         return try {
-            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-                ?: return true
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
             val network = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(network) ?: return false
-            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         } catch (_: Exception) {
-            true
+            false
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = scheduleNetworkStateSync()
+            override fun onLost(network: Network) = scheduleNetworkStateSync()
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+                scheduleNetworkStateSync()
+        }
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            networkCallback = null
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        pendingNetworkSync?.let { networkStateHandler.removeCallbacks(it) }
+        pendingNetworkSync = null
+        val callback = networkCallback ?: return
+        networkCallback = null
+        try {
+            (getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                ?.unregisterNetworkCallback(callback)
+        } catch (_: Exception) {}
+    }
+
+    /** Coalesce connectivity callbacks; state checks are capped at five per second. */
+    private fun scheduleNetworkStateSync() {
+        pendingNetworkSync?.let { networkStateHandler.removeCallbacks(it) }
+        val task = Runnable {
+            pendingNetworkSync = null
+            syncNetworkAvailability()
+        }
+        pendingNetworkSync = task
+        networkStateHandler.postDelayed(task, 200L)
+    }
+
+    private fun syncNetworkAvailability() {
+        if (!::app.isInitialized || isFinishing || isDestroyed) return
+        val available = isInternetAvailable()
+        app.tabManager.setNetworkAvailable(available)
+        if (available) {
+            val tab = app.tabManager.getActiveTab()
+            if (tab?.pendingNavigationUrl != null && !tab.isLoading) {
+                attachActiveTab(forceResume = true, animateKind = "none")
+            }
+        } else {
+            updateChrome()
+        }
+    }
+
+    private fun renderRecordedPagePreview(tab: TabItem) {
+        if (tab.isPrivate) {
+            recordedPreviewImage.setImageDrawable(null)
+            recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
+        } else {
+            val bitmap = tab.thumbnail?.takeUnless { it.isRecycled }
+                ?: TabPreviewStore.load(this, tab.id, tab.previewFileName)?.also { tab.thumbnail = it }
+            recordedPreviewImage.setImageBitmap(bitmap)
+            recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
+        }
+        recordedPreviewTitle.text = tab.previewTitle.ifBlank {
+            tab.title.ifBlank { "Saved page" }
+        }
+        recordedPreviewUrl.text = tab.previewUrl.ifBlank { tab.url }
+        recordedPreviewStatus.text = if (isInternetAvailable()) {
+            "Reconnecting… your recorded page is being resumed."
+        } else {
+            "Waiting for internet · your page record is preserved."
         }
     }
 
@@ -2637,6 +2810,18 @@ class MainActivity : Activity() {
                 error: WebRequestError
             ): GeckoResult<String>? {
                 val failed = uri ?: tab.url
+                if (!isInternetAvailable() && failed == tab.url && tab.url.startsWith("http")) {
+                    tab.pendingNavigationUrl = tab.url
+                    tab.isLoading = false
+                    tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            app.tabManager.persistTabs()
+                            updateChrome()
+                        }
+                    }
+                    return GeckoResult.fromValue("about:blank")
+                }
                 return GeckoResult.fromValue(buildErrorPageDataUri(failed, error.code))
             }
 
@@ -2664,11 +2849,16 @@ class MainActivity : Activity() {
                     }
                     tab.url = u
                     tab.isHomePage = false
+                    if (tab.pendingNavigationUrl != null) {
+                        tab.pendingNavigationUrl = null
+                        tab.pageStatus = TabPageStatus.LOADING.storageValue
+                    }
                 }
                 if (u.startsWith("http")) {
                     tab.isSecure = u.startsWith("https://")
                     session.settings.useTrackingProtection = !app.prefs.isCookieCompatHost(u)
                     if (!tab.isPrivate) app.prefs.recordHistory(tab.title, u)
+                    app.tabManager.persistTabs()
 
                     if (tab.id == app.tabManager.activeTabId) {
                         backNavTracker.onLocationChanged(u)
@@ -2778,9 +2968,11 @@ class MainActivity : Activity() {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!title.isNullOrBlank()) {
                     tab.title = title
+                    if (tab.hasRecordedPage && tab.previewUrl == tab.url) tab.previewTitle = title
                     if (!tab.isPrivate && tab.url.startsWith("http")) {
                         app.prefs.recordHistory(title, tab.url)
                     }
+                    app.tabManager.persistTabs()
                 }
             }
 
@@ -2880,6 +3072,8 @@ class MainActivity : Activity() {
                 if (url.isNotBlank() && url != "about:blank") {
                     tab.isHomePage = false
                     tab.isLoading = true
+                    tab.pageStatus = TabPageStatus.LOADING.storageValue
+                    tab.pendingNavigationUrl = null
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
@@ -2900,6 +3094,16 @@ class MainActivity : Activity() {
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 tab.isLoading = false
+                if (success) {
+                    tab.pageStatus = TabPageStatus.LOADED.storageValue
+                    tab.hasRecordedPage = true
+                    tab.previewUrl = tab.url
+                    tab.previewTitle = tab.title
+                    tab.pendingNavigationUrl = null
+                } else if (tab.pageStatus != TabPageStatus.WAITING_FOR_NETWORK.storageValue) {
+                    tab.pageStatus = TabPageStatus.ERROR.storageValue
+                }
+                app.tabManager.persistTabs()
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
                         progressTrickleAnim?.cancel()
@@ -3035,6 +3239,15 @@ class MainActivity : Activity() {
     ) {
         val tab = app.tabManager.getActiveTab() ?: return
         lastScrollY = 0
+        if (!app.tabManager.isNetworkAvailable() && !tab.isHome && tab.session == null && tab.url.isNotBlank()) {
+            if (tab.pendingNavigationUrl.isNullOrBlank()) tab.pendingNavigationUrl = tab.url
+            tab.isLoading = false
+            tab.isHibernated = true
+            tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            app.tabManager.persistTabs()
+            updateChrome()
+            return
+        }
         // Instant cold-start fast path: paint Frame 1 (Home or web-tab chrome) immediately
         // without blocking onCreate() on GeckoRuntime.create() or GeckoView SurfaceView init.
         val deferNow = tab.session == null && !app.isGeckoReady() && (tab.isHome || allowDeferredBoot)
@@ -3081,8 +3294,16 @@ class MainActivity : Activity() {
         if (forceResume) {
             try {
                 try { session.setActive(true) } catch (_: Exception) {}
-                if ((needsReload || wasNull) && !tab.isHome) {
-                    session.loadUri(tab.url)
+                if (!tab.isHome && app.tabManager.isNetworkAvailable()) {
+                    val pendingUrl = tab.pendingNavigationUrl
+                    val targetUrl = pendingUrl ?: if (needsReload || wasNull) tab.url else null
+                    if (!targetUrl.isNullOrBlank()) {
+                        tab.pendingNavigationUrl = null
+                        tab.pageStatus = TabPageStatus.LOADING.storageValue
+                        tab.isLoading = true
+                        session.loadUri(targetUrl)
+                        app.tabManager.persistTabs()
+                    }
                 }
             } catch (_: Exception) {}
         }
@@ -3202,11 +3423,10 @@ class MainActivity : Activity() {
         progressBar.visibility = View.VISIBLE
 
         if (app.prefs.nsfwFilterEnabled && NsfwFilter.isBlockedUrl(targetUrl)) {
+            tab.pendingNavigationUrl = null
+            tab.pageStatus = TabPageStatus.LOADED.storageValue
             session.loadUri(NsfwFilter.buildBlockedPageDataUri(targetUrl))
             SlideNotice.show(this, "Blocked by NSFW filter", "filter", UiKit.COLOR_DANGER)
-        } else if (BrowserErrorPageBuilder.shouldShowOfflinePage(targetUrl, isOnline = isInternetAvailable())) {
-            // Show non-blocking offline page inside the tab only; browser chrome, tabs, settings, and vault remain usable.
-            session.loadUri(buildErrorPageDataUri(targetUrl, WebRequestError.ERROR_OFFLINE, forceOffline = true))
         } else {
             session.loadUri(targetUrl)
         }
@@ -3219,22 +3439,35 @@ class MainActivity : Activity() {
         val tab = app.tabManager.getActiveTab()
         val accent = app.prefs.accent.hex
         val isHome = tab == null || tab.isHome
+        val showRecordedPreview = tab != null && !isHome &&
+            tab.pendingNavigationUrl != null && !tab.isLoading
 
-        if (isHome && isBarCompressed) {
+        if ((isHome || showRecordedPreview) && isBarCompressed) {
             expandToolbar(animated = false)
         }
 
-        if (ColdStartLaunchPolicy.shouldShowGeckoView(isHome, _geckoView != null)) {
+        if (!isHome && !showRecordedPreview && _geckoView != null) {
             _geckoView?.visibility = View.VISIBLE
         } else {
             _geckoView?.visibility = View.GONE
         }
-        if (isHome) {
-            try { tab?.session?.setActive(false) } catch (_: Exception) {}
-            AnimKit.animateHomeVisibility(homeOverlay, showHome = true)
-        } else {
-            try { tab.session?.setActive(true) } catch (_: Exception) {}
-            AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
+        when {
+            isHome -> {
+                try { tab?.session?.setActive(false) } catch (_: Exception) {}
+                recordedPreviewOverlay.visibility = View.GONE
+                AnimKit.animateHomeVisibility(homeOverlay, showHome = true)
+            }
+            showRecordedPreview -> {
+                try { tab?.session?.setActive(false) } catch (_: Exception) {}
+                AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
+                renderRecordedPagePreview(tab!!)
+                recordedPreviewOverlay.visibility = View.VISIBLE
+            }
+            else -> {
+                recordedPreviewOverlay.visibility = View.GONE
+                try { tab?.session?.setActive(true) } catch (_: Exception) {}
+                AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
+            }
         }
 
         if (!urlInput.isFocused) {
@@ -3264,7 +3497,7 @@ class MainActivity : Activity() {
         }
         val shieldActiveHere = app.prefs.adBlockEnabled && !pausedNow
         val canGoBackNow = !isHome && tab.canGoBack
-        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|$shieldActiveHere|$pausedNow|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv|$isLoadingNow|$isHome|$canGoBackNow"
+        val iconKey = "${UiKit.isLightMode}|${app.prefs.accent.id}|${app.prefs.iconTheme.id}|$shieldActiveHere|$pausedNow|$isBookmarked|$isDevOpen|${app.prefs.bottomOmnibar}|$isPriv|$isLoadingNow|$isHome|$showRecordedPreview|$canGoBackNow"
         if (iconKey != lastChromeIconKey) {
             lastChromeIconKey = iconKey
             backBtn.setImageDrawable(UiKit.iconDrawable("back", if (isHome) UiKit.TEXT_MUTED else UiKit.TEXT_SECONDARY))
