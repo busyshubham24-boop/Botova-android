@@ -196,15 +196,21 @@ object GitHubUpdateManager {
     ) {
         if (!prefs.autoCheckUpdates) return
         if (!prefs.pendingUpdateReleaseJson.isNullOrBlank()) {
-            // Re-fetch the remote kill switch and release metadata before exposing a cached candidate.
-            prefs.pendingUpdateReleaseJson = null
+            // Keep the durable marker until live policy/release checks complete successfully.
             val appContext = context.applicationContext
             val currentVersion = currentVersionName(appContext)
             val cohort = prefs.getOrCreateUpdateRolloutCohortId()
             ioExecutor.execute {
-                val result = fetchLatestReleaseBlocking(currentVersion, cohort)
-                if (result is UpdateCheckResult.UpdateAvailable) {
-                    mainHandler.post { onUpdateAvailable(result.release) }
+                when (val result = fetchLatestReleaseBlocking(currentVersion, cohort)) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        mainHandler.post { onUpdateAvailable(result.release) }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        prefs.pendingUpdateReleaseJson = null
+                    }
+                    is UpdateCheckResult.Error -> {
+                        // Keep pending marker: policy/network failure must not erase recovery state.
+                    }
                 }
             }
             return
@@ -595,6 +601,9 @@ object GitHubUpdateManager {
                     try {
                         if (UpdateSecurityPolicy.sha256(finalFile).equals(expectedSha, ignoreCase = true)) {
                             verifyApkForInstalledApp(activity.applicationContext, finalFile)
+                            if (!isReleaseStillApproved(activity.applicationContext, release)) {
+                                throw SecurityException("Cached APK release was revoked")
+                            }
                             mainHandler.post {
                                 if (!activity.isFinishing && !activity.isDestroyed) {
                                     onReady()
