@@ -1891,7 +1891,7 @@ class MainActivity : Activity() {
         }
         val suggestionsScroll = android.widget.ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             addView(suggestionsListContainer)
         }
         panel.addView(suggestionsScroll)
@@ -2022,6 +2022,11 @@ class MainActivity : Activity() {
         suggestionsPanel.visibility = View.VISIBLE
         val available = (rootLayout.height - omnibarContainer.height - UiKit.dp(this, 12)).coerceAtLeast(UiKit.dp(this, 220))
         suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = available }
+        (suggestionsPanel.getChildAt(1) as? android.widget.ScrollView)?.let { scroll ->
+            scroll.layoutParams = (scroll.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply {
+                height = (available - UiKit.dp(this@MainActivity, 48)).coerceAtLeast(UiKit.dp(this@MainActivity, 120))
+            }
+        }
         AnimKit.animateSheetEntry(suggestionsPanel)
     }
 
@@ -2031,6 +2036,9 @@ class MainActivity : Activity() {
         searchSuggestionClient.cancel()
         suggestionsPanel.visibility = View.GONE
         suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = LinearLayout.LayoutParams.WRAP_CONTENT }
+        (suggestionsPanel.getChildAt(1) as? android.widget.ScrollView)?.let { scroll ->
+            scroll.layoutParams = (scroll.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = LinearLayout.LayoutParams.WRAP_CONTENT }
+        }
         if (restoreUrl) {
             val restored = app.tabManager.getActiveTab()?.url?.takeIf { it.startsWith("http") } ?: searchOverlayReturnUrl
             suppressSearchOverlayWatcher = true
@@ -2038,8 +2046,8 @@ class MainActivity : Activity() {
             urlInput.setSelection(urlInput.text.length)
             suppressSearchOverlayWatcher = false
         }
-        urlInput.clearFocus()
         hideKeyboard()
+        urlInput.clearFocus()
     }
 
     private fun hideAddressBarSuggestions() {
