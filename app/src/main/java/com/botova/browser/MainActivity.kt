@@ -3013,15 +3013,41 @@ class MainActivity : Activity() {
                 when (element.type) {
                     GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> {
                         if (mediaUrl.isNullOrBlank()) return
-                        val actions = arrayOf("Download image", "Copy image")
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle(element.title?.takeIf { it.isNotBlank() } ?: element.altText?.takeIf { it.isNotBlank() } ?: "Image")
-                            .setItems(actions) { _, which ->
-                                when (which) {
-                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
-                                    1 -> downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = true) { openControlCenter(3, "downloads") }
-                                }
-                            }.show()
+                        val imageActions = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                        }
+                        var imageMenu: android.app.Dialog? = null
+                        fun addImageAction(icon: String, label: String, action: () -> Unit) {
+                            val row = LinearLayout(this@MainActivity).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                background = UiKit.roundedBg(this@MainActivity, UiKit.BG_CARD, 12, UiKit.BORDER_SUBTLE)
+                                setPadding(UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 13))
+                                isClickable = true
+                                isFocusable = true
+                                setOnClickListener { imageMenu?.dismiss(); action() }
+                            }
+                            row.addView(ImageView(this@MainActivity).apply {
+                                setImageDrawable(UiKit.iconDrawable(icon, app.prefs.accent.hex))
+                                layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 20), UiKit.dp(this@MainActivity, 20)).apply { marginEnd = UiKit.dp(this@MainActivity, 12) }
+                            })
+                            row.addView(UiKit.label(this@MainActivity, label, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+                            imageActions.addView(row)
+                        }
+                        addImageAction("download", "Download image") {
+                            downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
+                        }
+                        imageActions.addView(UiKit.spacer(this@MainActivity, 8))
+                        addImageAction("copy", "Copy image") {
+                            downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = true) { openControlCenter(3, "downloads") }
+                        }
+                        imageMenu = UiKit.showModalDialog(
+                            context = this@MainActivity,
+                            title = element.title?.takeIf { it.isNotBlank() } ?: element.altText?.takeIf { it.isNotBlank() } ?: "Image",
+                            content = imageActions,
+                            positiveText = "Close",
+                            accentColor = app.prefs.accent.hex
+                        )
                     }
                     GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> {
                         val actions = if (mediaUrl != null) {
