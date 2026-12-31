@@ -17,6 +17,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
@@ -49,7 +50,7 @@ object UpdateVersionPolicy {
     const val REPO_OWNER = "busyshubham24-boop"
     const val REPO_NAME = "Botova-android"
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
-    const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+    const val RELEASES_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=20"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
     const val MAX_APK_BYTES = 250L * 1024L * 1024L
 
@@ -96,6 +97,23 @@ object UpdateVersionPolicy {
         if (remote.first != current.first) return remote.first > current.first
         if (remote.second != current.second) return remote.second > current.second
         return remote.third > current.third
+    }
+
+    fun isNewerGeckoViewVersion(remoteVersion: String?, installedVersion: String): Boolean {
+        fun parts(raw: String): List<Long>? {
+            val clean = raw.trim()
+            if (!clean.matches(Regex("\\d+(?:\\.\\d+)+"))) return null
+            return clean.split('.').map { it.toLongOrNull() ?: return null }
+        }
+        val remote = parts(remoteVersion ?: return false) ?: return false
+        val installed = parts(installedVersion) ?: return false
+        val count = maxOf(remote.size, installed.size)
+        for (index in 0 until count) {
+            val r = remote.getOrElse(index) { 0L }
+            val i = installed.getOrElse(index) { 0L }
+            if (r != i) return r > i
+        }
+        return false
     }
 
     fun isAllowedDownloadUrl(rawUrl: String?): Boolean {
@@ -189,7 +207,7 @@ object GitHubUpdateManager {
         val prefs = PrefsManager(appContext)
         val now = System.currentTimeMillis()
         val dayKey = UpdateSchedulePolicy.localDayKey(now)
-        if (!prefs.beginDailyUpdateCheck(dayKey, now)) return
+        if (!UpdateDailyCheckGate.claim(prefs, dayKey, now)) return
 
         val cohort = prefs.getOrCreateUpdateRolloutCohortId()
         val result = fetchLatestReleaseBlocking(currentVersionName(appContext), cohort)
@@ -282,7 +300,7 @@ object GitHubUpdateManager {
                 return UpdateCheckResult.Error("Updates are temporarily paused by Botova security policy")
             }
 
-            conn = (URL(UpdateVersionPolicy.LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+            conn = (URL(UpdateVersionPolicy.RELEASES_API).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 8_000
@@ -296,66 +314,65 @@ object GitHubUpdateManager {
             if (code == 404) return UpdateCheckResult.UpToDate(currentVersion, "no-published-release")
             if (code !in 200..299) return UpdateCheckResult.Error("GitHub release metadata unavailable")
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            if (body.length > 2_000_000) return UpdateCheckResult.Error("Release metadata exceeds size limit")
-            val json = JSONObject(body)
-            if (json.optBoolean("draft", true) || json.optBoolean("prerelease", true)) {
-                return UpdateCheckResult.Error("Unstable or draft release rejected")
-            }
+            if (body.length > 4_000_000) return UpdateCheckResult.Error("Release metadata exceeds size limit")
+            val releases = JSONArray(body)
+            val installedGecko = BuildConfig.GECKOVIEW_VERSION
 
-            val tag = json.optString("tag_name").trim()
-            val name = json.optString("name").trim().ifBlank { tag }
-            val notes = json.optString("body").trim()
-            val htmlUrl = json.optString("html_url").trim()
-            val htmlUri = runCatching { URI(htmlUrl) }.getOrNull()
-            if (htmlUri?.scheme != "https" || htmlUri.host?.lowercase() != "github.com") {
-                return UpdateCheckResult.Error("Untrusted release page URL")
-            }
+            // Search newest-first for an explicitly approved candidate. A blocked or
+            // quarantined newest release does not prevent a prior approved recovery release.
+            for (index in 0 until releases.length()) {
+                val json = releases.optJSONObject(index) ?: continue
+                if (json.optBoolean("draft", true) || json.optBoolean("prerelease", true)) continue
 
-            val publishedAt = runCatching {
-                Instant.parse(json.optString("published_at")).toEpochMilli()
-            }.getOrDefault(0L)
-            val approval = runCatching { UpdateSecurityPolicy.parseApprovalMetadata(notes) }.getOrElse {
-                return UpdateCheckResult.Error("Release held: approval metadata is missing or invalid")
-            }
-            if (!UpdateSecurityPolicy.isReleaseAllowed(
-                    policy = policy,
-                    tagName = tag,
-                    publishedAtMs = publishedAt,
-                    approval = approval,
-                    nowMs = System.currentTimeMillis(),
-                    installationCohortId = installationCohortId
-                )
-            ) {
-                return UpdateCheckResult.Error("Release held by quarantine, revocation, or staged-rollout policy")
-            }
+                val tag = json.optString("tag_name").trim()
+                if (tag.isBlank() || tag in policy.blockedTags) continue
+                val name = json.optString("name").trim().ifBlank { tag }
+                val notes = json.optString("body").trim()
+                val htmlUrl = json.optString("html_url").trim()
+                val htmlUri = runCatching { URI(htmlUrl) }.getOrNull()
+                if (htmlUri?.scheme != "https" || htmlUri.host?.lowercase() != "github.com") continue
 
-            val assetsList = mutableListOf<ReleaseApkAsset>()
-            val assetsArr = json.optJSONArray("assets")
-                ?: return UpdateCheckResult.Error("Release has no asset list")
-            for (i in 0 until assetsArr.length()) {
-                val asset = assetsArr.optJSONObject(i) ?: continue
-                assetsList.add(
-                    ReleaseApkAsset(
-                        name = asset.optString("name"),
-                        downloadUrl = asset.optString("browser_download_url"),
-                        sizeBytes = asset.optLong("size", 0L),
-                        sha256Digest = asset.optString("digest").takeIf { it.isNotBlank() }
+                val publishedAt = runCatching {
+                    Instant.parse(json.optString("published_at")).toEpochMilli()
+                }.getOrDefault(0L)
+                val approval = runCatching { UpdateSecurityPolicy.parseApprovalMetadata(notes) }.getOrNull()
+                    ?: continue
+                if (!UpdateSecurityPolicy.isReleaseAllowed(
+                        policy = policy,
+                        tagName = tag,
+                        publishedAtMs = publishedAt,
+                        approval = approval,
+                        nowMs = System.currentTimeMillis(),
+                        installationCohortId = installationCohortId
                     )
-                )
-            }
-            val bestApk = UpdateVersionPolicy.selectBestApkAsset(assetsList)
-                ?: return UpdateCheckResult.Error("Approved release has no trusted APK asset")
-            if (UpdateSecurityPolicy.normalizeSha256(bestApk.sha256Digest) == null) {
-                return UpdateCheckResult.Error("Release APK has no valid SHA-256 digest; update held")
-            }
-            if (bestApk.sizeBytes !in 1..UpdateVersionPolicy.MAX_APK_BYTES) {
-                return UpdateCheckResult.Error("Release APK size is missing or outside the safety limit")
-            }
+                ) continue
 
-            if (UpdateVersionPolicy.isNewerVersion(tag, name, bestApk.name, currentVersion)) {
-                val semver = UpdateVersionPolicy.extractSemver(tag, name, bestApk.name)
-                val displayVersion = semver?.let { "v${it.first}.${it.second}.${it.third}" } ?: tag
-                UpdateCheckResult.UpdateAvailable(
+                val isNewEngine = UpdateVersionPolicy.isNewerGeckoViewVersion(
+                    approval.geckoViewVersion,
+                    installedGecko
+                )
+                if (!isNewEngine && !approval.engineRollback) continue
+                if (approval.engineRollback && approval.geckoViewVersion == installedGecko) continue
+
+                val assets = json.optJSONArray("assets") ?: continue
+                val candidates = mutableListOf<ReleaseApkAsset>()
+                for (assetIndex in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(assetIndex) ?: continue
+                    candidates.add(
+                        ReleaseApkAsset(
+                            name = asset.optString("name"),
+                            downloadUrl = asset.optString("browser_download_url"),
+                            sizeBytes = asset.optLong("size", 0L),
+                            sha256Digest = asset.optString("digest").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+                val bestApk = UpdateVersionPolicy.selectBestApkAsset(candidates) ?: continue
+                if (UpdateSecurityPolicy.normalizeSha256(bestApk.sha256Digest) == null) continue
+                if (bestApk.sizeBytes !in 1..UpdateVersionPolicy.MAX_APK_BYTES) continue
+
+                val displayVersion = "GeckoView ${approval.geckoViewVersion}"
+                return UpdateCheckResult.UpdateAvailable(
                     GitHubReleaseInfo(
                         tagName = tag,
                         releaseName = name,
@@ -367,10 +384,8 @@ object GitHubUpdateManager {
                         approvalMetadata = approval
                     )
                 )
-            } else {
-                UpdateCheckResult.UpToDate(currentVersion, tag.ifBlank { name })
             }
-        } catch (e: Exception) {
+            UpdateCheckResult.UpToDate(currentVersion, "no-approved-geckoview-release")        } catch (e: Exception) {
             UpdateCheckResult.Error(e.message ?: "Update safety checks could not be completed")
         } finally {
             conn?.disconnect()
@@ -391,6 +406,7 @@ object GitHubUpdateManager {
             .put("rollout", approval.rolloutPercent)
             .put("reviewed", approval.reviewedAtMs)
             .put("gecko", approval.geckoViewVersion)
+            .put("rollback", approval.engineRollback)
             .put("asset", JSONObject()
                 .put("name", asset.name)
                 .put("url", asset.downloadUrl)
@@ -414,7 +430,8 @@ object GitHubUpdateManager {
             securityApproved = json.getBoolean("approved"),
             rolloutPercent = json.getInt("rollout"),
             reviewedAtMs = json.getLong("reviewed"),
-            geckoViewVersion = json.getString("gecko")
+            geckoViewVersion = json.getString("gecko"),
+            engineRollback = json.optBoolean("rollback", false)
         )
         return GitHubReleaseInfo(
             tagName = json.getString("tag"),
