@@ -42,7 +42,8 @@ object SwipeGesturePolicy {
  */
 class GestureChromeLayout(
     context: Context,
-    private val onSwipe: (SwipeDirection) -> Unit
+    private val onSwipe: (SwipeDirection) -> Unit,
+    private val onPullToRefresh: (() -> Boolean)? = null
 ) : FrameLayout(context) {
     private var downX = 0f
     private var downY = 0f
@@ -61,7 +62,10 @@ class GestureChromeLayout(
                     tracking = false
                     val dir = SwipeGesturePolicy.direction(ev.rawX - downX, ev.rawY - downY, resources.displayMetrics.density)
                     if (dir != null) {
-                        try { onSwipe(dir) } catch (_: Exception) {}
+                        val handledAsRefresh = dir == SwipeDirection.DOWN && try { onPullToRefresh?.invoke() == true } catch (_: Exception) { false }
+                        if (!handledAsRefresh) {
+                            try { onSwipe(dir) } catch (_: Exception) {}
+                        }
                     }
                 }
             }
