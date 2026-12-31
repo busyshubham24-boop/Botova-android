@@ -196,7 +196,7 @@ jobs:
               digest.update(filename.encode("utf-8"))
               digest.update(Path("security-review", filename).read_bytes())
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"snapshot_hash={digest.hexdigest()}\\n")
+              output.write(f"snapshot_hash={digest.hexdigest()}\n")
           Path("security-review/REPORT.md").write_text("\n".join(report), encoding="utf-8")
           PY
 
