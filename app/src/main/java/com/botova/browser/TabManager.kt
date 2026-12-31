@@ -227,7 +227,8 @@ class TabManager(
         ensureSession(target, delegateBinder)
         val restoreUrl = target.pendingNavigationUrl
             ?: if (wasHibernatedOrCrashed && !hadSavedState && !target.awaitingGeckoOpen && !target.isHomePage) target.url else null
-        if (!restoreUrl.isNullOrBlank() && networkAvailable && !target.awaitingGeckoOpen) {
+        val requiresNetwork = restoreUrl?.let { SessionRestorePolicy.isPersistableUrl(it) } == true
+        if (!restoreUrl.isNullOrBlank() && (!requiresNetwork || networkAvailable) && !target.awaitingGeckoOpen) {
             target.pendingNavigationUrl = null
             target.isLoading = true
             target.pageStatus = TabPageStatus.LOADING.storageValue
