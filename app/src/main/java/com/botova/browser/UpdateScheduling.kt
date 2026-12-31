@@ -63,8 +63,10 @@ object UpdateScheduler {
 
     fun scheduleCatchUp(context: Context) {
         val appContext = context.applicationContext
-        if (!PrefsManager(appContext).autoCheckUpdates) return
+        val prefs = PrefsManager(appContext)
+        if (!prefs.autoCheckUpdates) return
         val now = System.currentTimeMillis()
+        if (!UpdateSchedulePolicy.isCheckDue(prefs.lastUpdateCheckLocalDay, now)) return
         val day = UpdateSchedulePolicy.localDayKey(now)
         val request = OneTimeWorkRequestBuilder<GitHubUpdateCheckWorker>()
             .setConstraints(networkConstraints())
