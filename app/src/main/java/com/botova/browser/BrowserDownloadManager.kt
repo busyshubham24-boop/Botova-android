@@ -103,8 +103,8 @@ class BrowserDownloadManager(
 
     fun startFromWebResponse(
         response: WebResponse,
-        onOpenDownloadsUi: () -> Unit,
-        copyToClipboard: Boolean = false
+        copyToClipboard: Boolean = false,
+        onOpenDownloadsUi: () -> Unit
     ) {
         val url = response.uri
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
@@ -297,6 +297,12 @@ class BrowserDownloadManager(
         try {
             GeckoWebExecutor(app.geckoRuntime).fetch(request, flags).accept(
                 { response ->
+                    if (response == null) {
+                        mainHandler.post {
+                            SlideNotice.show(context, "Media download returned no response", "close", UiKit.COLOR_WARN)
+                        }
+                        return@accept
+                    }
                     if (response.statusCode !in 200..299) {
                         try { response.body?.close() } catch (_: Exception) {}
                         mainHandler.post {
@@ -314,7 +320,7 @@ class BrowserDownloadManager(
                     mainHandler.post {
                         SlideNotice.show(
                             context,
-                            "Media download failed: ${error.message ?: "network error"}",
+                            "Media download failed: ${error?.message ?: "network error"}",
                             "close",
                             UiKit.COLOR_DANGER
                         )
