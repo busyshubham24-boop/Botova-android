@@ -1869,6 +1869,20 @@ class MainActivity : Activity() {
         }
         headerRow.addView(suggestionsHeaderTv)
         headerRow.addView(suggestionsEnginePill)
+        headerRow.addView(ImageView(this).apply {
+            setImageDrawable(UiKit.iconDrawable("refresh", UiKit.TEXT_SECONDARY))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 30), UiKit.dp(this@MainActivity, 30)).apply {
+                marginStart = UiKit.dp(this@MainActivity, 7)
+            }
+            setPadding(UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 6))
+            contentDescription = "Refresh recent searches"
+            setOnClickListener {
+                AnimKit.animateTap(this) {
+                    if (searchOverlayOpen) renderRecentSearchOverlay()
+                    else showFocusedAddressBarHelper(urlInput.text.toString())
+                }
+            }
+        })
         panel.addView(headerRow)
 
         suggestionsListContainer = LinearLayout(this).apply {
