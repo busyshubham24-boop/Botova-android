@@ -65,13 +65,26 @@ class ExtensionUiCoordinator(
     private var popupExtId: String? = null
     private var popupShowing: Boolean = false
     private var lastSig: String = ""
+    @Volatile private var installedExtensionsLoaded = false
+    @Volatile private var installedExtensionsLoadInFlight = false
 
-    fun syncInstalledExtensions() {
-        if (!app.isGeckoReady()) return
+    /**
+     * Enumerating every installed add-on is not a resume-time operation. Load once per runtime;
+     * force a refresh only after an install, removal, update, or explicit extension change.
+     */
+    @Synchronized
+    fun syncInstalledExtensions(force: Boolean = false) {
+        if (!app.isGeckoReady() || installedExtensionsLoadInFlight) return
+        if (installedExtensionsLoaded && !force) return
+        installedExtensionsLoadInFlight = true
         try {
             app.geckoRuntime.webExtensionController.list().accept(
                 { list ->
                     activity.runOnUiThread {
+                        synchronized(this) {
+                            installedExtensionsLoadInFlight = false
+                            if (list != null) installedExtensionsLoaded = true
+                        }
                         list?.forEach { ext ->
                             app.installedExtensionsCache[ext.id.lowercase()] = ext
                             attach(ext)
@@ -79,9 +92,13 @@ class ExtensionUiCoordinator(
                         render()
                     }
                 },
-                {}
+                {
+                    synchronized(this) { installedExtensionsLoadInFlight = false }
+                }
             )
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            installedExtensionsLoadInFlight = false
+        }
     }
 
     fun attach(ext: WebExtension) {
@@ -162,6 +179,7 @@ class ExtensionUiCoordinator(
     fun attachToSession(session: GeckoSession) {
         val controller = try { session.webExtensionController } catch (_: Exception) { null } ?: return
         app.installedExtensionsCache.values.forEach { ext ->
+            if (!ext.metaData.enabled) return@forEach
             val delegate = actionDelegates[ext.id.lowercase()] ?: return@forEach
             try {
                 controller.setActionDelegate(ext, delegate)
