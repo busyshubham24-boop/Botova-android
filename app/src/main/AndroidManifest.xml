@@ -31,6 +31,18 @@
         android:theme="@style/Theme.Botova"
         android:networkSecurityConfig="@xml/network_security_config">
 
+        <!-- WorkManager persists the local-midnight check across process death and reboot. -->
+        <receiver
+            android:name=".UpdateTimeChangeReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
