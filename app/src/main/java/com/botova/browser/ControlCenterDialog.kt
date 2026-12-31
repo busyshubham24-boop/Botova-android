@@ -457,8 +457,7 @@ class ControlCenterDialog(
                 val tx = if (app.prefs.settingsFloatX >= 0f) app.prefs.settingsFloatX.coerceIn(0f, maxX) else (maxX * 0.5f)
                 val ty = if (app.prefs.settingsFloatY >= 0f) app.prefs.settingsFloatY.coerceIn(0f, maxY) else (curHostH * 0.14f).coerceIn(0f, maxY)
                 if (animateTransition) {
-                    AnimKit.applyTransientMotionBlur(panelWrap, 6f, 6f, 200L)
-                    panelWrap.animate().x(tx).y(ty).setDuration(220L).setInterpolator(AnimKit.EMPHASIZED_DECEL).start()
+                    AnimKit.animateFloatingPanelTo(panelWrap, tx, ty, 220L, AnimKit.EMPHASIZED_DECEL)
                 } else {
                     panelWrap.x = tx
                     panelWrap.y = ty
