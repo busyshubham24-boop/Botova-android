@@ -1,6 +1,7 @@
 package com.botova.browser
 
 import android.graphics.Bitmap
+import java.io.File
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
@@ -30,7 +31,10 @@ data class TabItem(
     var session: GeckoSession? = null,
     var awaitingGeckoOpen: Boolean = false,
     var openerTabId: String? = null,
-    var savedSessionState: GeckoSession.SessionState? = null
+    var savedSessionState: GeckoSession.SessionState? = null,
+    // Visual Search staging belongs to this tab and is never persisted.
+    var stagedVisualUploadFile: File? = null,
+    var stagedVisualUploadHost: String? = null
 ) {
     val isHome: Boolean get() = isHomePage
 }
@@ -286,6 +290,9 @@ class TabManager(
             removed.session = null
             removed.thumbnail?.recycle()
             removed.thumbnail = null
+            removed.stagedVisualUploadFile?.delete()
+            removed.stagedVisualUploadFile = null
+            removed.stagedVisualUploadHost = null
         }
         if (tabs.isEmpty()) {
             return createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
@@ -308,6 +315,9 @@ class TabManager(
             tab.session = null
             tab.thumbnail?.recycle()
             tab.thumbnail = null
+            tab.stagedVisualUploadFile?.delete()
+            tab.stagedVisualUploadFile = null
+            tab.stagedVisualUploadHost = null
         }
         tabs.clear()
         prefs.clearSavedSessionTabs()
