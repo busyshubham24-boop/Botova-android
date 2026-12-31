@@ -2017,6 +2017,27 @@ class PrefsManager(private val appContext: Context) {
         prefs.edit().putString("bookmarks_json", arr.toString()).apply()
     }
 
+    fun getRecentSearches(): List<String> {
+        val raw = prefs.getString("recent_searches_json", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { value -> value.isNotEmpty() } }.distinct().take(10)
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun recordRecentSearch(query: String) {
+        val clean = query.trim().take(256)
+        if (clean.isEmpty()) return
+        val updated = (listOf(clean) + getRecentSearches().filterNot { it.equals(clean, ignoreCase = true) }).take(10)
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit().putString("recent_searches_json", arr.toString()).apply()
+    }
+
+    fun clearRecentSearches() {
+        prefs.edit().putString("recent_searches_json", "[]").apply()
+    }
+
     fun getHistory(): MutableList<HistoryItem> {
         val raw = prefs.getString("history_json", "[]") ?: "[]"
         val out = mutableListOf<HistoryItem>()
