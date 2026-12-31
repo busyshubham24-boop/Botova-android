@@ -112,6 +112,7 @@ class TabManager(
                 title = it.title,
                 isPrivate = it.isPrivate,
                 isHomePage = it.isHomePage,
+                isLoading = it.isLoading,
                 previewFileName = it.previewFileName,
                 pageStatus = it.pageStatus,
                 pendingNavigationUrl = it.pendingNavigationUrl,
