@@ -3,6 +3,8 @@ package com.botova.browser
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -50,16 +52,16 @@ object UpdateVersionPolicy {
     const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
     const val MAX_APK_BYTES = 250L * 1024L * 1024L
-    const val AUTO_CHECK_INTERVAL_MS = 3L * 24L * 60L * 60L * 1000L
 
-    fun isCheckDue(lastCheckMs: Long, nowMs: Long): Boolean {
-        if (lastCheckMs <= 0L) return true
-        return (nowMs - lastCheckMs) >= AUTO_CHECK_INTERVAL_MS
-    }
+    fun isCheckDue(lastCheckedDay: String?, nowMs: Long): Boolean =
+        UpdateSchedulePolicy.isCheckDue(lastCheckedDay, nowMs)
 
     fun shouldAutoInstall(autoInstallEnabled: Boolean, release: GitHubReleaseInfo): Boolean {
         val asset = release.apkAsset ?: return false
-        return autoInstallEnabled && isAllowedDownloadUrl(asset.downloadUrl)
+        return autoInstallEnabled &&
+            release.approvalMetadata?.securityApproved == true &&
+            UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest) != null &&
+            isAllowedDownloadUrl(asset.downloadUrl)
     }
 
     private val SEMVER_REGEX = Regex("""(\d+)\.(\d+)(?:\.(\d+))?""")
@@ -101,7 +103,7 @@ object UpdateVersionPolicy {
         if (!u.startsWith("https://", ignoreCase = true)) return false
         return try {
             val host = URI(u).host?.lowercase().orEmpty()
-            host in ALLOWED_DOWNLOAD_HOSTS || host.endsWith(".githubusercontent.com")
+            host in ALLOWED_DOWNLOAD_HOSTS
         } catch (_: Exception) {
             false
         }
@@ -128,7 +130,8 @@ object UpdateVersionPolicy {
 data class ReleaseApkAsset(
     val name: String,
     val downloadUrl: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val sha256Digest: String? = null
 )
 
 data class GitHubReleaseInfo(
@@ -137,7 +140,9 @@ data class GitHubReleaseInfo(
     val displayVersion: String,
     val releaseNotes: String,
     val htmlUrl: String,
-    val apkAsset: ReleaseApkAsset?
+    val apkAsset: ReleaseApkAsset?,
+    val publishedAtMs: Long = 0L,
+    val approvalMetadata: ReleaseApprovalMetadata? = null
 )
 
 sealed class UpdateCheckResult {
@@ -169,13 +174,34 @@ object GitHubUpdateManager {
         prefs: PrefsManager,
         onUpdateAvailable: (GitHubReleaseInfo) -> Unit
     ) {
-        val now = System.currentTimeMillis()
-        if (!UpdateVersionPolicy.isCheckDue(prefs.lastUpdateCheckMs, now)) return
-        checkForUpdates(context, prefs) { result ->
-            if (result is UpdateCheckResult.UpdateAvailable) {
-                onUpdateAvailable(result.release)
-            }
+        consumePendingUpdate(prefs)?.let {
+            onUpdateAvailable(it)
+            return
         }
+        checkForUpdates(context, prefs) { result ->
+            if (result is UpdateCheckResult.UpdateAvailable) onUpdateAvailable(result.release)
+        }
+    }
+
+    /** Called by WorkManager. A single local-day attempt is persisted before network I/O. */
+    fun runScheduledCheck(context: Context) {
+        val appContext = context.applicationContext
+        val prefs = PrefsManager(appContext)
+        val now = System.currentTimeMillis()
+        val dayKey = UpdateSchedulePolicy.localDayKey(now)
+        if (!prefs.beginDailyUpdateCheck(dayKey, now)) return
+
+        val cohort = prefs.getOrCreateUpdateRolloutCohortId()
+        val result = fetchLatestReleaseBlocking(currentVersionName(appContext), cohort)
+        if (result is UpdateCheckResult.UpdateAvailable) {
+            prefs.pendingUpdateReleaseJson = encodePendingRelease(result.release)
+        }
+    }
+
+    fun consumePendingUpdate(prefs: PrefsManager): GitHubReleaseInfo? {
+        val raw = prefs.pendingUpdateReleaseJson ?: return null
+        prefs.pendingUpdateReleaseJson = null
+        return runCatching { decodePendingRelease(raw) }.getOrNull()
     }
 
     fun autoDownloadAndInstall(
@@ -203,79 +229,203 @@ object GitHubUpdateManager {
         prefs: PrefsManager,
         onResult: (UpdateCheckResult) -> Unit
     ) {
+        val now = System.currentTimeMillis()
+        val dayKey = UpdateSchedulePolicy.localDayKey(now)
+        if (!prefs.beginDailyUpdateCheck(dayKey, now)) {
+            mainHandler.post { onResult(UpdateCheckResult.UpToDate(currentVersionName(context), "already-checked-today")) }
+            return
+        }
         val currentVer = currentVersionName(context)
+        val cohort = prefs.getOrCreateUpdateRolloutCohortId()
         ioExecutor.execute {
-            val result = fetchLatestReleaseBlocking(currentVer)
-            if (result !is UpdateCheckResult.Error) {
-                prefs.lastUpdateCheckMs = System.currentTimeMillis()
-            }
+            val result = fetchLatestReleaseBlocking(currentVer, cohort)
             mainHandler.post { onResult(result) }
         }
     }
 
-    private fun fetchLatestReleaseBlocking(currentVersion: String): UpdateCheckResult {
+    private fun fetchRemotePolicyBlocking(currentVersion: String): RemoteUpdatePolicy {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(UpdateSecurityPolicy.POLICY_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-cache, no-store")
+                setRequestProperty("Pragma", "no-cache")
+                setRequestProperty("User-Agent", "BotovaBrowser/$currentVersion (Android)")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) throw SecurityException("Remote update policy unavailable")
+            if (conn.url.host?.lowercase() != "raw.githubusercontent.com") {
+                throw SecurityException("Untrusted update policy host")
+            }
+            if (conn.contentLengthLong > 32_768L) throw SecurityException("Update policy too large")
+            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            return UpdateSecurityPolicy.parseRemotePolicy(raw)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun fetchLatestReleaseBlocking(
+        currentVersion: String,
+        installationCohortId: String
+    ): UpdateCheckResult {
         var conn: HttpURLConnection? = null
         return try {
+            // No release lookup is trusted unless the current emergency policy can be fetched
+            // and parsed. Missing, stale, malformed, or unreachable policy means HOLD.
+            val policy = fetchRemotePolicyBlocking(currentVersion)
+            if (!policy.updatesEnabled) {
+                return UpdateCheckResult.Error("Updates are temporarily paused by Botova security policy")
+            }
+
             conn = (URL(UpdateVersionPolicy.LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 8_000
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                setRequestProperty("Cache-Control", "no-cache")
                 setRequestProperty("User-Agent", "BotovaBrowser/$currentVersion (Android)")
             }
             val code = conn.responseCode
-            if (code == 404) {
-                return UpdateCheckResult.UpToDate(currentVersion, "v$currentVersion")
-            }
-            if (code !in 200..299) {
-                return UpdateCheckResult.Error("GitHub returned HTTP $code")
-            }
+            if (code == 404) return UpdateCheckResult.UpToDate(currentVersion, "no-published-release")
+            if (code !in 200..299) return UpdateCheckResult.Error("GitHub release metadata unavailable")
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (body.length > 2_000_000) return UpdateCheckResult.Error("Release metadata exceeds size limit")
             val json = JSONObject(body)
+            if (json.optBoolean("draft", true) || json.optBoolean("prerelease", true)) {
+                return UpdateCheckResult.Error("Unstable or draft release rejected")
+            }
+
             val tag = json.optString("tag_name").trim()
             val name = json.optString("name").trim().ifBlank { tag }
             val notes = json.optString("body").trim()
-            val htmlUrl = json.optString("html_url").trim().ifBlank { UpdateVersionPolicy.RELEASES_PAGE_URL }
+            val htmlUrl = json.optString("html_url").trim()
+            val htmlUri = runCatching { URI(htmlUrl) }.getOrNull()
+            if (htmlUri?.scheme != "https" || htmlUri.host?.lowercase() != "github.com") {
+                return UpdateCheckResult.Error("Untrusted release page URL")
+            }
+
+            val publishedAt = runCatching {
+                Instant.parse(json.optString("published_at")).toEpochMilli()
+            }.getOrDefault(0L)
+            val approval = runCatching { UpdateSecurityPolicy.parseApprovalMetadata(notes) }.getOrElse {
+                return UpdateCheckResult.Error("Release held: approval metadata is missing or invalid")
+            }
+            if (!UpdateSecurityPolicy.isReleaseAllowed(
+                    policy = policy,
+                    tagName = tag,
+                    publishedAtMs = publishedAt,
+                    approval = approval,
+                    nowMs = System.currentTimeMillis(),
+                    installationCohortId = installationCohortId
+                )
+            ) {
+                return UpdateCheckResult.Error("Release held by quarantine, revocation, or staged-rollout policy")
+            }
 
             val assetsList = mutableListOf<ReleaseApkAsset>()
             val assetsArr = json.optJSONArray("assets")
-            if (assetsArr != null) {
-                for (i in 0 until assetsArr.length()) {
-                    val a = assetsArr.optJSONObject(i) ?: continue
-                    assetsList.add(
-                        ReleaseApkAsset(
-                            name = a.optString("name"),
-                            downloadUrl = a.optString("browser_download_url"),
-                            sizeBytes = a.optLong("size", 0L)
-                        )
+                ?: return UpdateCheckResult.Error("Release has no asset list")
+            for (i in 0 until assetsArr.length()) {
+                val asset = assetsArr.optJSONObject(i) ?: continue
+                assetsList.add(
+                    ReleaseApkAsset(
+                        name = asset.optString("name"),
+                        downloadUrl = asset.optString("browser_download_url"),
+                        sizeBytes = asset.optLong("size", 0L),
+                        sha256Digest = asset.optString("digest").takeIf { it.isNotBlank() }
                     )
-                }
+                )
             }
             val bestApk = UpdateVersionPolicy.selectBestApkAsset(assetsList)
-            val semver = UpdateVersionPolicy.extractSemver(tag, name, bestApk?.name)
-            val displayVer = semver?.let { "v${it.first}.${it.second}.${it.third}" } ?: tag.ifBlank { name }
+                ?: return UpdateCheckResult.Error("Approved release has no trusted APK asset")
+            if (UpdateSecurityPolicy.normalizeSha256(bestApk.sha256Digest) == null) {
+                return UpdateCheckResult.Error("Release APK has no valid SHA-256 digest; update held")
+            }
+            if (bestApk.sizeBytes !in 1..UpdateVersionPolicy.MAX_APK_BYTES) {
+                return UpdateCheckResult.Error("Release APK size is missing or outside the safety limit")
+            }
 
-            if (UpdateVersionPolicy.isNewerVersion(tag, name, bestApk?.name, currentVersion)) {
+            if (UpdateVersionPolicy.isNewerVersion(tag, name, bestApk.name, currentVersion)) {
+                val semver = UpdateVersionPolicy.extractSemver(tag, name, bestApk.name)
+                val displayVersion = semver?.let { "v${it.first}.${it.second}.${it.third}" } ?: tag
                 UpdateCheckResult.UpdateAvailable(
                     GitHubReleaseInfo(
                         tagName = tag,
                         releaseName = name,
-                        displayVersion = displayVer,
+                        displayVersion = displayVersion,
                         releaseNotes = notes,
                         htmlUrl = htmlUrl,
-                        apkAsset = bestApk
+                        apkAsset = bestApk,
+                        publishedAtMs = publishedAt,
+                        approvalMetadata = approval
                     )
                 )
             } else {
-                UpdateCheckResult.UpToDate(currentVersion, displayVer)
+                UpdateCheckResult.UpToDate(currentVersion, tag.ifBlank { name })
             }
         } catch (e: Exception) {
-            UpdateCheckResult.Error(e.message ?: "Unable to reach GitHub Releases")
+            UpdateCheckResult.Error(e.message ?: "Update safety checks could not be completed")
         } finally {
             conn?.disconnect()
         }
+    }
+
+    private fun encodePendingRelease(release: GitHubReleaseInfo): String {
+        val asset = release.apkAsset ?: throw IllegalArgumentException("Missing APK asset")
+        val approval = release.approvalMetadata ?: throw IllegalArgumentException("Missing approval")
+        return JSONObject()
+            .put("tag", release.tagName)
+            .put("name", release.releaseName)
+            .put("display", release.displayVersion)
+            .put("notes", release.releaseNotes)
+            .put("url", release.htmlUrl)
+            .put("published", release.publishedAtMs)
+            .put("approved", approval.securityApproved)
+            .put("rollout", approval.rolloutPercent)
+            .put("reviewed", approval.reviewedAtMs)
+            .put("gecko", approval.geckoViewVersion)
+            .put("asset", JSONObject()
+                .put("name", asset.name)
+                .put("url", asset.downloadUrl)
+                .put("size", asset.sizeBytes)
+                .put("digest", asset.sha256Digest))
+            .toString()
+    }
+
+    private fun decodePendingRelease(raw: String): GitHubReleaseInfo {
+        val json = JSONObject(raw)
+        val assetJson = json.getJSONObject("asset")
+        val asset = ReleaseApkAsset(
+            name = assetJson.getString("name"),
+            downloadUrl = assetJson.getString("url"),
+            sizeBytes = assetJson.getLong("size"),
+            sha256Digest = assetJson.getString("digest")
+        )
+        require(UpdateVersionPolicy.isAllowedDownloadUrl(asset.downloadUrl))
+        require(UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest) != null)
+        val approval = ReleaseApprovalMetadata(
+            securityApproved = json.getBoolean("approved"),
+            rolloutPercent = json.getInt("rollout"),
+            reviewedAtMs = json.getLong("reviewed"),
+            geckoViewVersion = json.getString("gecko")
+        )
+        return GitHubReleaseInfo(
+            tagName = json.getString("tag"),
+            releaseName = json.getString("name"),
+            displayVersion = json.getString("display"),
+            releaseNotes = json.getString("notes"),
+            htmlUrl = json.getString("url"),
+            apkAsset = asset,
+            publishedAtMs = json.getLong("published"),
+            approvalMetadata = approval
+        )
     }
 
     fun showUpdateDialog(
