@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
@@ -52,7 +53,7 @@ enum class SettingsPage(val title: String) {
     HISTORY_BOOKMARKS("History & bookmarks"),
     THEME_COLORS("Theme & colors"),
     HOME_WALLPAPER("Home & wallpaper"),
-    TOOLBAR_LAYOUT("Toolbar & layout"),
+    TOOLBAR_LAYOUT("Browser controls"),
     PRIVACY_SHIELD("Privacy & shield"),
     TABS_STARTUP("Tabs & startup"),
     EXTENSIONS("Extensions"),
@@ -147,7 +148,7 @@ class ControlCenterDialog(
             SettingMeta("design.wallpaper", "Home wallpaper", "Design"),
             SettingMeta("design.accent", "Accent color", "Design"),
             SettingMeta("design.app_icon", "App icon", "Design"),
-            SettingMeta("design.toolbar", "Toolbar buttons", "Design"),
+            SettingMeta("design.toolbar", "Browser controls", "Interface"),
             SettingMeta("design.search_engine", "Search engine", "Design"),
             SettingMeta("design.extensions", "Extensions", "Design"),
             SettingMeta("blocklists.easylist", "EasyList", "Blocklists"),
@@ -397,6 +398,7 @@ class ControlCenterDialog(
 
         val bodyScroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
+            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -408,6 +410,22 @@ class ControlCenterDialog(
             setPadding(0, UiKit.sdp(context, 6), 0, UiKit.sdp(context, 22))
         }
         bodyScroll.addView(body)
+
+        fun keepFocusedSettingsControlVisible() {
+            val focused = (context as? android.app.Activity)?.currentFocus ?: return
+            var parent: android.view.ViewParent? = focused.parent
+            while (parent != null && parent !== bodyScroll) {
+                parent = (parent as? View)?.parent
+            }
+            if (parent !== bodyScroll || focused.width <= 0 || focused.height <= 0) return
+            focused.post {
+                if (!focused.isAttachedToWindow || bodyScroll.height <= 0) return@post
+                focused.requestRectangleOnScreen(
+                    Rect(0, 0, focused.width, focused.height),
+                    true
+                )
+            }
+        }
 
         // Corner Resize Handle (visible in Floating Mode)
         val resizeHandle = ImageView(context).apply {
@@ -422,7 +440,7 @@ class ControlCenterDialog(
             }
         }
 
-        val tabTitles = listOf("Privacy", "Design", "Profiles", "Library", "Blocklists", "Removed")
+        val tabTitles = listOf("Privacy", "Interface", "Profiles", "Library", "Blocklists", "Removed")
         val tabViewCache = HashMap<Int, LinearLayout>()
         val tabBtns = mutableListOf<TextView>()
 
@@ -532,6 +550,13 @@ class ControlCenterDialog(
             if (nextImeBottom != imeBottomInset) {
                 imeBottomInset = nextImeBottom
                 applyWindowModeLayout(animateTransition = false)
+                if (nextImeBottom > 0) {
+                    // Keep the active extension/search field inside the resized sheet;
+                    // let the inner ScrollView move instead of panning the full window.
+                    panelWrap.post {
+                        bodyScroll.post { keepFocusedSettingsControlVisible() }
+                    }
+                }
             }
             insets
         }
@@ -1309,7 +1334,7 @@ class ControlCenterDialog(
         addGroup("Appearance", listOf(
             Triple("palette", "Theme & colors" to themeSub) { onOpenPage(SettingsPage.THEME_COLORS) },
             Triple("home", "Home & wallpaper" to wpSub) { onOpenPage(SettingsPage.HOME_WALLPAPER) },
-            Triple("sliders", "Toolbar & layout" to barPos) { onOpenPage(SettingsPage.TOOLBAR_LAYOUT) }
+            Triple("sliders", "Browser controls" to "$barPos · buttons · menus · spacing") { onOpenPage(SettingsPage.TOOLBAR_LAYOUT) }
         ))
 
         addGroup("Privacy & Tabs", listOf(
@@ -1400,7 +1425,7 @@ class ControlCenterDialog(
         })
         val items = listOf(
             Triple("Privacy", "shield", 0),
-            Triple("Design", "sliders", 1),
+            Triple("Interface", "sliders", 1),
             Triple("Library", "bookmark", 3),
             Triple("More", "dots", -1)
         )
@@ -1445,7 +1470,7 @@ class ControlCenterDialog(
                     card.addView(UiKit.label(context, title, 14f, UiKit.TEXT_PRIMARY, bold = true))
                     val sub = when (title) {
                         "Privacy" -> "Shield, HTTPS, sign-in"
-                        "Design" -> "Theme, UI pack, toolbar"
+                        "Interface" -> "Theme, colors, browser controls"
                         "Library" -> "History, downloads, logins"
                         else -> "Profiles, blocklists, removed"
                     }
@@ -1763,7 +1788,7 @@ class ControlCenterDialog(
             }, refresh
         )
         if (motionGroup.childCount > 0) {
-            body.addView(UiKit.sectionHeader(context, "Motion & Readability"))
+            body.addView(UiKit.sectionHeader(context, "Motion & readability"))
             body.addView(motionGroup)
         }
 
@@ -2053,7 +2078,7 @@ class ControlCenterDialog(
 
         // Control Size / Spacing
         if (showSec("density")) {
-            body.addView(UiKit.sectionHeader(context, "Control Size"))
+            body.addView(UiKit.sectionHeader(context, "Spacing & control size"))
             val densityRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             UiDensity.values().forEachIndexed { idx, d ->
                 val sel = app.prefs.uiDensity == d
@@ -2079,7 +2104,7 @@ class ControlCenterDialog(
 
         // Icon Style & Side Menu
         if (showSec("icons_menu")) {
-            body.addView(UiKit.sectionHeader(context, "Icons & Side Menu"))
+            body.addView(UiKit.sectionHeader(context, "Menu & icon style"))
             val iconCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val iconThemeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             IconTheme.values().forEachIndexed { idx, itm ->
@@ -2318,19 +2343,11 @@ class ControlCenterDialog(
             addRemovableSetting(body, "design.app_icon", iconScroll, refresh)
         }
 
-        // Toolbar Buttons
+        // Browser controls: separate address-bar placement from the buttons shown there.
         if (showSec("toolbar")) {
-            body.addView(UiKit.sectionHeader(context, "Toolbar"))
-            val barGroup = UiKit.groupCard(context)
-            fun addBarToggle(title: String, sub: String, cur: Boolean, onSet: (Boolean) -> Unit) {
-                if (barGroup.childCount > 0) barGroup.addView(UiKit.divider(context, 12))
-                barGroup.addView(UiKit.toggleRow(context, title, sub, cur, accent, grouped = true) {
-                    onSet(it)
-                    app.prefs.syncCurrentToActiveProfile()
-                    onThemeOrLayoutChanged()
-                    SlideNotice.show(context, "$title: ${if (it) "on" else "off"}", "sliders")
-                })
-            }
+            val barGroup = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            barGroup.addView(UiKit.sectionHeader(context, "Address bar placement"))
+            val positionCard = UiKit.groupCard(context)
             val posRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2342,15 +2359,14 @@ class ControlCenterDialog(
                     marginEnd = UiKit.dp(context, 10)
                 }
             }
-            posCol.addView(UiKit.label(context, "Toolbar position", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
-            posCol.addView(UiKit.label(context, "Place the address bar at the top or bottom", 11f, UiKit.TEXT_MUTED))
+            posCol.addView(UiKit.label(context, "Address bar position", 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+            posCol.addView(UiKit.label(context, "Choose where the address and search field sits", 11f, UiKit.TEXT_MUTED))
             posRow.addView(posCol)
 
             fun posPill(label: String, isBottomTarget: Boolean): TextView {
                 val active = app.prefs.bottomOmnibar == isBottomTarget
                 return UiKit.pillButton(
-                    context,
-                    label,
+                    context, label,
                     if (active) soft else UiKit.BG_SURFACE,
                     if (active) accent else UiKit.TEXT_SECONDARY,
                     if (active) accent else UiKit.BORDER_LIGHT
@@ -2360,31 +2376,48 @@ class ControlCenterDialog(
                         app.prefs.syncCurrentToActiveProfile()
                         onThemeOrLayoutChanged()
                         refresh()
-                        SlideNotice.show(
-                            context,
-                            if (isBottomTarget) "Toolbar moved to bottom" else "Toolbar moved to top",
-                            if (isBottomTarget) "hide_down" else "hide_up"
-                        )
+                        SlideNotice.show(context, if (isBottomTarget) "Address bar moved to bottom" else "Address bar moved to top", if (isBottomTarget) "hide_down" else "hide_up")
                     }
                 }
             }
             val topBtn = posPill("Top", false).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = UiKit.dp(context, 6) }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = UiKit.dp(context, 6) }
             }
-            val bottomBtn = posPill("Bottom", true)
             posRow.addView(topBtn)
-            posRow.addView(bottomBtn)
-            barGroup.addView(posRow)
-            addBarToggle("Keep hidden toolbar locked", "Stop swipes, touches, and page loads from reopening a hidden toolbar", app.prefs.lockHiddenToolbar) { app.prefs.lockHiddenToolbar = it }
-            addBarToggle("New tab button", "Show + button on the toolbar", app.prefs.showBarNewTabBtn) { app.prefs.showBarNewTabBtn = it }
-            addBarToggle("Back button", "Show back arrow on the toolbar", app.prefs.showBarBackBtn) { app.prefs.showBarBackBtn = it }
-            addBarToggle("Reload button", "Show refresh button on the toolbar", app.prefs.showBarReloadBtn) { app.prefs.showBarReloadBtn = it }
-            addBarToggle("Home button", "Show home icon on the toolbar", app.prefs.showBarHomeBtn) { app.prefs.showBarHomeBtn = it }
-            addBarToggle("Bookmark star", "Show star icon on the toolbar", app.prefs.showBarBookmarkBtn) { app.prefs.showBarBookmarkBtn = it }
-            addBarToggle("DevTools button", "Pin developer tools to the toolbar", app.prefs.showBarDevToolsBtn) { app.prefs.showBarDevToolsBtn = it }
+            posRow.addView(posPill("Bottom", true))
+            positionCard.addView(posRow)
+            barGroup.addView(positionCard)
+
+            fun addControlGroup(title: String, items: List<Triple<String, String, Pair<Boolean, (Boolean) -> Unit>>>) {
+                barGroup.addView(UiKit.sectionHeader(context, title))
+                val card = UiKit.groupCard(context)
+                items.forEachIndexed { index, item ->
+                    if (index > 0) card.addView(UiKit.divider(context, 12))
+                    val (name, description, stateAndAction) = item
+                    val (enabled, action) = stateAndAction
+                    card.addView(UiKit.toggleRow(context, name, description, enabled, accent, grouped = true) {
+                        action(it)
+                        app.prefs.syncCurrentToActiveProfile()
+                        onThemeOrLayoutChanged()
+                        SlideNotice.show(context, "$name: ${if (it) "on" else "off"}", "sliders")
+                    })
+                }
+                barGroup.addView(card)
+            }
+
+            addControlGroup("Navigation buttons", listOf(
+                Triple("Back button", "Show the back navigation control", app.prefs.showBarBackBtn to { app.prefs.showBarBackBtn = it }),
+                Triple("New tab button", "Show the control for opening a new tab", app.prefs.showBarNewTabBtn to { app.prefs.showBarNewTabBtn = it }),
+                Triple("Home button", "Show the home screen shortcut", app.prefs.showBarHomeBtn to { app.prefs.showBarHomeBtn = it })
+            ))
+            addControlGroup("Page actions", listOf(
+                Triple("Reload button", "Show the page refresh control", app.prefs.showBarReloadBtn to { app.prefs.showBarReloadBtn = it }),
+                Triple("Bookmark button", "Show the save-bookmark control", app.prefs.showBarBookmarkBtn to { app.prefs.showBarBookmarkBtn = it })
+            ))
+            addControlGroup("Toolbar behavior", listOf(
+                Triple("Lock hidden address bar", "Prevent gestures and page loads from reopening a hidden bar", app.prefs.lockHiddenToolbar to { app.prefs.lockHiddenToolbar = it }),
+                Triple("Developer tools shortcut", "Show a shortcut to DevTools in the browser controls", app.prefs.showBarDevToolsBtn to { app.prefs.showBarDevToolsBtn = it })
+            ))
             addRemovableSetting(body, "design.toolbar", barGroup, refresh)
         }
 

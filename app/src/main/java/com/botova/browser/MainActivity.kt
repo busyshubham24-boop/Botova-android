@@ -58,6 +58,8 @@ import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
 
@@ -143,6 +145,9 @@ class MainActivity : Activity() {
     private lateinit var omnibarPrimaryRow: LinearLayout
     private lateinit var secondaryActionBar: LinearLayout
     private var lastToolbarLayoutKey: String = ""
+    private var cachedToolbarPlanKey: String = ""
+    private var cachedStructuralToolbarPlan: ToolbarLayoutPlan? = null
+    private var cachedFocusedToolbarPlan: ToolbarLayoutPlan? = null
     private var _sideTabController: HomeSideTabController? = null
     private val sideTabController: HomeSideTabController
         get() = _sideTabController ?: HomeSideTabController(
@@ -208,6 +213,13 @@ class MainActivity : Activity() {
     private var pendingFilePromptObj: GeckoSession.PromptDelegate.FilePrompt? = null
     private var pendingAndroidPermCallback: GeckoSession.PermissionDelegate.Callback? = null
     private var lastChromeIconKey: String = ""
+    private var lastRecordedPreviewRenderKey: String = ""
+    // A single worker keeps pixel scaling/JPEG encoding away from Gecko's UI callbacks.
+    // Only one capture may be queued or processed at a time, avoiding bitmap pile-ups.
+    private val thumbnailWorkInFlight = AtomicBoolean(false)
+    private val thumbnailExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "botova-thumbnail").apply { isDaemon = true }
+    }
 
     @Suppress("DEPRECATION")
     private var backInvokedCallback: Any? = null
@@ -471,6 +483,7 @@ class MainActivity : Activity() {
         app.shieldBridge.onRulesSyncedToEngine = null
         if (::extensionUi.isInitialized) extensionUi.hidePopup()
         searchSuggestionClient.shutdown()
+        thumbnailExecutor.shutdownNow()
         homeManager.destroy()
         _settingsController?.destroy()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1157,9 +1170,17 @@ class MainActivity : Activity() {
         // ControlCenterDialog & DevToolsSheet are created lazily on first open for instant cold start.
 
         activityRoot.addView(rootLayout)
-        (activityRoot as? GestureChromeLayout)?.bringIndicatorToFront()
         activityRoot.addView(overlayHost)
         setContentView(activityRoot)
+        (activityRoot as? GestureChromeLayout)?.apply {
+            setRefreshAnchor(viewportContainer)
+            bringIndicatorToFront()
+        }
+        viewportContainer.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+                (activityRoot as? GestureChromeLayout)?.setRefreshAnchor(viewportContainer)
+            }
+        }
         homeManager.refresh(forceRebuild = true)
         applyToolbarStyle()
     }
@@ -1617,8 +1638,20 @@ class MainActivity : Activity() {
         if (app.prefs.showBarNewTabBtn && "new_tab" in slotSet) enabled.add(ToolbarButton.NEW_TAB)
 
         val focused = ::urlInput.isInitialized && urlInput.isFocused
-        val structuralPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = false, schema = barSchema)
-        val focusPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = focused, schema = barSchema)
+        val planKey = "$widthDp|${enabled.joinToString(",")}|$barSchema|${focused}"
+        if (planKey != cachedToolbarPlanKey ||
+            cachedStructuralToolbarPlan == null || cachedFocusedToolbarPlan == null
+        ) {
+            cachedToolbarPlanKey = planKey
+            cachedStructuralToolbarPlan = ToolbarLayoutPolicy.compute(
+                widthDp, enabled, isAddressFocused = false, schema = barSchema
+            )
+            cachedFocusedToolbarPlan = ToolbarLayoutPolicy.compute(
+                widthDp, enabled, isAddressFocused = true, schema = barSchema
+            )
+        }
+        val structuralPlan = cachedStructuralToolbarPlan!!
+        val focusPlan = cachedFocusedToolbarPlan!!
 
         fun viewFor(btn: ToolbarButton): View = when (btn) {
             ToolbarButton.BACK -> backBtn
@@ -2249,6 +2282,12 @@ class MainActivity : Activity() {
             onDone?.invoke()
             return
         }
+        // Throttle captures rather than queueing full-resolution page bitmaps under rapid tab taps.
+        if (!thumbnailWorkInFlight.compareAndSet(false, true)) {
+            onDone?.invoke()
+            return
+        }
+
         val requestedTabId = tab.id
         val requestedUrl = tab.url
         val requestedSession = tab.session
@@ -2263,70 +2302,107 @@ class MainActivity : Activity() {
         if (onDone != null) {
             geckoView.postDelayed({ finish() }, 280L)
         }
+
+        fun releaseCapture() {
+            thumbnailWorkInFlight.set(false)
+            runOnUiThread { finish() }
+        }
+
         try {
-            geckoView.capturePixels().accept(
+            gv.capturePixels().accept(
                 { bmp ->
                     val captureStillBelongsToTab = tab.id == requestedTabId &&
                         app.tabManager.activeTabId == requestedTabId &&
                         tab.url == requestedUrl &&
                         tab.session === requestedSession &&
                         gv.session === requestedSession
-                    if (!captureStillBelongsToTab) {
+                    if (!captureStillBelongsToTab || bmp == null || bmp.isRecycled ||
+                        bmp.width <= 0 || bmp.height <= 0) {
                         if (bmp != null && !bmp.isRecycled) bmp.recycle()
-                        runOnUiThread { finish() }
+                        releaseCapture()
                         return@accept
                     }
-                    if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
-                        val targetW = 360
-                        val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW).toInt().coerceIn(200, 720)
-                        val scaled = try {
-                            Bitmap.createScaledBitmap(bmp, targetW, targetH, true).copy(Bitmap.Config.RGB_565, false)
-                        } catch (_: Exception) {
-                            bmp
-                        }
-                        if (scaled !== bmp) bmp.recycle()
-                        val old = tab.thumbnail
-                        tab.thumbnail = scaled
-                        if (old != null && old !== scaled && !old.isRecycled) old.recycle()
-                        tab.hasRecordedPage = true
-                        tab.previewUrl = requestedUrl
-                        tab.previewTitle = tab.title
-                        val generation = snapshotGeneration
-                        val copyForDisk = try { scaled.copy(Bitmap.Config.RGB_565, false) } catch (_: Exception) { null }
-                        if (copyForDisk != null) {
-                            Thread({
-                                val fileName = TabPreviewStore.save(
-                                    this@MainActivity,
-                                    requestedTabId,
-                                    System.currentTimeMillis(),
-                                    copyForDisk
-                                )
-                                    if (!copyForDisk.isRecycled) copyForDisk.recycle()
-                                    runOnUiThread {
-                                        if (fileName == null) return@runOnUiThread
-                                        val stillCurrent = tab.snapshotGeneration == generation &&
-                                            tab.url == requestedUrl && app.tabManager.tabs.any { it.id == requestedTabId } &&
-                                            !tab.isPrivate
-                                        if (stillCurrent) {
-                                            val previous = tab.previewFileName
-                                            tab.previewFileName = fileName
-                                            app.tabManager.persistTabs()
-                                            if (previous != fileName) TabPreviewStore.delete(this@MainActivity, requestedTabId, previous)
-                                            if (tab.id == app.tabManager.activeTabId && recordedPreviewOverlay.visibility == View.VISIBLE) {
-                                                renderRecordedPagePreview(tab)
-                                            }
-                                        } else {
-                                            TabPreviewStore.delete(this@MainActivity, requestedTabId, fileName)
+
+                    try {
+                        thumbnailExecutor.execute {
+                            var scaled: Bitmap? = null
+                            var savedFileName: String? = null
+                            try {
+                                val targetW = 360
+                                val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW)
+                                    .toInt().coerceIn(200, 720)
+                                val resized = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                                scaled = if (resized.config == Bitmap.Config.RGB_565) {
+                                    resized
+                                } else {
+                                    resized.copy(Bitmap.Config.RGB_565, false)
+                                }
+                                if (resized !== bmp && resized !== scaled && !resized.isRecycled) {
+                                    resized.recycle()
+                                }
+                                if (bmp !== scaled && !bmp.isRecycled) bmp.recycle()
+
+                                scaled?.let { preview ->
+                                    savedFileName = TabPreviewStore.save(
+                                        this@MainActivity,
+                                        requestedTabId,
+                                        System.currentTimeMillis(),
+                                        preview
+                                    )
+                                }
+                            } catch (_: Exception) {
+                                if (!bmp.isRecycled && bmp !== scaled) {
+                                    try { bmp.recycle() } catch (_: Exception) {}
+                                }
+                            }
+
+                            runOnUiThread {
+                                thumbnailWorkInFlight.set(false)
+                                val stillCurrent = !isFinishing && !isDestroyed &&
+                                    tab.snapshotGeneration == snapshotGeneration &&
+                                    tab.url == requestedUrl &&
+                                    app.tabManager.tabs.any { it.id == requestedTabId } &&
+                                    !tab.isPrivate
+                                val preview = scaled
+                                if (stillCurrent && preview != null && !preview.isRecycled) {
+                                    val old = tab.thumbnail
+                                    tab.thumbnail = preview
+                                    if (old != null && old !== preview && !old.isRecycled) old.recycle()
+                                    tab.hasRecordedPage = true
+                                    tab.previewUrl = requestedUrl
+                                    tab.previewTitle = tab.title
+                                    if (savedFileName != null) {
+                                        val previous = tab.previewFileName
+                                        tab.previewFileName = savedFileName
+                                        app.tabManager.persistTabs()
+                                        if (previous != savedFileName) {
+                                            TabPreviewStore.delete(this@MainActivity, requestedTabId, previous)
                                         }
                                     }
-                                }, "botova-tab-preview-save").apply { isDaemon = true; start() }
+                                    if (tab.id == app.tabManager.activeTabId &&
+                                        recordedPreviewOverlay.visibility == View.VISIBLE) {
+                                        renderRecordedPagePreview(tab)
+                                    }
+                                } else {
+                                    if (preview != null && !preview.isRecycled) preview.recycle()
+                                    savedFileName?.let {
+                                        TabPreviewStore.delete(this@MainActivity, requestedTabId, it)
+                                    }
+                                }
+                                finish()
+                            }
                         }
+                    } catch (_: Exception) {
+                        if (!bmp.isRecycled) bmp.recycle()
+                        releaseCapture()
                     }
-                    runOnUiThread { finish() }
                 },
-                { runOnUiThread { finish() } }
+                {
+                    releaseCapture()
+                }
             )
         } catch (_: Exception) {
+            thumbnailWorkInFlight.set(false)
             finish()
         }
     }
@@ -2411,30 +2487,50 @@ class MainActivity : Activity() {
     }
 
     private fun renderRecordedPagePreview(tab: TabItem) {
-        if (tab.isPrivate) {
-            recordedPreviewImage.setImageDrawable(null)
-            recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
-        } else {
-            val bitmap = tab.thumbnail?.takeUnless { it.isRecycled }
-                ?: TabPreviewStore.load(this, tab.id, tab.previewFileName)?.also { tab.thumbnail = it }
-            recordedPreviewImage.setImageBitmap(bitmap)
-            recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
+        val online = isInternetAvailable()
+        val existingBitmap = tab.thumbnail?.takeUnless { it.isRecycled }
+        val initialKey = buildString {
+            append(tab.id).append('|')
+            append(tab.previewFileName.orEmpty()).append('|')
+            append(tab.previewTitle).append('|').append(tab.previewUrl).append('|')
+            append(tab.hasRecordedPage).append('|').append(online).append('|')
+            append(existingBitmap?.let { System.identityHashCode(it) } ?: 0)
         }
+        // updateChrome() runs for many unrelated state changes. Avoid re-decoding a
+        // saved thumbnail and re-binding identical text on every toolbar refresh.
+        if (initialKey == lastRecordedPreviewRenderKey) return
+
+        val bitmap = if (tab.isPrivate) {
+            null
+        } else {
+            existingBitmap ?: TabPreviewStore.load(this, tab.id, tab.previewFileName)?.also {
+                tab.thumbnail = it
+            }
+        }
+        recordedPreviewImage.setImageBitmap(bitmap)
+        recordedPreviewImage.setBackgroundColor(UiKit.BG_BASE)
         recordedPreviewTitle.text = tab.previewTitle.ifBlank {
             tab.title.ifBlank { "Saved page" }
         }
         recordedPreviewUrl.text = tab.previewUrl.ifBlank { tab.url }
-        val hasVisualRecord = tab.hasRecordedPage &&
-            (!tab.isPrivate && (tab.thumbnail?.isRecycled == false || tab.previewFileName != null))
+        val hasVisualRecord = tab.hasRecordedPage && !tab.isPrivate &&
+            (bitmap != null || tab.previewFileName != null)
         recordedPreviewStatus.text = when {
-            isInternetAvailable() && hasVisualRecord ->
+            online && hasVisualRecord ->
                 "Reconnecting… your recorded page is being resumed."
-            isInternetAvailable() ->
+            online ->
                 "Reconnecting… destination is queued."
             hasVisualRecord ->
                 "Waiting for internet · your page record is preserved."
             else ->
                 "Waiting for internet · destination is queued."
+        }
+        lastRecordedPreviewRenderKey = buildString {
+            append(tab.id).append('|')
+            append(tab.previewFileName.orEmpty()).append('|')
+            append(tab.previewTitle).append('|').append(tab.previewUrl).append('|')
+            append(tab.hasRecordedPage).append('|').append(online).append('|')
+            append(bitmap?.let { System.identityHashCode(it) } ?: 0)
         }
     }
 
@@ -3296,13 +3392,12 @@ class MainActivity : Activity() {
                     GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO -> "Audio"
                     else -> element.linkText?.takeIf { it.isNotBlank() } ?: "Link"
                 }
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(title)
-                    .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
-                        actions.getOrNull(which)?.second?.invoke()
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                UiKit.showActionMenuDialog(
+                    context = this@MainActivity,
+                    title = title,
+                    actions = actions,
+                    accentColor = app.prefs.accent.hex
+                )
             }
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 runOnUiThread {
@@ -3870,7 +3965,7 @@ class MainActivity : Activity() {
         val isLoadingNow = tab?.isLoading == true && !isHome
         urlInput.hint = BrowserUiLabels.addressBarHint(app.prefs.activeSearchProvider.displayName, isPriv)
         val hostNow = extractHost(tab?.url ?: "")
-        val pausedNow = hostNow.isNotEmpty() && app.prefs.getPausedHosts().contains(hostNow.lowercase())
+        val pausedNow = app.prefs.isHostPaused(hostNow)
         UiKit.setA11yLabel(shieldIconView, BrowserUiLabels.shieldAccessibilityLabel(tab?.url, app.prefs.adBlockEnabled, pausedNow))
         UiKit.setA11yLabel(reloadBtn, if (isLoadingNow) "Stop loading" else "Reload page")
         UiKit.setA11yLabel(tabCountBtn, "${app.tabManager.tabs.size} open tabs. Tap to switch tabs")
@@ -3955,6 +4050,30 @@ class MainActivity : Activity() {
     }
 
     private fun openBrowserMenu() {
+        val decor = window.decorView
+        val imeVisible = ViewCompat.getRootWindowInsets(decor)
+            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        if (!imeVisible) {
+            urlInput.clearFocus()
+            showBrowserMenuDialogNow()
+            return
+        }
+
+        hideKeyboard()
+        urlInput.clearFocus()
+        fun showAfterImeCloses(attempt: Int) {
+            val stillVisible = ViewCompat.getRootWindowInsets(decor)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            if (stillVisible && attempt < 12) {
+                decor.postDelayed({ showAfterImeCloses(attempt + 1) }, 40L)
+            } else {
+                showBrowserMenuDialogNow()
+            }
+        }
+        decor.post { showAfterImeCloses(0) }
+    }
+
+    private fun showBrowserMenuDialogNow() {
         val tab = app.tabManager.getActiveTab()
         BrowserMenuDialog(
             context = this,
@@ -4200,23 +4319,23 @@ class MainActivity : Activity() {
             onBurnAll = {
                 val warn = UiKit.label(
                     this,
-                    "This closes all open tabs (normal and private) and clears cookies, site storage, and browsing history.",
+                    "This closes all open tabs (normal and private). Cookies, website data, and browsing history will be kept.",
                     13f,
                     UiKit.TEXT_SECONDARY
                 )
                 UiKit.showModalDialog(
                     context = this,
-                    title = "Clear all tabs & data?",
+                    title = "Close all tabs?",
                     content = warn,
-                    positiveText = "Clear all",
+                    positiveText = "Close all",
                     negativeText = "Cancel",
                     accentColor = UiKit.COLOR_DANGER,
                     onPositive = {
-                        app.tabManager.burnAllTabs(::bindSessionDelegates)
+                        app.tabManager.closeAllTabs(::bindSessionDelegates)
                         app.shieldBridge.clearLogs()
                         attachActiveTab(forceResume = true, animateKind = "create")
                         homeManager.refresh(forceRebuild = true)
-                        SlideNotice.show(this, "Tabs, cookies, and history cleared", "trash")
+                        SlideNotice.show(this, "All tabs closed · Cookies and history kept", "tabs")
                     }
                 )
             }

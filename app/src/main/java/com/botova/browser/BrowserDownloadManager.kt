@@ -69,9 +69,11 @@ class BrowserDownloadManager(
         const val CHANNEL_ID = "botova_downloads"
         private const val CHANNEL_NAME = "Downloads"
         private val notifIdGen = AtomicInteger(9000)
+        // One process-wide bounded pool avoids creating fresh idle workers on Activity recreation.
+        private val downloadExecutor = Executors.newFixedThreadPool(3)
     }
 
-    private val executor = Executors.newCachedThreadPool()
+    private val executor get() = downloadExecutor
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private fun ensureNotificationChannel() {

@@ -22,6 +22,9 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
 
 /**
  * 2-column visual Tab Grid with top-fitted page screenshots, Home wallpaper previews,
@@ -36,6 +39,13 @@ class TabSwitcherDialog(
     private val onNewTab: (isPrivate: Boolean) -> Unit,
     private val onBurnAll: () -> Unit
 ) {
+    companion object {
+        private val previewHandler = Handler(Looper.getMainLooper())
+        private val previewExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "botova-tab-preview").apply { isDaemon = true }
+        }
+    }
+
     fun show() {
         UiKit.syncTheme(context, app.prefs)
         val dialog = Dialog(context, R.style.BotovaDrawerDialog)
@@ -473,10 +483,12 @@ class TabSwitcherDialog(
             clipToOutline = true
         }
 
+        // Disk-backed previews are loaded asynchronously below. Never decode JPEGs
+        // while the tab grid is being built on the main thread.
         val thumb = tab.thumbnail?.takeUnless { it.isRecycled }
-            ?: if (!tab.isPrivate && !tab.isHome) {
-                TabPreviewStore.load(context, tab.id, tab.previewFileName)?.also { tab.thumbnail = it }
-            } else null
+        val needsDiskPreview = !tab.isPrivate && !tab.isHome &&
+            thumb == null && !tab.previewFileName.isNullOrBlank()
+        var previewPlaceholder: View? = null
         when {
             tab.isPrivate && !tab.isHome -> {
                 val privCol = LinearLayout(context).apply {
@@ -591,6 +603,7 @@ class TabSwitcherDialog(
                     setPadding(0, UiKit.dp(context, 2), 0, 0)
                 })
                 previewFrame.addView(placeholder)
+                previewPlaceholder = placeholder
             }
         }
 
@@ -624,6 +637,87 @@ class TabSwitcherDialog(
             previewFrame.addView(statePill)
         }
         card.addView(previewFrame)
+        if (needsDiskPreview) {
+            loadTabPreviewAsync(
+                tab = tab,
+                dialog = dialog,
+                frame = previewFrame,
+                placeholder = previewPlaceholder,
+                host = host
+            )
+        }
         return card
+    }
+
+    private fun loadTabPreviewAsync(
+        tab: TabItem,
+        dialog: Dialog,
+        frame: FrameLayout,
+        placeholder: View?,
+        host: String
+    ) {
+        val fileName = tab.previewFileName ?: return
+        val key = "${tab.id}|$fileName"
+        frame.tag = key
+
+        // Queue against the view so the loader starts only after this grid item is attached.
+        // This avoids racing dialog.show() and skips work entirely if the card is discarded first.
+        frame.post frameReady@{
+            if (!dialog.isShowing || !frame.isAttachedToWindow || frame.tag != key) {
+                return@frameReady
+            }
+            try {
+                previewExecutor.execute {
+                    if (!dialog.isShowing || !frame.isAttachedToWindow || frame.tag != key) {
+                        return@execute
+                    }
+                    val bitmap = try {
+                        TabPreviewStore.load(
+                            context.applicationContext,
+                            tab.id,
+                            fileName,
+                            maxWidth = 360,
+                            maxHeight = 720
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                    previewHandler.post previewUpdate@{
+                        val stillBelongs = bitmap != null &&
+                            !bitmap.isRecycled &&
+                            dialog.isShowing &&
+                            frame.isAttachedToWindow &&
+                            frame.tag == key &&
+                            tab.previewFileName == fileName &&
+                            app.tabManager.tabs.any { it.id == tab.id }
+                        if (!stillBelongs) {
+                            bitmap?.let { if (!it.isRecycled) it.recycle() }
+                            return@previewUpdate
+                        }
+                        tab.thumbnail = bitmap
+                        if (placeholder?.parent === frame) frame.removeView(placeholder)
+                        frame.addView(createTopCropPreview(bitmap!!), 0)
+                        if (host.isNotBlank()) {
+                            val domainPill = UiKit.label(context, host, 9.5f, Color.WHITE, bold = true).apply {
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                                background = UiKit.roundedBg(context, UiKit.TAB_BADGE_BACKGROUND, 7)
+                                setPadding(UiKit.dp(context, 7), UiKit.dp(context, 2), UiKit.dp(context, 7), UiKit.dp(context, 2))
+                                layoutParams = FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                                    Gravity.BOTTOM or Gravity.START
+                                ).apply {
+                                    setMargins(UiKit.dp(context, 6), 0, UiKit.dp(context, 6), UiKit.dp(context, 6))
+                                }
+                            }
+                            frame.addView(domainPill)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep the placeholder; the preview can be loaded when the switcher is opened again.
+            }
+        }
     }
 }

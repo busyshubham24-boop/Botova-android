@@ -414,7 +414,7 @@ class TabManager(
         return getActiveTab() ?: tabs.first()
     }
 
-    fun burnAllTabs(delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem {
+    fun closeAllTabs(delegateBinder: (TabItem, GeckoSession) -> Unit): TabItem {
         lastClosedTab = null
         for (tab in tabs) {
             try { tab.session?.close() } catch (_: Exception) {}
@@ -429,10 +429,8 @@ class TabManager(
         }
         tabs.clear()
         prefs.clearSavedSessionTabs()
-        try {
-            runtimeProvider().storageController.clearData(StorageController.ClearFlags.ALL)
-        } catch (_: Exception) {}
-        prefs.clearHistory()
+        // Closing tabs is not a request to erase shared profile data.
+        // Keep cookies, site storage, and browsing history intact.
         return createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
     }
 

@@ -49,7 +49,13 @@ object TabPreviewStore {
         }
     }
 
-    fun load(context: Context, tabId: String, fileName: String?): Bitmap? {
+    fun load(
+        context: Context,
+        tabId: String,
+        fileName: String?,
+        maxWidth: Int = 900,
+        maxHeight: Int = 1200
+    ): Bitmap? {
         if (!Regex("[a-f0-9]{8}").matches(tabId)) return null
         val name = fileName?.trim() ?: return null
         val match = filePattern.matchEntire(name) ?: return null
@@ -61,7 +67,9 @@ object TabPreviewStore {
             BitmapFactory.decodeFile(file.absolutePath, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sample = 1
-            while (bounds.outWidth / sample > 900 || bounds.outHeight / sample > 1200) {
+            val targetWidth = maxWidth.coerceAtLeast(1)
+            val targetHeight = maxHeight.coerceAtLeast(1)
+            while (bounds.outWidth / sample > targetWidth || bounds.outHeight / sample > targetHeight) {
                 sample *= 2
             }
             BitmapFactory.decodeFile(

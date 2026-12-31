@@ -150,7 +150,7 @@ class UiStateSyncAuditTest {
         assertTrue("BrowserMenuDialog must invoke onToggleToolbarPosition", menuSrc.contains("onToggleToolbarPosition"))
 
         val ccSrc = repoFile("src/main/java/com/botova/browser/ControlCenterDialog.kt").readText()
-        assertTrue("ControlCenterDialog must expose Toolbar position Top/Bottom selector", ccSrc.contains("\"Toolbar position\""))
+        assertTrue("ControlCenterDialog must expose Toolbar position Top/Bottom selector", ccSrc.contains("\"Address bar position\""))
 
         val maSrc = repoFile("src/main/java/com/botova/browser/MainActivity.kt").readText()
         assertTrue("MainActivity must wire onToggleToolbarPosition", maSrc.contains("onToggleToolbarPosition ="))

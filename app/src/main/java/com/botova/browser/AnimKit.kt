@@ -56,7 +56,8 @@ object AnimKit {
     private val activeTransitions = WeakHashMap<View, Animator>()
     private val blurStates = WeakHashMap<View, MotionBlurState>()
     private data class MotionBlurState(var x: Float, var y: Float, var sx: Float, var sy: Float, var time: Long,
-        var vx: Float = 0f, var vy: Float = 0f, var rx: Float = -1f, var ry: Float = -1f)
+        var vx: Float = 0f, var vy: Float = 0f, var rx: Float = -1f, var ry: Float = -1f,
+        var effectTime: Long = 0L)
 
     private fun beginMotionBlur(view: View) {
         if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || isSurfaceBackedView(view)) {
@@ -83,7 +84,12 @@ object AnimKit {
         fun quantizedRadius(v: Float): Float = kotlin.math.round((v * 3.2f).coerceIn(0f, 5f) * 2f) / 2f
         val rx = quantizedRadius(state.vx); val ry = quantizedRadius(state.vy)
         if (rx == state.rx && ry == state.ry) return
-        state.rx = rx; state.ry = ry
+        // Velocity is sampled every animation frame, but swapping GPU RenderEffects
+        // is capped at ~30 Hz. The latest radius is picked up on the next eligible frame.
+        if (now - state.effectTime < 32L) return
+        state.rx = rx
+        state.ry = ry
+        state.effectTime = now
         try {
             if (rx < 0.5f && ry < 0.5f) view.setRenderEffect(null)
             else view.setRenderEffect(RenderEffect.createBlurEffect(rx.coerceAtLeast(0.5f), ry.coerceAtLeast(0.5f), Shader.TileMode.CLAMP))
