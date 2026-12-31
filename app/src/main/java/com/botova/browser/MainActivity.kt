@@ -145,6 +145,9 @@ class MainActivity : Activity() {
     private lateinit var omnibarPrimaryRow: LinearLayout
     private lateinit var secondaryActionBar: LinearLayout
     private var lastToolbarLayoutKey: String = ""
+    private var cachedToolbarPlanKey: String = ""
+    private var cachedStructuralToolbarPlan: ToolbarLayoutPlan? = null
+    private var cachedFocusedToolbarPlan: ToolbarLayoutPlan? = null
     private var _sideTabController: HomeSideTabController? = null
     private val sideTabController: HomeSideTabController
         get() = _sideTabController ?: HomeSideTabController(
@@ -1635,8 +1638,20 @@ class MainActivity : Activity() {
         if (app.prefs.showBarNewTabBtn && "new_tab" in slotSet) enabled.add(ToolbarButton.NEW_TAB)
 
         val focused = ::urlInput.isInitialized && urlInput.isFocused
-        val structuralPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = false, schema = barSchema)
-        val focusPlan = ToolbarLayoutPolicy.compute(widthDp, enabled, isAddressFocused = focused, schema = barSchema)
+        val planKey = "$widthDp|${enabled.joinToString(",")}|$barSchema|${focused}"
+        if (planKey != cachedToolbarPlanKey ||
+            cachedStructuralToolbarPlan == null || cachedFocusedToolbarPlan == null
+        ) {
+            cachedToolbarPlanKey = planKey
+            cachedStructuralToolbarPlan = ToolbarLayoutPolicy.compute(
+                widthDp, enabled, isAddressFocused = false, schema = barSchema
+            )
+            cachedFocusedToolbarPlan = ToolbarLayoutPolicy.compute(
+                widthDp, enabled, isAddressFocused = true, schema = barSchema
+            )
+        }
+        val structuralPlan = cachedStructuralToolbarPlan!!
+        val focusPlan = cachedFocusedToolbarPlan!!
 
         fun viewFor(btn: ToolbarButton): View = when (btn) {
             ToolbarButton.BACK -> backBtn
