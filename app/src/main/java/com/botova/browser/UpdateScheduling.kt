@@ -3,6 +3,7 @@ package com.botova.browser
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -69,6 +70,7 @@ object UpdateScheduler {
         if (!UpdateSchedulePolicy.isCheckDue(prefs.lastUpdateCheckLocalDay, now)) return
         val day = UpdateSchedulePolicy.localDayKey(now)
         val request = OneTimeWorkRequestBuilder<GitHubUpdateCheckWorker>()
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.MINUTES)
             .setConstraints(networkConstraints())
             .setInputData(workDataOf(GitHubUpdateCheckWorker.KEY_KIND to GitHubUpdateCheckWorker.KIND_CATCH_UP))
             .addTag("botova-update-catch-up")
@@ -126,12 +128,18 @@ class GitHubUpdateCheckWorker(
 
     override fun doWork(): Result {
         return try {
-            if (PrefsManager(applicationContext).autoCheckUpdates) {
-                GitHubUpdateManager.runScheduledCheck(applicationContext)
+            val prefs = PrefsManager(applicationContext)
+            if (!prefs.autoCheckUpdates) return Result.success()
+            val inProgress = GitHubUpdateManager.runScheduledCheck(applicationContext)
+            if (inProgress) {
+                // Another process was in the middle of today's check. Retry after the
+                // persisted 15-minute recovery window instead of burning this daily slot.
+                Result.retry()
+            } else {
+                Result.success()
             }
-            Result.success()
         } catch (_: Exception) {
-            // Fail closed for this day. The next local-midnight/catch-up check will try again.
+            // The manager fails closed. Do not spin on network/security failures.
             Result.success()
         } finally {
             UpdateScheduler.scheduleNextLocalMidnight(applicationContext)
