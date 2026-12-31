@@ -2769,10 +2769,12 @@ class MainActivity : Activity() {
                 screenY: Int,
                 element: GeckoSession.ContentDelegate.ContextElement
             ) {
-                val mediaUrl = element.srcUri?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                if (mediaUrl.isNullOrBlank()) return
+                val mediaUrl = element.srcUri?.takeIf {
+                    it.startsWith("https://") || it.startsWith("http://")
+                }
                 when (element.type) {
                     GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> {
+                        if (mediaUrl.isNullOrBlank()) return
                         val actions = arrayOf("Download image", "Copy image")
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle(element.title?.takeIf { it.isNotBlank() } ?: element.altText?.takeIf { it.isNotBlank() } ?: "Image")
@@ -2784,17 +2786,28 @@ class MainActivity : Activity() {
                             }.show()
                     }
                     GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> {
+                        val actions = if (mediaUrl != null) {
+                            arrayOf("Download video", "Copy video URL", "Copy visible page snapshot")
+                        } else {
+                            // Blob/MSE and protected streams do not expose a directly fetchable
+                            // HTTP media URL. Keep the safe viewport-capture fallback available.
+                            arrayOf("Copy visible page snapshot")
+                        }
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle("Video")
-                            .setItems(arrayOf("Download video", "Copy video URL", "Copy visible page snapshot")) { _, which ->
-                                when (which) {
-                                    0 -> downloadManager.startFromMediaUrl(mediaUrl, "video/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
-                                    1 -> {
-                                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Video URL", mediaUrl))
-                                        SlideNotice.show(this@MainActivity, "Video URL copied", "copy")
+                            .setItems(actions) { _, which ->
+                                if (mediaUrl == null) {
+                                    copyVisiblePageSnapshot()
+                                } else {
+                                    when (which) {
+                                        0 -> downloadManager.startFromMediaUrl(mediaUrl, "video/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
+                                        1 -> {
+                                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Video URL", mediaUrl))
+                                            SlideNotice.show(this@MainActivity, "Video URL copied", "copy")
+                                        }
+                                        2 -> copyVisiblePageSnapshot()
                                     }
-                                    2 -> copyVisiblePageSnapshot()
                                 }
                             }.show()
                     }
