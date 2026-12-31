@@ -30,11 +30,13 @@ All notable changes to **Botova Browser for Android** are documented in this fil
 - **Regression coverage:** added focused JVM tests for layout schemas, fingerprint policy, network/extensions, tab-page records, update safety, and user-agent consistency.
 
 ### Release compatibility
-- `v4.0` is versionCode `7`, arm64-v8a, minSdk `26`, targetSdk `36`.
+- `v4.0` (`Botova browser v4`) is `versionCode = 7`, `arm64-v8a`, `minSdk = 26`, `targetSdk = 36`, asset `v4.apk` (92.0 MB).
+- **SHA-256 (`v4.apk`)**: `75ae7cdfa103c6ded28f99f475a9e86f509139f7f9a35d01ba161f091667ba45`
+- **Release Signer Certificate SHA-256**: `1ffc11bf95bcc1a28c55a26b134ea464b4b57e4a29d8e791db1b61dfb9055dad`
 - `v4.0` retains the GeckoView 162.0 engine dependency currently embedded in the reviewed source. GeckoView candidate promotion remains separately gated; this release does not silently install an unreviewed engine update.
 
 ### Upgrade warning
-**Botova 3.1 cannot be updated in place to 4.0.** The 3.1 APK was signed using a GitHub Actions debug keystore, not the long-lived release key used for 4.0. Android will reject an update signed by a different certificate. Back up anything important, uninstall 3.1, then install 4.0. Uninstalling may remove local app data.
+**Botova 3.1 cannot be updated in place to 4.0.** The 3.1 APK was signed using a GitHub Actions debug keystore, not the long-lived release key used for 4.0. Android will reject an update signed by a different certificate. Back up anything important, uninstall 3.1, then install 4.0. Uninstalling may remove local app data. **Can't update with 3.1.**
 
 ## [3.1] - 2026-12-20
 
