@@ -206,7 +206,8 @@ class TabManager(
         activeTabId = target.id
         val wasHibernatedOrCrashed = target.isHibernated || target.isCrashed || target.session == null
         target.isCrashed = false
-        if (!networkAvailable && target.session == null && !target.isHomePage && SessionRestorePolicy.isPersistableUrl(target.url)) {
+        if (!networkAvailable && target.session == null && target.savedSessionState == null &&
+            !target.isHomePage && SessionRestorePolicy.isPersistableUrl(target.url)) {
             if (target.pendingNavigationUrl.isNullOrBlank()) target.pendingNavigationUrl = target.url
             target.isLoading = false
             target.isHibernated = true
