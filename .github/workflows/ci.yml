@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/extension-search-ime-layout]
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -60,7 +60,7 @@ jobs:
   build-release:
     name: Signed Release APK
     needs: build-and-test
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
