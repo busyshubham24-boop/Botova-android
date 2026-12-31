@@ -51,6 +51,7 @@ class ExtensionUiCoordinator(
     }
 
     private var extensionSidebar: View? = null
+    val isSidebarOpen: Boolean get() = extensionSidebar != null
     private val actionDelegates = HashMap<String, WebExtension.ActionDelegate>()
     private val defaultBrowserActions = LinkedHashMap<String, WebExtension.Action>()
     private val sessionBrowserActions = LinkedHashMap<String, Pair<GeckoSession, WebExtension.Action>>()
