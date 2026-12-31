@@ -127,7 +127,7 @@ jobs:
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "$RUNNER_TEMP/apk-signature.txt"
           mkdir -p release
           cp "$APK" release/Botova-4.0-arm64.apk
-          sha256sum release/Botova-4.0-arm64.apk > release/Botova-4.0-arm64.apk.sha256
+          (cd release && sha256sum Botova-4.0-arm64.apk > Botova-4.0-arm64.apk.sha256)
           cat release/Botova-4.0-arm64.apk.sha256
           echo "APK_SIGNATURE_VERIFIED=true" >> "$GITHUB_OUTPUT"
 
