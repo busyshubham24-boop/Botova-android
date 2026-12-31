@@ -194,6 +194,7 @@ class ExtensionUiCoordinator(
 
     private fun openExtensionSidebar() {
         if (activity.isFinishing || activity.isDestroyed) return
+        val activeSession = activeSessionProvider()
         extensionSidebar?.let { existing ->
             (existing.parent as? android.view.ViewGroup)?.removeView(existing)
             extensionSidebar = null
