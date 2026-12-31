@@ -352,6 +352,76 @@ object AnimKit {
         startManagedTransition(root, set, onEnd)
     }
 
+    fun animateToolbarCompress(
+        toolbar: View,
+        restoreButton: View,
+        shiftPx: Float,
+        restoreAlpha: Float,
+        onEnd: () -> Unit
+    ) {
+        cancelManagedTransition(toolbar)
+        if (reducedMotionEnabled) {
+            toolbar.alpha = 0f
+            toolbar.translationY = shiftPx
+            toolbar.scaleY = 0.92f
+            restoreButton.visibility = View.VISIBLE
+            restoreButton.alpha = restoreAlpha
+            restoreButton.scaleX = 1f
+            restoreButton.scaleY = 1f
+            onEnd()
+            return
+        }
+        restoreButton.visibility = View.VISIBLE
+        restoreButton.alpha = 0f
+        restoreButton.scaleX = 0.75f
+        restoreButton.scaleY = 0.75f
+        applyTransientMotionBlur(toolbar, 0.5f, 6f, 180L)
+        val set = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(toolbar, View.TRANSLATION_Y, toolbar.translationY, shiftPx).apply { duration = 200L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(toolbar, View.ALPHA, toolbar.alpha, 0f).apply { duration = 200L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(toolbar, View.SCALE_Y, toolbar.scaleY, 0.92f).apply { duration = 200L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(restoreButton, View.ALPHA, 0f, restoreAlpha).apply { duration = 230L; interpolator = EXPRESSIVE_FAST_SPATIAL },
+                ObjectAnimator.ofFloat(restoreButton, View.SCALE_X, 0.75f, 1f).apply { duration = 230L; interpolator = EXPRESSIVE_FAST_SPATIAL },
+                ObjectAnimator.ofFloat(restoreButton, View.SCALE_Y, 0.75f, 1f).apply { duration = 230L; interpolator = EXPRESSIVE_FAST_SPATIAL }
+            )
+        }
+        startManagedTransition(toolbar, set, onEnd)
+    }
+
+    fun animateToolbarExpand(
+        toolbar: View,
+        restoreButton: View,
+        onEnd: () -> Unit
+    ) {
+        cancelManagedTransition(toolbar)
+        if (reducedMotionEnabled) {
+            toolbar.translationY = 0f
+            toolbar.alpha = 1f
+            toolbar.scaleY = 1f
+            restoreButton.visibility = View.GONE
+            restoreButton.alpha = 0f
+            onEnd()
+            return
+        }
+        toolbar.visibility = View.VISIBLE
+        applyTransientMotionBlur(toolbar, 0.5f, 6f, 190L)
+        val set = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(toolbar, View.TRANSLATION_Y, toolbar.translationY, 0f).apply { duration = 220L; interpolator = STANDARD_FAST_SPATIAL },
+                ObjectAnimator.ofFloat(toolbar, View.ALPHA, toolbar.alpha, 1f).apply { duration = 180L; interpolator = DEFAULT_EFFECTS },
+                ObjectAnimator.ofFloat(toolbar, View.SCALE_Y, toolbar.scaleY, 1f).apply { duration = 220L; interpolator = STANDARD_FAST_SPATIAL },
+                ObjectAnimator.ofFloat(restoreButton, View.ALPHA, restoreButton.alpha, 0f).apply { duration = 150L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(restoreButton, View.SCALE_X, restoreButton.scaleX, 0.75f).apply { duration = 150L; interpolator = EMPHASIZED_ACCEL },
+                ObjectAnimator.ofFloat(restoreButton, View.SCALE_Y, restoreButton.scaleY, 0.75f).apply { duration = 150L; interpolator = EMPHASIZED_ACCEL }
+            )
+        }
+        startManagedTransition(toolbar, set) {
+            restoreButton.visibility = View.GONE
+            onEnd()
+        }
+    }
+
     fun animateSectionSlide(container: View, direction: Int) {
         if (reducedMotionEnabled) return
         container.animate().cancel()
