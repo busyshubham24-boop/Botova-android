@@ -104,6 +104,7 @@ class BrowserDownloadManager(
     fun startFromWebResponse(
         response: WebResponse,
         copyToClipboard: Boolean = false,
+        persistInHistory: Boolean = true,
         onOpenDownloadsUi: () -> Unit
     ) {
         val url = response.uri
@@ -121,7 +122,7 @@ class BrowserDownloadManager(
         val bodyStream = response.body
 
         if (bodyStream != null) {
-            streamAuthenticatedBody(url, fileName, mimeType, totalBytes, bodyStream, onOpenDownloadsUi, copyToClipboard)
+            streamAuthenticatedBody(url, fileName, mimeType, totalBytes, bodyStream, onOpenDownloadsUi, copyToClipboard, persistInHistory)
         } else if (!copyToClipboard) {
             enqueueSystemDownloadManager(url, fileName, mimeType, onOpenDownloadsUi)
         } else {
@@ -136,7 +137,8 @@ class BrowserDownloadManager(
         totalBytes: Long,
         body: InputStream,
         onOpenDownloadsUi: () -> Unit,
-        copyToClipboard: Boolean = false
+        copyToClipboard: Boolean = false,
+        persistInHistory: Boolean = true
     ) {
         val notifId = notifIdGen.incrementAndGet()
         mainHandler.post {
@@ -219,7 +221,10 @@ class BrowserDownloadManager(
                     savedUri = Uri.fromFile(dest)
                 }
 
-                app.prefs.recordDownload(fileName, url, notifId.toLong())
+                // Private-session downloads may still be explicitly saved to the user's Downloads
+                // folder, but must not leave a second, persistent URL record inside Botova's
+                // normal browsing/download history.
+                if (persistInHistory) app.prefs.recordDownload(fileName, url, notifId.toLong())
                 val openPending = savedUri?.let { uri ->
                     val openIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(uri, mimeType)
@@ -313,7 +318,8 @@ class BrowserDownloadManager(
                     startFromWebResponse(
                         response = response,
                         onOpenDownloadsUi = onOpenDownloadsUi,
-                        copyToClipboard = copyToClipboard
+                        copyToClipboard = copyToClipboard,
+                        persistInHistory = !isPrivate
                     )
                 },
                 { error ->
