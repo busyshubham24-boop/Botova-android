@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "updates_enabled": true,
+  "blocked_tags": [],
+  "minimum_release_age_hours": 72,
+  "minimum_review_age_hours": 72,
+  "maximum_rollout_percent": 10
+}
