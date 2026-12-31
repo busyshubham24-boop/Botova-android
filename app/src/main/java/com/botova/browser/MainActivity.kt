@@ -163,6 +163,7 @@ class MainActivity : Activity() {
     private lateinit var suggestionsPanel: LinearLayout
     private lateinit var clearRecentSearchesBtn: ImageView
     private var searchOverlayOpen = false
+    private var searchPanelExitPending = false
     private var searchOverlayReturnUrl = ""
     private var suppressSearchOverlayWatcher = false
     private lateinit var suggestionsHeaderTv: TextView
@@ -2016,7 +2017,10 @@ class MainActivity : Activity() {
         }
         suggestionsHeaderTv.visibility = View.VISIBLE
         suggestionsHeaderTv.text = "Suggestions via ${provider.displayName}"
+        val shouldAnimatePanel = suggestionsPanel.visibility != View.VISIBLE
+        searchPanelExitPending = false
         suggestionsPanel.visibility = View.VISIBLE
+        if (shouldAnimatePanel) AnimKit.animateSearchOverlayEntry(suggestionsPanel)
 
         searchSuggestionClient.requestSuggestions(
             provider = provider,
@@ -2065,6 +2069,8 @@ class MainActivity : Activity() {
 
     private fun renderRecentSearchOverlay() {
         if (!::suggestionsPanel.isInitialized || !searchOverlayOpen) return
+        val shouldAnimatePanel = suggestionsPanel.visibility != View.VISIBLE
+        searchPanelExitPending = false
         searchSuggestionClient.cancel()
         suggestionsHeaderTv.visibility = View.VISIBLE
         suggestionsHeaderTv.text = "Recent searches"
@@ -2125,19 +2131,14 @@ class MainActivity : Activity() {
                 height = (available - UiKit.dp(this@MainActivity, 48)).coerceAtLeast(UiKit.dp(this@MainActivity, 120))
             }
         }
-        AnimKit.animateSheetEntry(suggestionsPanel)
+        if (shouldAnimatePanel) AnimKit.animateSearchOverlayEntry(suggestionsPanel)
     }
 
     private fun dismissSearchOverlay(restoreUrl: Boolean) {
         if (!searchOverlayOpen) return
         searchOverlayOpen = false
         searchSuggestionClient.cancel()
-        clearRecentSearchesBtn.visibility = View.GONE
-        suggestionsPanel.visibility = View.GONE
-        suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = LinearLayout.LayoutParams.WRAP_CONTENT }
-        (suggestionsPanel.getChildAt(1) as? android.widget.ScrollView)?.let { scroll ->
-            scroll.layoutParams = (scroll.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(-1, -2)).apply { height = LinearLayout.LayoutParams.WRAP_CONTENT }
-        }
+        if (::clearRecentSearchesBtn.isInitialized) clearRecentSearchesBtn.visibility = View.GONE
         if (restoreUrl) {
             val restored = app.tabManager.getActiveTab()?.url?.takeIf { it.startsWith("http") } ?: searchOverlayReturnUrl
             suppressSearchOverlayWatcher = true
@@ -2147,15 +2148,44 @@ class MainActivity : Activity() {
         }
         hideKeyboard()
         urlInput.clearFocus()
+        hideAddressBarSuggestions()
+    }
+
+    private fun resetSuggestionsPanelLayout() {
+        if (!::suggestionsPanel.isInitialized) return
+        suggestionsPanel.layoutParams = (suggestionsPanel.layoutParams as? LinearLayout.LayoutParams
+            ?: LinearLayout.LayoutParams(-1, -2)).apply {
+            height = LinearLayout.LayoutParams.WRAP_CONTENT
+        }
+        (suggestionsPanel.getChildAt(1) as? android.widget.ScrollView)?.let { scroll ->
+            scroll.layoutParams = (scroll.layoutParams as? LinearLayout.LayoutParams
+                ?: LinearLayout.LayoutParams(-1, -2)).apply {
+                height = LinearLayout.LayoutParams.WRAP_CONTENT
+            }
+        }
     }
 
     private fun hideAddressBarSuggestions() {
         searchOverlayOpen = false
         if (::clearRecentSearchesBtn.isInitialized) clearRecentSearchesBtn.visibility = View.GONE
         searchSuggestionClient.cancel()
-        if (::suggestionsPanel.isInitialized) {
-            suggestionsListContainer.removeAllViews()
+        if (!::suggestionsPanel.isInitialized) return
+        if (suggestionsPanel.visibility != View.VISIBLE || searchPanelExitPending) {
+            if (suggestionsPanel.visibility != View.VISIBLE) {
+                suggestionsListContainer.removeAllViews()
+                resetSuggestionsPanelLayout()
+            }
+            return
+        }
+        searchPanelExitPending = true
+        AnimKit.animateSearchOverlayExit(suggestionsPanel) {
+            searchPanelExitPending = false
             suggestionsPanel.visibility = View.GONE
+            suggestionsPanel.alpha = 1f
+            suggestionsPanel.translationY = 0f
+            suggestionsPanel.scaleY = 1f
+            suggestionsListContainer.removeAllViews()
+            resetSuggestionsPanelLayout()
         }
     }
 
