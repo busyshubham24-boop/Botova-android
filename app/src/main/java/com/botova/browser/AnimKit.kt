@@ -95,7 +95,6 @@ object AnimKit {
     private fun startManagedTransition(view: View, animator: Animator, onEnd: () -> Unit = {}) {
         val previous = activeTransitions.put(view, animator)
         previous?.cancel(); view.animate().cancel(); clearMotionBlur(view); beginMotionBlur(view); attachMotionBlur(view, animator)
-        view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         animator.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
                 if (activeTransitions[view] !== animation) return
