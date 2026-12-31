@@ -137,13 +137,13 @@ jobs:
           grep -Eq "(Signer #1|V2 Signer:) certificate SHA-256 digest:" "$RUNNER_TEMP/apk-signature.txt"
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "$RUNNER_TEMP/apk-signature.txt"
           mkdir -p release
-          cp "$APK" release/v4.apk
-          (cd release && sha256sum v4.apk > v4.apk.sha256)
+          cp "$APK" release/v4.0.1.apk
+          (cd release && sha256sum v4.0.1.apk > v4.0.1.apk.sha256)
           cat release/v4.0.1.apk.sha256
           echo "APK_SIGNATURE_VERIFIED=true" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release v4.0
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v4.0'
+      - name: Publish GitHub Release v4.0.1
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v4.0.1'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -151,10 +151,10 @@ jobs:
           set -euo pipefail
           test -s docs/releases/v4.0.1.md
           if gh release view v4.0.1 >/dev/null 2>&1; then
-            gh release edit v4.0.1 --draft=false --title "Botova browser v4.0.1" --notes-file docs/releases/v4.0.md --latest
-            gh release upload v4.0.1 "release/v4.0.1.apk#Botova browser v4.0.1" release/v4.apk.sha256 --clobber
+            gh release edit v4.0.1 --draft=false --title "Botova browser v4.0.1" --notes-file docs/releases/v4.0.1.md --latest
+            gh release upload v4.0.1 "release/v4.0.1.apk#Botova browser v4.0.1" release/v4.0.1.apk.sha256 --clobber
           else
-            gh release create v4.0 "release/v4.apk#Botova browser v4" release/v4.apk.sha256 --title "Botova browser v4" --notes-file docs/releases/v4.0.md --target "$GITHUB_SHA" --latest
+            gh release create v4.0.1 "release/v4.0.1.apk#Botova browser v4.0.1" release/v4.0.1.apk.sha256 --title "Botova browser v4.0.1" --notes-file docs/releases/v4.0.1.md --target "$GITHUB_SHA" --latest
           fi
 
       - name: Upload release APK artifact
