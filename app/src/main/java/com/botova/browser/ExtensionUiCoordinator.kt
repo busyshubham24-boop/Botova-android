@@ -1,0 +1,347 @@
+package com.botova.browser
+
+import android.app.Activity
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
+
+/**
+ * First-class extension UI host:
+ * - ActionDelegate: toolbar action strip icons with badges and popup sheets
+ * - TabDelegate: tabs.create / options_ui handling
+ * - per-session action delegate wiring for installed WebExtensions
+ */
+class ExtensionUiCoordinator(
+    private val activity: Activity,
+    private val app: BotovaApp,
+    private val popupHost: FrameLayout,
+    private val activeSessionProvider: () -> GeckoSession?,
+    private val activePrivateProvider: () -> Boolean,
+    private val onCreateExtensionTab: (url: String, isPrivate: Boolean) -> GeckoSession?,
+    private val onOpenUrlInNewTab: (String) -> Unit,
+    private val onChromeChanged: () -> Unit
+) {
+    val actionStrip: LinearLayout = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL or Gravity.END
+        visibility = View.GONE
+        setPadding(UiKit.dp(activity, 10), 0, UiKit.dp(activity, 10), UiKit.dp(activity, 3))
+    }
+
+    private val actionDelegates = HashMap<String, WebExtension.ActionDelegate>()
+    private val defaultBrowserActions = LinkedHashMap<String, WebExtension.Action>()
+    private val sessionBrowserActions = LinkedHashMap<String, Pair<GeckoSession, WebExtension.Action>>()
+    private val pageActions = LinkedHashMap<String, Pair<GeckoSession?, WebExtension.Action>>()
+    private val attachedInstances = HashMap<String, WebExtension>()
+
+    private var popupOverlay: FrameLayout? = null
+    private var popupGeckoView: GeckoView? = null
+    private var popupSession: GeckoSession? = null
+    private var popupExtId: String? = null
+    private var popupShowing: Boolean = false
+    private var lastSig: String = ""
+
+    fun syncInstalledExtensions() {
+        if (!app.isGeckoReady()) return
+        try {
+            app.geckoRuntime.webExtensionController.list().accept(
+                { list ->
+                    activity.runOnUiThread {
+                        list?.forEach { ext ->
+                            app.installedExtensionsCache[ext.id.lowercase()] = ext
+                            attach(ext)
+                        }
+                        render()
+                    }
+                },
+                {}
+            )
+        } catch (_: Exception) {}
+    }
+
+    fun attach(ext: WebExtension) {
+        val key = ext.id.lowercase()
+        app.installedExtensionsCache[key] = ext
+        // Re-attach delegates when Gecko hands us a new WebExtension instance (for example after an update).
+        if (attachedInstances[key] === ext) return
+        attachedInstances[key] = ext
+        val actionDelegate = object : WebExtension.ActionDelegate {
+            override fun onBrowserAction(
+                extension: WebExtension,
+                session: GeckoSession?,
+                action: WebExtension.Action
+            ) {
+                activity.runOnUiThread {
+                    if (session == null) {
+                        defaultBrowserActions[extension.id.lowercase()] = action
+                    } else if (session === activeSessionProvider()) {
+                        sessionBrowserActions[extension.id.lowercase()] = session to action
+                    }
+                    render()
+                }
+            }
+
+            override fun onPageAction(
+                extension: WebExtension,
+                session: GeckoSession?,
+                action: WebExtension.Action
+            ) {
+                activity.runOnUiThread {
+                    if (session == null) {
+                        pageActions[extension.id.lowercase()] = null to action
+                    } else if (session === activeSessionProvider()) {
+                        pageActions[extension.id.lowercase()] = session to action
+                    }
+                    render()
+                }
+            }
+
+            override fun onTogglePopup(
+                extension: WebExtension,
+                action: WebExtension.Action
+            ): GeckoResult<GeckoSession>? = showPopup(extension, action, force = false)
+
+            override fun onOpenPopup(
+                extension: WebExtension,
+                action: WebExtension.Action
+            ): GeckoResult<GeckoSession>? = showPopup(extension, action, force = true)
+        }
+        val tabDelegate = object : WebExtension.TabDelegate {
+            override fun onNewTab(
+                source: WebExtension,
+                createDetails: WebExtension.CreateTabDetails
+            ): GeckoResult<GeckoSession>? {
+                val url = createDetails.url ?: "about:blank"
+                val priv = createDetails.cookieStoreId?.contains("private", true) == true ||
+                    activePrivateProvider()
+                val session = onCreateExtensionTab(url, priv) ?: return GeckoResult.fromValue(null)
+                return GeckoResult.fromValue(session)
+            }
+
+            override fun onOpenOptionsPage(source: WebExtension) {
+                val url = source.metaData.optionsPageUrl
+                if (!url.isNullOrBlank()) {
+                    activity.runOnUiThread { onOpenUrlInNewTab(url) }
+                }
+            }
+        }
+        actionDelegates[key] = actionDelegate
+        try {
+            ext.setActionDelegate(actionDelegate)
+        } catch (_: Exception) {}
+        try {
+            ext.setTabDelegate(tabDelegate)
+        } catch (_: Exception) {}
+    }
+
+    fun attachToSession(session: GeckoSession) {
+        val controller = try { session.webExtensionController } catch (_: Exception) { null } ?: return
+        app.installedExtensionsCache.values.forEach { ext ->
+            val delegate = actionDelegates[ext.id.lowercase()] ?: return@forEach
+            try {
+                controller.setActionDelegate(ext, delegate)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun render() {
+        val activeSession = activeSessionProvider()
+        val keys = LinkedHashSet<String>()
+        keys.addAll(defaultBrowserActions.keys)
+        sessionBrowserActions.forEach { (k, pair) -> if (pair.first === activeSession) keys.add(k) }
+        pageActions.forEach { (k, pair) -> if (pair.first == null || pair.first === activeSession) keys.add(k) }
+
+        val showExtensions = app.prefs.activeUiThemeSpec().toolbar.showExtensions
+        val sig = buildString {
+            append(activeSession?.hashCode() ?: 0)
+            append('|').append(showExtensions)
+            keys.forEach { k ->
+                val action = resolveAction(k, activeSession)
+                append('|').append(k).append(':').append(action?.title).append(':')
+                    .append(action?.badgeText).append(':').append(action?.enabled)
+                    .append(':').append(System.identityHashCode(action?.icon))
+            }
+        }
+        if (sig == lastSig) return
+        lastSig = sig
+        actionStrip.removeAllViews()
+        if (keys.isEmpty() || !showExtensions) {
+            actionStrip.visibility = View.GONE
+            return
+        }
+        val accent = app.prefs.accent.hex
+        keys.forEach { key ->
+            val action = resolveAction(key, activeSession) ?: return@forEach
+            val extId = key
+            val iconSize = UiKit.dp(activity, 22)
+            val icon = ImageView(activity).apply {
+                setImageDrawable(UiKit.iconDrawable("extensions", UiKit.TEXT_PRIMARY))
+                layoutParams = FrameLayout.LayoutParams(UiKit.dp(activity, 24), UiKit.dp(activity, 24), Gravity.CENTER)
+            }
+            try {
+                action.icon?.getBitmap(iconSize)?.accept({ bmp ->
+                    if (bmp != null) activity.runOnUiThread { icon.setImageBitmap(bmp) }
+                }, {})
+            } catch (_: Exception) {}
+            val frame = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(activity, 34), UiKit.dp(activity, 34)).apply {
+                    marginStart = UiKit.dp(activity, 2)
+                }
+                background = UiKit.roundedBg(activity, Color.TRANSPARENT, 9)
+                addView(icon)
+                contentDescription = action.title ?: app.installedExtensionsCache[extId]?.metaData?.name ?: "Extension action"
+                alpha = if (action.enabled == false) 0.35f else 1f
+                setOnClickListener {
+                    if (action.enabled == false) return@setOnClickListener
+                    AnimKit.animateTap(this) {
+                        try { action.click() } catch (_: Exception) {}
+                    }
+                }
+                setOnLongClickListener {
+                    val options = app.installedExtensionsCache[extId]?.metaData?.optionsPageUrl
+                    if (!options.isNullOrBlank()) {
+                        AnimKit.animateTap(this) { onOpenUrlInNewTab(options) }
+                        true
+                    } else false
+                }
+            }
+            val badgeText = action.badgeText
+            if (!badgeText.isNullOrBlank()) {
+                val tv = UiKit.label(activity, badgeText.take(4), 8.5f, action.badgeTextColor ?: Color.WHITE, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    background = UiKit.roundedBg(activity, action.badgeBackgroundColor ?: accent, 8)
+                    setPadding(UiKit.dp(activity, 3), 0, UiKit.dp(activity, 3), 0)
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        UiKit.dp(activity, 14),
+                        Gravity.TOP or Gravity.END
+                    )
+                }
+                frame.addView(tv)
+            }
+            actionStrip.addView(frame)
+        }
+        actionStrip.visibility = View.VISIBLE
+    }
+
+    private fun resolveAction(key: String, activeSession: GeckoSession?): WebExtension.Action? {
+        val pagePair = pageActions[key]
+        if (pagePair != null && (pagePair.first == null || pagePair.first === activeSession)) {
+            return pagePair.second
+        }
+        val default = defaultBrowserActions[key]
+        val sessionPair = sessionBrowserActions[key]
+        val override = if (sessionPair != null && sessionPair.first === activeSession) sessionPair.second else null
+        return when {
+            override != null && default != null -> try { override.withDefault(default) } catch (_: Exception) { override }
+            override != null -> override
+            else -> default
+        }
+    }
+
+    private fun showPopup(
+        extension: WebExtension,
+        action: WebExtension.Action,
+        force: Boolean
+    ): GeckoResult<GeckoSession>? {
+        if (activity.isFinishing || activity.isDestroyed) return null
+        val key = extension.id.lowercase()
+        if (popupShowing && popupExtId == key) {
+            if (!force) {
+                hidePopup()
+                return null
+            }
+            popupSession?.let { return GeckoResult.fromValue(it) }
+        }
+        hidePopup()
+        val session = try {
+            GeckoSession(
+                GeckoSessionSettings.Builder()
+                    .usePrivateMode(activePrivateProvider())
+                    .allowJavascript(app.prefs.jsEnabled)
+                    .build()
+            )
+        } catch (_: Exception) {
+            return null
+        }
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onCloseRequest(session: GeckoSession) {
+                activity.runOnUiThread { hidePopup() }
+            }
+        }
+        try {
+            session.open(app.geckoRuntime)
+        } catch (_: Exception) {
+            return null
+        }
+        val dm = activity.resources.displayMetrics
+        val popupW = minOf(UiKit.dp(activity, 360), dm.widthPixels - UiKit.dp(activity, 24)).coerceAtLeast(UiKit.dp(activity, 240))
+        val popupH = minOf(UiKit.dp(activity, 500), (dm.heightPixels * 0.66f).toInt()).coerceAtLeast(UiKit.dp(activity, 260))
+        val accent = app.prefs.accent.hex
+        val scrim = View(activity).apply {
+            setBackgroundColor(0x55000000)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setOnClickListener { hidePopup() }
+        }
+        val card = FrameLayout(activity).apply {
+            isClickable = true
+            background = UiKit.roundedBg(activity, UiKit.BG_SURFACE, 16, accent, 1)
+            elevation = UiKit.dp(activity, 18).toFloat()
+            clipToOutline = true
+            layoutParams = FrameLayout.LayoutParams(popupW, popupH, Gravity.TOP or Gravity.END).apply {
+                topMargin = UiKit.dp(activity, 62)
+                marginEnd = UiKit.dp(activity, 10)
+            }
+        }
+        val geckoView = GeckoView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        geckoView.setSession(session)
+        card.addView(geckoView)
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            addView(scrim)
+            addView(card)
+        }
+        popupHost.addView(overlay)
+        popupHost.bringToFront()
+        popupOverlay = overlay
+        popupGeckoView = geckoView
+        popupSession = session
+        popupExtId = key
+        popupShowing = true
+        onChromeChanged()
+        return GeckoResult.fromValue(session)
+    }
+
+    fun hidePopup() {
+        val overlay = popupOverlay
+        popupShowing = false
+        popupOverlay = null
+        popupExtId = null
+        if (overlay != null) {
+            try { (overlay.parent as? android.view.ViewGroup)?.removeView(overlay) } catch (_: Exception) {}
+        }
+        try { popupGeckoView?.releaseSession() } catch (_: Exception) {}
+        popupGeckoView = null
+        try { popupSession?.close() } catch (_: Exception) {}
+        popupSession = null
+    }
+}

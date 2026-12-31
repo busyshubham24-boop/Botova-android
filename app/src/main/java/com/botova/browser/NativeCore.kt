@@ -22,4 +22,6 @@ object NativeCore {
     external fun stripUrlParams(url: String): String
     external fun domainCount(): Int
     external fun clearDomains()
+    external fun dohPresetUrl(preset: String): String
+    external fun validateDohUrl(url: String): Boolean
 }

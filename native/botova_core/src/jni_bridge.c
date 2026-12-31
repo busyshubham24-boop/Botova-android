@@ -9,6 +9,8 @@ extern int botova_is_blocked_host(const char* host_ptr);
 extern char* botova_strip_url_params(const char* url_ptr);
 extern int botova_domain_count(void);
 extern void botova_free_string(char* ptr);
+extern char* botova_doh_preset_url(const char* preset_ptr);
+extern int botova_validate_doh_url(const char* url_ptr);
 
 /*
  * Converts standard UTF-8 (including 4-byte supplementary plane code points such as emojis)
@@ -154,4 +156,31 @@ Java_com_botova_browser_NativeCore_clearDomains(JNIEnv* env, jclass clazz) {
     (void)env;
     (void)clazz;
     botova_clear_domains();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_botova_browser_NativeCore_dohPresetUrl(
+        JNIEnv* env, jclass clazz, jstring preset) {
+    (void)clazz;
+    if (preset == NULL) return utf8_to_jstring(env, "");
+    const char* p = (*env)->GetStringUTFChars(env, preset, NULL);
+    if (p == NULL) return utf8_to_jstring(env, "");
+    char* url = botova_doh_preset_url(p);
+    (*env)->ReleaseStringUTFChars(env, preset, p);
+    if (url == NULL) return utf8_to_jstring(env, "");
+    jstring result = utf8_to_jstring(env, url);
+    botova_free_string(url);
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_botova_browser_NativeCore_validateDohUrl(
+        JNIEnv* env, jclass clazz, jstring url) {
+    (void)clazz;
+    if (url == NULL) return JNI_FALSE;
+    const char* u = (*env)->GetStringUTFChars(env, url, NULL);
+    if (u == NULL) return JNI_FALSE;
+    int valid = botova_validate_doh_url(u);
+    (*env)->ReleaseStringUTFChars(env, url, u);
+    return valid ? JNI_TRUE : JNI_FALSE;
 }

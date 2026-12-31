@@ -116,7 +116,9 @@ class HomeScreenManager(
             app.prefs.customWallpaperFile().lastModified()
         } else 0L
         val shortcutSig = shortcuts.joinToString(",") { "${it.id}:${it.title}:${it.url}" }
-        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|$isPrivate|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.clockUse24Hour}|$isEditing|$shortcutSig"
+        val homeSchema = app.prefs.activeUiThemeSpec().home
+        val homeSchemaSig = "${homeSchema.columns}:${homeSchema.widgets.joinToString(",")}"
+        val key = "${app.prefs.wallpaper.id}|$customTs|${app.prefs.accent.id}|$isPrivate|${UiKit.isLightMode}|${app.prefs.uiDensity.id}|${app.prefs.clockUse24Hour}|$isEditing|$shortcutSig|$homeSchemaSig"
         if (!forceRebuild && key == builtKey && homeOverlay.childCount > 0) {
             refreshStatsAndClock()
             return
@@ -180,10 +182,8 @@ class HomeScreenManager(
         clockTv = clock
         dateTv = date
         refreshStatsAndClock()
-        content.addView(clock)
-        content.addView(date)
 
-        // Auto-aligned 4-column shortcut grid + inline "+" tile
+        // Auto-aligned shortcut grid (columns come from .botova-ui home.columns) + inline "+" tile
         val gridWrap = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -198,7 +198,7 @@ class HomeScreenManager(
         }
         tiles.add(buildAddShortcutTile(accent, subOnWp))
 
-        val cols = 4
+        val cols = homeSchema.columns.coerceIn(3, 5)
         var i = 0
         while (i < tiles.size) {
             val row = LinearLayout(context).apply {
@@ -225,7 +225,6 @@ class HomeScreenManager(
             gridWrap.addView(row)
             i += cols
         }
-        content.addView(gridWrap)
         scroll.addView(content)
         rootFrame.addView(scroll)
 
@@ -257,7 +256,37 @@ class HomeScreenManager(
             })
             addView(UiKit.label(context, "Library", 12f, UiKit.TEXT_PRIMARY, bold = true))
         }
-        topRow.addView(libraryPill)
+
+        // Widget order from .botova-ui home.widgets. The default pack keeps the classic
+        // top-left Library pill; custom orders place widgets in the content column.
+        val legacyHome = homeSchema.widgets == UiThemeSpec.DEFAULT_HOME_WIDGETS
+        if (legacyHome) {
+            content.addView(clock)
+            content.addView(date)
+            content.addView(gridWrap)
+            topRow.addView(libraryPill)
+        } else {
+            val clockBlock = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(clock)
+                addView(date)
+            }
+            val seen = HashSet<String>()
+            homeSchema.widgets.ifEmpty { UiThemeSpec.DEFAULT_HOME_WIDGETS }.forEach { widgetId ->
+                if (!seen.add(widgetId)) return@forEach
+                when (widgetId) {
+                    "clock" -> content.addView(clockBlock)
+                    "library" -> {
+                        (libraryPill.layoutParams as? LinearLayout.LayoutParams)?.let {
+                            it.bottomMargin = UiKit.dp(context, 18)
+                        }
+                        content.addView(libraryPill)
+                    }
+                    "shortcuts" -> content.addView(gridWrap)
+                }
+            }
+        }
 
         topRow.addView(View(context).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
@@ -284,7 +313,7 @@ class HomeScreenManager(
             topRow.addView(privBadge)
         }
 
-        rootFrame.addView(topRow)
+        if (topRow.childCount > 1) rootFrame.addView(topRow)
         homeOverlay.addView(rootFrame)
     }
 
