@@ -867,16 +867,25 @@ class MainActivity : Activity() {
     private fun applyFullThemeRefreshInternal() {
         UiKit.syncTheme(this, app.prefs)
         applySystemBarColors()
-        activityRoot.setBackgroundColor(UiKit.BG_BAR)
-        rootLayout.setBackgroundColor(UiKit.BG_BAR)
+        val chromeBackground = if (app.prefs.glassModeEnabled) Color.TRANSPARENT else UiKit.BG_BAR
+        activityRoot.setBackgroundColor(chromeBackground)
+        rootLayout.setBackgroundColor(chromeBackground)
         viewportContainer.setBackgroundColor(UiKit.BG_BASE)
-        omnibarContainer.setBackgroundColor(UiKit.BG_BAR)
+        omnibarContainer.setBackgroundColor(chromeBackground)
         addressPill.background = UiKit.roundedBg(this, UiKit.BG_PILL, 20, UiKit.BORDER_LIGHT)
         urlInput.setTextColor(UiKit.TEXT_PRIMARY)
         urlInput.setHintTextColor(UiKit.TEXT_SECONDARY)
-        findBar.setBackgroundColor(UiKit.BG_BAR)
+        if (app.prefs.glassModeEnabled) {
+            findBar.background = UiKit.glassBg(this, UiKit.BG_BAR, UiKit.BORDER_SUBTLE, 14, UiKit.BORDER_SUBTLE)
+        } else {
+            findBar.setBackgroundColor(UiKit.BG_BAR)
+        }
         if (::suggestionsPanel.isInitialized) {
-            suggestionsPanel.setBackgroundColor(UiKit.BG_BAR)
+            if (app.prefs.glassModeEnabled) {
+                suggestionsPanel.background = UiKit.glassBg(this, UiKit.BG_BAR, UiKit.BORDER_SUBTLE, 16, UiKit.BORDER_SUBTLE)
+            } else {
+                suggestionsPanel.setBackgroundColor(UiKit.BG_BAR)
+            }
             suggestionsHeaderTv.setTextColor(UiKit.TEXT_SECONDARY)
             suggestionsEnginePill.setTextColor(app.prefs.accent.hex)
             suggestionsEnginePill.background = UiKit.roundedBg(this, app.prefs.accent.softHex, 10, app.prefs.accent.hex)
@@ -1930,7 +1939,11 @@ class MainActivity : Activity() {
         val accent = app.prefs.accent.hex
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(UiKit.BG_BAR)
+            if (app.prefs.glassModeEnabled) {
+                background = UiKit.glassBg(this@MainActivity, UiKit.BG_BAR, UiKit.BORDER_SUBTLE, 16, UiKit.BORDER_SUBTLE)
+            } else {
+                setBackgroundColor(UiKit.BG_BAR)
+            }
             visibility = View.GONE
             setPadding(UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 6), UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 6))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -4038,6 +4051,22 @@ class MainActivity : Activity() {
         if (!::omnibarContainer.isInitialized || !::omnibarPrimaryRow.isInitialized) return
         val spec = app.prefs.activeUiThemeSpec()
         val floating = spec.toolbar.style == "floating"
+        if (app.prefs.glassModeEnabled) {
+            if (::rootLayout.isInitialized) rootLayout.setBackgroundColor(UiKit.BG_BASE)
+            omnibarContainer.setBackgroundColor(Color.TRANSPARENT)
+            val side = UiKit.dp(this, if (floating) 8 else 5)
+            omnibarContainer.setPadding(side, UiKit.dp(this, 4), side, UiKit.dp(this, 4))
+            omnibarPrimaryRow.background = UiKit.glassBg(
+                this,
+                UiKit.BG_PILL,
+                app.prefs.accent.hex,
+                if (floating) 22 else 16,
+                UiKit.BORDER_SUBTLE,
+                1
+            )
+            omnibarPrimaryRow.elevation = UiKit.dp(this, 6).toFloat()
+            return
+        }
         if (floating) {
             if (::rootLayout.isInitialized) rootLayout.setBackgroundColor(UiKit.BG_BASE)
             omnibarContainer.setBackgroundColor(Color.TRANSPARENT)
