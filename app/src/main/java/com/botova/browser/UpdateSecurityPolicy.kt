@@ -18,7 +18,8 @@ data class ReleaseApprovalMetadata(
     val securityApproved: Boolean,
     val rolloutPercent: Int,
     val reviewedAtMs: Long,
-    val geckoViewVersion: String
+    val geckoViewVersion: String,
+    val engineRollback: Boolean = false
 )
 
 /**
@@ -77,8 +78,11 @@ object UpdateSecurityPolicy {
         val reviewedAt = marker("BOTOVA_REVIEWED_AT")
             ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
         val geckoVersion = marker("BOTOVA_GECKOVIEW_VERSION").orEmpty()
-        require(reviewedAt > 0L && geckoVersion.isNotBlank()) { "Missing release review metadata" }
-        return ReleaseApprovalMetadata(approved, rollout, reviewedAt, geckoVersion)
+        require(reviewedAt > 0L && geckoVersion.matches(Regex("\\d+(?:\\.\\d+)+"))) {
+            "Missing or invalid GeckoView version metadata"
+        }
+        val rollback = marker("BOTOVA_ENGINE_ROLLBACK") == "APPROVED"
+        return ReleaseApprovalMetadata(approved, rollout, reviewedAt, geckoVersion, rollback)
     }
 
     fun isReleaseAllowed(
