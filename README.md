@@ -11,7 +11,7 @@ Botova Browser is an open-source, privacy-focused, and customizable Android web 
 [![Engine](https://img.shields.io/badge/Engine-Mozilla%20GeckoView%20162-FF7139?style=flat-square)](https://mozilla.github.io/geckoview/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0EA5E9?style=flat-square)](LICENSE)
 
-[Download Botova 4.0 APK](https://github.com/busyshubham24-boop/Botova-android/releases/download/v4.0/Botova-4.0-arm64.apk) | [Official Website](https://botovabrowser.github.io/) | [Release Notes](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
+[Download Botova 4.0 APK](https://github.com/busyshubham24-boop/Botova-android/releases/download/v4.0/v4.apk) | [Official Website](https://botovabrowser.github.io/) | [Release Notes](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0) | [Changelog](CHANGELOG.md) | [Privacy Policy](PRIVACY.md) | [Security](SECURITY.md)
 
 ## Overview
 
@@ -96,10 +96,10 @@ To compare results:
 
 ## Install and Verify
 
-Download `Botova-4.0-arm64.apk` from [GitHub Releases (v4.0)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0) and verify it using the accompanying `.sha256` asset:
+Download `v4.apk` from [GitHub Releases (v4.0)](https://github.com/busyshubham24-boop/Botova-android/releases/tag/v4.0) and verify it using the accompanying `.sha256` asset:
 
 ```bash
-sha256sum -c Botova-4.0-arm64.apk.sha256
+sha256sum -c v4.apk.sha256
 ```
 
 **Upgrade warning:** Botova 3.1 was signed with the GitHub Actions debug keystore, while 4.0 is signed with the configured long-lived release key. Android therefore will not install 4.0 as an in-place update over 3.1. Back up important data, uninstall 3.1, and then install 4.0. Uninstalling may erase local app data.
