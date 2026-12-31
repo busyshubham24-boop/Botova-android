@@ -2311,10 +2311,24 @@ class MainActivity : Activity() {
                         requestHost == "www.$expectedHost" ||
                         expectedHost == "www.$requestHost")
                 if (isIntendedVisualSearchPrompt) {
+                    // Consume the one-shot staged file before showing UI, so a second or
+                    // background prompt cannot reuse it. Require an explicit user decision.
                     stagedVisualUploadFile = null
                     stagedVisualUploadTabId = null
                     stagedVisualUploadHost = null
-                    res.complete(prompt.confirm(this@MainActivity, Uri.fromFile(staged!!)))
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Share selected image?")
+                        .setMessage("The page at $requestHost will receive the sanitized image you chose for Visual Search. Continue?")
+                        .setPositiveButton("Upload") { _, _ ->
+                            res.complete(prompt.confirm(this@MainActivity, Uri.fromFile(staged!!)))
+                        }
+                        .setNegativeButton("Cancel") { _, _ ->
+                            res.complete(prompt.dismiss())
+                        }
+                        .setOnCancelListener {
+                            res.complete(prompt.dismiss())
+                        }
+                        .show()
                     res
                 } else {
                     pendingFilePromptResult = res
