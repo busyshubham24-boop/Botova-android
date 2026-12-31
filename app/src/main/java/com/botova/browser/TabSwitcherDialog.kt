@@ -659,59 +659,65 @@ class TabSwitcherDialog(
         val fileName = tab.previewFileName ?: return
         val key = "${tab.id}|$fileName"
         frame.tag = key
-        try {
-            previewExecutor.execute {
-                // A prior grid may have been rebuilt or dismissed while this task waited.
-                // Skip stale work before opening/decoding the file.
-                if (!dialog.isShowing || !frame.isAttachedToWindow || frame.tag != key) {
-                    return@execute
-                }
-                val bitmap = try {
-                    TabPreviewStore.load(
-                        context.applicationContext,
-                        tab.id,
-                        fileName,
-                        maxWidth = 360,
-                        maxHeight = 720
-                    )
-                } catch (_: Exception) {
-                    null
-                }
-                previewHandler.post previewUpdate@{
-                    val stillBelongs = bitmap != null &&
-                        !bitmap.isRecycled &&
-                        dialog.isShowing &&
-                        frame.isAttachedToWindow &&
-                        frame.tag == key &&
-                        tab.previewFileName == fileName &&
-                        app.tabManager.tabs.any { it.id == tab.id }
-                    if (!stillBelongs) {
-                        bitmap?.let { if (!it.isRecycled) it.recycle() }
-                        return@previewUpdate
-                    }
-                    tab.thumbnail = bitmap
-                    if (placeholder?.parent === frame) frame.removeView(placeholder)
-                    frame.addView(createTopCropPreview(bitmap!!), 0)
-                    if (host.isNotBlank()) {
-                        val domainPill = UiKit.label(context, host, 9.5f, Color.WHITE, bold = true).apply {
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                            background = UiKit.roundedBg(context, UiKit.TAB_BADGE_BACKGROUND, 7)
-                            setPadding(UiKit.dp(context, 7), UiKit.dp(context, 2), UiKit.dp(context, 7), UiKit.dp(context, 2))
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.WRAP_CONTENT,
-                                FrameLayout.LayoutParams.WRAP_CONTENT,
-                                Gravity.BOTTOM or Gravity.START
-                            ).apply {
-                                setMargins(UiKit.dp(context, 6), 0, UiKit.dp(context, 6), UiKit.dp(context, 6))
-                            }
-                        }
-                        frame.addView(domainPill)
-                    }
-                }
+
+        // Queue against the view so the loader starts only after this grid item is attached.
+        // This avoids racing dialog.show() and skips work entirely if the card is discarded first.
+        frame.post frameReady@{
+            if (!dialog.isShowing || !frame.isAttachedToWindow || frame.tag != key) {
+                return@frameReady
             }
-        } catch (_: Exception) {
-            // The placeholder remains; the preview can be retried when the switcher is reopened.
+            try {
+                previewExecutor.execute {
+                    if (!dialog.isShowing || !frame.isAttachedToWindow || frame.tag != key) {
+                        return@execute
+                    }
+                    val bitmap = try {
+                        TabPreviewStore.load(
+                            context.applicationContext,
+                            tab.id,
+                            fileName,
+                            maxWidth = 360,
+                            maxHeight = 720
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                    previewHandler.post previewUpdate@{
+                        val stillBelongs = bitmap != null &&
+                            !bitmap.isRecycled &&
+                            dialog.isShowing &&
+                            frame.isAttachedToWindow &&
+                            frame.tag == key &&
+                            tab.previewFileName == fileName &&
+                            app.tabManager.tabs.any { it.id == tab.id }
+                        if (!stillBelongs) {
+                            bitmap?.let { if (!it.isRecycled) it.recycle() }
+                            return@previewUpdate
+                        }
+                        tab.thumbnail = bitmap
+                        if (placeholder?.parent === frame) frame.removeView(placeholder)
+                        frame.addView(createTopCropPreview(bitmap!!), 0)
+                        if (host.isNotBlank()) {
+                            val domainPill = UiKit.label(context, host, 9.5f, Color.WHITE, bold = true).apply {
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                                background = UiKit.roundedBg(context, UiKit.TAB_BADGE_BACKGROUND, 7)
+                                setPadding(UiKit.dp(context, 7), UiKit.dp(context, 2), UiKit.dp(context, 7), UiKit.dp(context, 2))
+                                layoutParams = FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                                    Gravity.BOTTOM or Gravity.START
+                                ).apply {
+                                    setMargins(UiKit.dp(context, 6), 0, UiKit.dp(context, 6), UiKit.dp(context, 6))
+                                }
+                            }
+                            frame.addView(domainPill)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep the placeholder; the preview can be loaded when the switcher is opened again.
+            }
         }
     }
 }
