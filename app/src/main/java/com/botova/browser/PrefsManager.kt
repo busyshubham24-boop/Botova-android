@@ -505,6 +505,9 @@ enum class NotificationOrigin(val id: String, val label: String) {
 class PrefsManager(private val appContext: Context) {
     private val prefs: SharedPreferences =
         appContext.applicationContext.getSharedPreferences("botova_prefs_v2", Context.MODE_PRIVATE)
+    private val bookmarkIndexLock = Any()
+    @Volatile private var cachedBookmarksRaw: String? = null
+    @Volatile private var cachedBookmarkUrls: Set<String> = emptySet()
 
     init {
         // Earlier builds enabled the Google sign-in blocker and password-form capture by default.
@@ -2007,6 +2010,12 @@ class PrefsManager(private val appContext: Context) {
         return (prefs.getStringSet("paused_hosts", emptySet()) ?: emptySet()).toMutableSet()
     }
 
+    fun isHostPaused(host: String): Boolean {
+        val key = host.lowercase().trim()
+        if (key.isEmpty()) return false
+        return prefs.getStringSet("paused_hosts", emptySet())?.contains(key) == true
+    }
+
     fun setHostPaused(host: String, paused: Boolean) {
         val set = getPausedHosts()
         val key = host.lowercase().trim()
@@ -2122,14 +2131,41 @@ class PrefsManager(private val appContext: Context) {
         return added
     }
 
-    fun isBookmarked(url: String): Boolean = getBookmarks().any { it.url == url }
+    fun isBookmarked(url: String): Boolean {
+        if (url.isBlank()) return false
+        val raw = prefs.getString("bookmarks_json", "[]") ?: "[]"
+        if (raw != cachedBookmarksRaw) {
+            synchronized(bookmarkIndexLock) {
+                if (raw != cachedBookmarksRaw) {
+                    val urls = HashSet<String>()
+                    try {
+                        val array = JSONArray(raw)
+                        for (i in 0 until array.length()) {
+                            val value = array.optJSONObject(i)?.optString("u").orEmpty()
+                            if (value.isNotBlank()) urls.add(value)
+                        }
+                    } catch (_: Exception) {}
+                    cachedBookmarkUrls = urls
+                    cachedBookmarksRaw = raw
+                }
+            }
+        }
+        return url in cachedBookmarkUrls
+    }
 
     fun saveBookmarks(list: List<BookmarkItem>) {
         val arr = JSONArray()
+        val urls = HashSet<String>()
         list.take(200).forEach {
             arr.put(JSONObject().put("t", it.title).put("u", it.url).put("a", it.addedAt))
+            if (it.url.isNotBlank()) urls.add(it.url)
         }
-        prefs.edit().putString("bookmarks_json", arr.toString()).apply()
+        val raw = arr.toString()
+        synchronized(bookmarkIndexLock) {
+            cachedBookmarkUrls = urls
+            cachedBookmarksRaw = raw
+        }
+        prefs.edit().putString("bookmarks_json", raw).apply()
     }
 
     fun getRecentSearches(): List<String> {
