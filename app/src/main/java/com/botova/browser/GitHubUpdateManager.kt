@@ -171,8 +171,8 @@ sealed class UpdateCheckResult {
 }
 
 /**
- * Checks GitHub Releases for newer Botova Android builds, downloads the APK cleanly
- * into app-private cache, verifies APK headers, and hands it off to Android's package installer.
+ * Finds approved GeckoView engine releases, revalidates remote policy, verifies APK integrity
+ * and installed signing identity, then hands the candidate to Android's package installer.
  */
 object GitHubUpdateManager {
 
@@ -270,7 +270,12 @@ object GitHubUpdateManager {
         val currentVer = currentVersionName(context)
         val cohort = prefs.getOrCreateUpdateRolloutCohortId()
         ioExecutor.execute {
-            val result = fetchLatestReleaseBlocking(currentVer, cohort)
+            val result = try {
+                fetchLatestReleaseBlocking(currentVer, cohort)
+            } finally {
+                // Release the daily claim only after the foreground request actually finishes.
+                prefs.completeDailyUpdateCheck(dayKey, System.currentTimeMillis())
+            }
             mainHandler.post { onResult(result) }
         }
     }
