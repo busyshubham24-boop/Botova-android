@@ -3255,7 +3255,8 @@ class MainActivity : Activity() {
     ) {
         val tab = app.tabManager.getActiveTab() ?: return
         lastScrollY = 0
-        if (!app.tabManager.isNetworkAvailable() && !tab.isHome && tab.session == null && tab.url.isNotBlank()) {
+        if (!app.tabManager.isNetworkAvailable() && !tab.isHome && tab.session == null &&
+            tab.savedSessionState == null && SessionRestorePolicy.isPersistableUrl(tab.url)) {
             if (tab.pendingNavigationUrl.isNullOrBlank()) tab.pendingNavigationUrl = tab.url
             tab.isLoading = false
             tab.isHibernated = true
@@ -3310,10 +3311,11 @@ class MainActivity : Activity() {
         if (forceResume) {
             try {
                 try { session.setActive(true) } catch (_: Exception) {}
-                if (!tab.isHome && app.tabManager.isNetworkAvailable()) {
+                if (!tab.isHome) {
                     val pendingUrl = tab.pendingNavigationUrl
                     val targetUrl = pendingUrl ?: if (needsReload || wasNull) tab.url else null
-                    if (!targetUrl.isNullOrBlank()) {
+                    val needsValidatedNetwork = targetUrl?.let { SessionRestorePolicy.isPersistableUrl(it) } == true
+                    if (!targetUrl.isNullOrBlank() && (!needsValidatedNetwork || app.tabManager.isNetworkAvailable())) {
                         tab.pendingNavigationUrl = null
                         tab.pageStatus = TabPageStatus.LOADING.storageValue
                         tab.isLoading = true
