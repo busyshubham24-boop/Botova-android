@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.app.DownloadManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -2519,6 +2520,113 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun copyTextToClipboard(label: String, value: String) {
+        try {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+            SlideNotice.show(this, "$label copied", "copy")
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Could not copy $label", "close", UiKit.COLOR_WARN)
+        }
+    }
+
+    private fun shareUrl(url: String, title: String) {
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, url)
+            }
+            startActivity(Intent.createChooser(send, title))
+        } catch (_: Exception) {
+            SlideNotice.show(this, "No app is available to share this link", "close", UiKit.COLOR_WARN)
+        }
+    }
+
+    /**
+     * Saves the current GeckoView surface as a PNG in Pictures/Botova. For a video long-press
+     * this includes the currently rendered frame; GeckoView does not expose the target element's
+     * crop rectangle through ContextElement, so the saved image is the visible viewport.
+     */
+    private fun saveVisibleVideoFrame(kind: String = "video") {
+        val view = _geckoView
+        val activeTab = app.tabManager.getActiveTab()
+        val activeSession = activeTab?.session
+        if (view == null || activeSession == null || view.session !== activeSession) {
+            SlideNotice.show(this, "The visible page is not ready to capture", "close", UiKit.COLOR_WARN)
+            return
+        }
+        try {
+            view.capturePixels().accept(
+                { bitmap ->
+                    if (bitmap == null) {
+                        SlideNotice.show(this, "Could not capture the visible frame", "close", UiKit.COLOR_WARN)
+                        return@accept
+                    }
+                    Thread({
+                        var savedUri: Uri? = null
+                        var failure: String? = null
+                        try {
+                            val fileName = "Botova-$kind-${System.currentTimeMillis()}.png"
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                                    put(
+                                        MediaStore.Images.Media.RELATIVE_PATH,
+                                        Environment.DIRECTORY_PICTURES + "/Botova"
+                                    )
+                                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                                }
+                                val uri = contentResolver.insert(
+                                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                    values
+                                ) ?: throw IllegalStateException("Could not create image entry")
+                                savedUri = uri
+                                contentResolver.openOutputStream(uri)?.use { out ->
+                                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                                        throw IllegalStateException("Could not encode PNG")
+                                    }
+                                } ?: throw IllegalStateException("Could not open image output")
+                                val ready = ContentValues().apply {
+                                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                                }
+                                contentResolver.update(uri, ready, null, null)
+                            } else {
+                                val legacy = MediaStore.Images.Media.insertImage(
+                                    contentResolver, bitmap, fileName, "Saved with Botova"
+                                )
+                                savedUri = legacy?.let(Uri::parse)
+                                    ?: throw IllegalStateException("Could not save image")
+                            }
+                        } catch (error: Exception) {
+                            failure = error.message ?: "Could not save image"
+                            savedUri?.let { try { contentResolver.delete(it, null, null) } catch (_: Exception) {} }
+                        } finally {
+                            try { if (!bitmap.isRecycled) bitmap.recycle() } catch (_: Exception) {}
+                        }
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (savedUri != null) {
+                                SlideNotice.show(this, "Frame saved to Pictures/Botova", "check")
+                            } else {
+                                SlideNotice.show(this, "Frame save failed: ${failure ?: "error"}", "close", UiKit.COLOR_DANGER)
+                            }
+                        }
+                    }, "botova-frame-save").apply { isDaemon = true; start() }
+                },
+                {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            SlideNotice.show(this, "Could not capture the visible frame", "close", UiKit.COLOR_WARN)
+                        }
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            SlideNotice.show(this, "Could not capture the visible frame", "close", UiKit.COLOR_WARN)
+        }
+    }
+
     private fun bindSessionDelegates(tab: TabItem, session: GeckoSession) {
         session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
@@ -3065,75 +3173,110 @@ class MainActivity : Activity() {
                 screenY: Int,
                 element: GeckoSession.ContentDelegate.ContextElement
             ) {
-                val mediaUrl = element.srcUri?.takeIf {
-                    it.startsWith("https://") || it.startsWith("http://")
+                if (isFinishing || isDestroyed) return
+                val sourceUri = element.srcUri?.takeIf { it.isNotBlank() }
+                val mediaUrl = sourceUri?.takeIf {
+                    it.startsWith("https://", ignoreCase = true) ||
+                        it.startsWith("http://", ignoreCase = true)
                 }
+                val linkUrl = element.linkUri?.takeIf {
+                    it.startsWith("https://", ignoreCase = true) ||
+                        it.startsWith("http://", ignoreCase = true)
+                }
+                val actions = ArrayList<Pair<String, () -> Unit>>()
+                fun addAction(label: String, action: () -> Unit) {
+                    actions.add(label to action)
+                }
+                fun addLinkActions(url: String, prefix: String = "link") {
+                    addAction("Open $prefix in new tab") { openExtensionUrlInNewTab(url) }
+                    addAction("Copy $prefix address") { copyTextToClipboard("$prefix address", url) }
+                    addAction("Share $prefix") { shareUrl(url, "Share $prefix") }
+                }
+
                 when (element.type) {
                     GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> {
-                        if (mediaUrl.isNullOrBlank()) return
-                        val imageActions = LinearLayout(this@MainActivity).apply {
-                            orientation = LinearLayout.VERTICAL
-                        }
-                        var imageMenu: android.app.Dialog? = null
-                        fun addImageAction(icon: String, label: String, action: () -> Unit) {
-                            val row = LinearLayout(this@MainActivity).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                gravity = Gravity.CENTER_VERTICAL
-                                background = UiKit.roundedBg(this@MainActivity, UiKit.BG_CARD, 12, UiKit.BORDER_SUBTLE)
-                                setPadding(UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 13), UiKit.dp(this@MainActivity, 14), UiKit.dp(this@MainActivity, 13))
-                                isClickable = true
-                                isFocusable = true
-                                setOnClickListener { imageMenu?.dismiss(); action() }
+                        if (mediaUrl != null) {
+                            addAction("Open image in new tab") { openExtensionUrlInNewTab(mediaUrl) }
+                            addAction("Download image") {
+                                downloadManager.startFromMediaUrl(
+                                    mediaUrl, "image/*", isPrivate = tab.isPrivate,
+                                    copyToClipboard = false
+                                ) { openControlCenter(3, "downloads") }
                             }
-                            row.addView(ImageView(this@MainActivity).apply {
-                                setImageDrawable(UiKit.iconDrawable(icon, app.prefs.accent.hex))
-                                layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@MainActivity, 20), UiKit.dp(this@MainActivity, 20)).apply { marginEnd = UiKit.dp(this@MainActivity, 12) }
-                            })
-                            row.addView(UiKit.label(this@MainActivity, label, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
-                            imageActions.addView(row)
+                            addAction("Copy image") {
+                                downloadManager.startFromMediaUrl(
+                                    mediaUrl, "image/*", isPrivate = tab.isPrivate,
+                                    copyToClipboard = true
+                                ) { openControlCenter(3, "downloads") }
+                            }
+                            addAction("Copy image address") { copyTextToClipboard("Image address", mediaUrl) }
+                            addAction("Share image link") { shareUrl(mediaUrl, "Share image") }
+                        } else {
+                            // data:/blob: images cannot be fetched by the standalone GeckoWebExecutor.
+                            // Keep useful viewport actions instead of silently dismissing the menu.
+                            addAction("Save visible page snapshot") { saveVisibleVideoFrame("page") }
+                            addAction("Copy visible page snapshot") { copyVisiblePageSnapshot() }
+                            sourceUri?.takeIf { it.length <= 4096 }?.let { raw ->
+                                addAction("Copy image source") { copyTextToClipboard("Image source", raw) }
+                            }
                         }
-                        addImageAction("download", "Download image") {
-                            downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
-                        }
-                        imageActions.addView(UiKit.spacer(this@MainActivity, 8))
-                        addImageAction("copy", "Copy image") {
-                            downloadManager.startFromMediaUrl(mediaUrl, "image/*", isPrivate = tab.isPrivate, copyToClipboard = true) { openControlCenter(3, "downloads") }
-                        }
-                        imageMenu = UiKit.showModalDialog(
-                            context = this@MainActivity,
-                            title = element.title?.takeIf { it.isNotBlank() } ?: element.altText?.takeIf { it.isNotBlank() } ?: "Image",
-                            content = imageActions,
-                            positiveText = "Close",
-                            accentColor = app.prefs.accent.hex
-                        )
+                        if (linkUrl != null && linkUrl != mediaUrl) addLinkActions(linkUrl, "linked page")
                     }
                     GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> {
-                        val actions = if (mediaUrl != null) {
-                            arrayOf("Download video", "Copy video URL", "Copy visible page snapshot")
+                        if (mediaUrl != null) {
+                            addAction("Open video in new tab") { openExtensionUrlInNewTab(mediaUrl) }
+                            addAction("Download video") {
+                                downloadManager.startFromMediaUrl(
+                                    mediaUrl, "video/*", isPrivate = tab.isPrivate,
+                                    copyToClipboard = false
+                                ) { openControlCenter(3, "downloads") }
+                            }
+                            addAction("Copy video address") { copyTextToClipboard("Video address", mediaUrl) }
+                            addAction("Share video link") { shareUrl(mediaUrl, "Share video") }
                         } else {
-                            // Blob/MSE and protected streams do not expose a directly fetchable
-                            // HTTP media URL. Keep the safe viewport-capture fallback available.
-                            arrayOf("Copy visible page snapshot")
+                            sourceUri?.takeIf { it.length <= 4096 }?.let { raw ->
+                                addAction("Copy video source") { copyTextToClipboard("Video source", raw) }
+                            }
                         }
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Video")
-                            .setItems(actions) { _, which ->
-                                if (mediaUrl == null) {
-                                    copyVisiblePageSnapshot()
-                                } else {
-                                    when (which) {
-                                        0 -> downloadManager.startFromMediaUrl(mediaUrl, "video/*", isPrivate = tab.isPrivate, copyToClipboard = false) { openControlCenter(3, "downloads") }
-                                        1 -> {
-                                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Video URL", mediaUrl))
-                                            SlideNotice.show(this@MainActivity, "Video URL copied", "copy")
-                                        }
-                                        2 -> copyVisiblePageSnapshot()
-                                    }
-                                }
-                            }.show()
+                        // GeckoView exposes the rendered surface, not the target video element's
+                        // crop rectangle. Save/copy the visible frame as a viewport image.
+                        addAction("Save current video frame") { saveVisibleVideoFrame("video") }
+                        addAction("Copy current video-frame screenshot") { copyVisiblePageSnapshot() }
+                    }
+                    GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO -> {
+                        if (mediaUrl != null) {
+                            addAction("Open audio in new tab") { openExtensionUrlInNewTab(mediaUrl) }
+                            addAction("Download audio") {
+                                downloadManager.startFromMediaUrl(
+                                    mediaUrl, "audio/*", isPrivate = tab.isPrivate,
+                                    copyToClipboard = false
+                                ) { openControlCenter(3, "downloads") }
+                            }
+                            addAction("Copy audio address") { copyTextToClipboard("Audio address", mediaUrl) }
+                            addAction("Share audio link") { shareUrl(mediaUrl, "Share audio") }
+                        }
+                    }
+                    else -> {
+                        if (linkUrl != null) addLinkActions(linkUrl)
                     }
                 }
+
+                if (actions.isEmpty()) return
+                val title = when (element.type) {
+                    GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE ->
+                        element.title?.takeIf { it.isNotBlank() }
+                            ?: element.altText?.takeIf { it.isNotBlank() } ?: "Image"
+                    GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> "Video"
+                    GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO -> "Audio"
+                    else -> element.linkText?.takeIf { it.isNotBlank() } ?: "Link"
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(title)
+                    .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                        actions.getOrNull(which)?.second?.invoke()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
             }
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 runOnUiThread {
