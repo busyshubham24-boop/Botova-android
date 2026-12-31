@@ -4319,23 +4319,23 @@ class MainActivity : Activity() {
             onBurnAll = {
                 val warn = UiKit.label(
                     this,
-                    "This closes all open tabs (normal and private) and clears cookies, site storage, and browsing history.",
+                    "This closes all open tabs (normal and private). Cookies, website data, and browsing history will be kept.",
                     13f,
                     UiKit.TEXT_SECONDARY
                 )
                 UiKit.showModalDialog(
                     context = this,
-                    title = "Clear all tabs & data?",
+                    title = "Close all tabs?",
                     content = warn,
-                    positiveText = "Clear all",
+                    positiveText = "Close all",
                     negativeText = "Cancel",
                     accentColor = UiKit.COLOR_DANGER,
                     onPositive = {
-                        app.tabManager.burnAllTabs(::bindSessionDelegates)
+                        app.tabManager.closeAllTabs(::bindSessionDelegates)
                         app.shieldBridge.clearLogs()
                         attachActiveTab(forceResume = true, animateKind = "create")
                         homeManager.refresh(forceRebuild = true)
-                        SlideNotice.show(this, "Tabs, cookies, and history cleared", "trash")
+                        SlideNotice.show(this, "All tabs closed · Cookies and history kept", "tabs")
                     }
                 )
             }
