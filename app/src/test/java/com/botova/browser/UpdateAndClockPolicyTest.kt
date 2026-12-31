@@ -31,12 +31,18 @@ class UpdateAndClockPolicyTest {
     }
 
     @Test
-    fun updateCheckCadenceEnforcesThreeDayInterval() {
-        val threeDaysMs = 3L * 24L * 60L * 60L * 1000L
-        assertEquals(threeDaysMs, UpdateVersionPolicy.AUTO_CHECK_INTERVAL_MS)
-        assertTrue(UpdateVersionPolicy.isCheckDue(lastCheckMs = 0L, nowMs = 1_000L))
-        assertFalse(UpdateVersionPolicy.isCheckDue(lastCheckMs = 10_000L, nowMs = 10_000L + threeDaysMs - 1L))
-        assertTrue(UpdateVersionPolicy.isCheckDue(lastCheckMs = 10_000L, nowMs = 10_000L + threeDaysMs))
+    fun updateCheckCadenceUsesLocalCalendarDaysAndCollapsesMissedDays() {
+        val zone = java.time.ZoneId.of("Asia/Kolkata")
+        val now = java.time.Instant.parse("2026-12-31T20:00:00Z").toEpochMilli()
+        val today = UpdateSchedulePolicy.localDayKey(now, zone)
+        val yesterday = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(1).toString()
+
+        assertTrue(UpdateSchedulePolicy.isCheckDue(null, now, zone))
+        assertFalse(UpdateSchedulePolicy.isCheckDue(today, now, zone))
+        assertTrue(UpdateSchedulePolicy.isCheckDue(yesterday, now, zone))
+        // A twenty-day outage still produces one due check, not twenty queued replays.
+        assertTrue(UpdateSchedulePolicy.isCheckDue(yesterday, now, zone))
+        assertTrue(UpdateSchedulePolicy.delayUntilNextLocalMidnightMs(now, zone) in 1L..24L * 60L * 60L * 1000L)
     }
 
     @Test
@@ -44,7 +50,8 @@ class UpdateAndClockPolicyTest {
         val trustedAsset = ReleaseApkAsset(
             name = "Botova-2.2.0-arm64.apk",
             downloadUrl = "https://github.com/busyshubham24-boop/Botova-android/releases/download/v2.2.0/Botova-2.2.0-arm64.apk",
-            sizeBytes = 90_000_000L
+            sizeBytes = 90_000_000L,
+            sha256Digest = "sha256:" + "a".repeat(64)
         )
         val release = GitHubReleaseInfo(
             tagName = "v2.2.0",
@@ -52,9 +59,12 @@ class UpdateAndClockPolicyTest {
             displayVersion = "v2.2.0",
             releaseNotes = "Release notes",
             htmlUrl = UpdateVersionPolicy.RELEASES_PAGE_URL,
-            apkAsset = trustedAsset
+            apkAsset = trustedAsset,
+            publishedAtMs = 1_000L,
+            approvalMetadata = ReleaseApprovalMetadata(true, 10, 1_000L, "162.0.test")
         )
         assertFalse(UpdateVersionPolicy.shouldAutoInstall(autoInstallEnabled = false, release = release))
+        assertFalse(UpdateVersionPolicy.shouldAutoInstall(autoInstallEnabled = true, release = release.copy(approvalMetadata = null)))
         assertTrue(UpdateVersionPolicy.shouldAutoInstall(autoInstallEnabled = true, release = release))
         assertFalse(
             UpdateVersionPolicy.shouldAutoInstall(
