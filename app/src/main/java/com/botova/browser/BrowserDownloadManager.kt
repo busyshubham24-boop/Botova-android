@@ -123,10 +123,19 @@ class BrowserDownloadManager(
 
         if (bodyStream != null) {
             streamAuthenticatedBody(url, fileName, mimeType, totalBytes, bodyStream, onOpenDownloadsUi, copyToClipboard, persistInHistory)
-        } else if (!copyToClipboard) {
+        } else if (!copyToClipboard && persistInHistory) {
+            // Only normal-session downloads may fall back to Android DownloadManager, which
+            // cannot inherit Gecko's private-session cookie/storage context.
             enqueueSystemDownloadManager(url, fileName, mimeType, onOpenDownloadsUi)
         } else {
-            mainHandler.post { SlideNotice.show(context, "The image response could not be copied", "close", UiKit.COLOR_WARN) }
+            mainHandler.post {
+                val message = if (copyToClipboard) {
+                    "The image response could not be copied"
+                } else {
+                    "Private download could not be streamed safely"
+                }
+                SlideNotice.show(context, message, "close", UiKit.COLOR_WARN)
+            }
         }
     }
 
