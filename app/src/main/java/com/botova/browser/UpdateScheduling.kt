@@ -11,7 +11,6 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -91,19 +90,18 @@ object UpdateScheduler {
         )
     }
 
-    fun rescheduleAfterClockChange(context: Context) {
+    fun rescheduleAfterClockChange(context: Context, completion: () -> Unit = {}) {
         val appContext = context.applicationContext
-        val workManager = WorkManager.getInstance(appContext)
-        // Wait for cancellation before creating the replacement schedule. This prevents stale
-        // wall-clock alarms from remaining authoritative after a timezone or clock adjustment.
-        val operation = workManager.cancelAllWorkByTag(MIDNIGHT_TAG)
+        val operation = WorkManager.getInstance(appContext).cancelAllWorkByTag(MIDNIGHT_TAG)
         Thread {
             try {
                 operation.result.get(10, TimeUnit.SECONDS)
             } catch (_: Exception) {
-                // The new unique work is still safe: the daily persisted gate prevents duplicates.
+                // Daily persisted gating makes stale work harmless even if cancellation is delayed.
+            } finally {
+                ensureScheduled(appContext)
+                completion()
             }
-            ensureScheduled(appContext)
         }.start()
     }
 
@@ -143,7 +141,10 @@ class UpdateTimeChangeReceiver : BroadcastReceiver() {
         when (intent?.action) {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
-            Intent.ACTION_DATE_CHANGED -> UpdateScheduler.rescheduleAfterClockChange(context)
+            Intent.ACTION_DATE_CHANGED -> {
+                val pendingResult = goAsync()
+                UpdateScheduler.rescheduleAfterClockChange(context) { pendingResult.finish() }
+            }
         }
     }
 }
