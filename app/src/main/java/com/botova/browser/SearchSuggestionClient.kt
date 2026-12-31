@@ -249,7 +249,6 @@ class SearchSuggestionClient {
                 readTimeout = 2500
                 useCaches = false
                 instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/json")
             }
             activeConnection = conn
             if (generation.get() != token) return emptyList()
