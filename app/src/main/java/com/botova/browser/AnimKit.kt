@@ -4,9 +4,11 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
@@ -51,80 +53,80 @@ object AnimKit {
     val EMPHASIZED_ACCEL = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
     val SPRING_OVERSHOOT = OvershootInterpolator(1.08f)
 
-    private val blurClearTasks = WeakHashMap<View, Runnable>()
     private val activeTransitions = WeakHashMap<View, Animator>()
+    private val blurStates = WeakHashMap<View, MotionBlurState>()
+    private data class MotionBlurState(var x: Float, var y: Float, var sx: Float, var sy: Float, var time: Long,
+        var vx: Float = 0f, var vy: Float = 0f, var rx: Float = -1f, var ry: Float = -1f)
 
-    /** One animation owner per view. A cancelled transition cannot run its completion callback. */
+    private fun beginMotionBlur(view: View) {
+        if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || isSurfaceBackedView(view)) {
+            clearMotionBlur(view); return
+        }
+        blurStates[view] = MotionBlurState(view.translationX, view.translationY, view.scaleX, view.scaleY, SystemClock.uptimeMillis())
+    }
+
+    private fun updateMotionBlur(view: View) {
+        if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val state = blurStates[view] ?: return
+        val now = SystemClock.uptimeMillis()
+        val dt = (now - state.time).coerceIn(1L, 48L).toFloat()
+        val dx = (view.translationX - state.x) + (view.scaleX - state.sx) * view.width * 0.35f
+        val dy = (view.translationY - state.y) + (view.scaleY - state.sy) * view.height * 0.35f
+        state.x = view.translationX; state.y = view.translationY; state.sx = view.scaleX; state.sy = view.scaleY; state.time = now
+        state.vx = state.vx * 0.58f + kotlin.math.abs(dx / dt) * 0.42f
+        state.vy = state.vy * 0.58f + kotlin.math.abs(dy / dt) * 0.42f
+        fun quantizedRadius(v: Float): Float = kotlin.math.round((v * 3.2f).coerceIn(0f, 5f) * 2f) / 2f
+        val rx = quantizedRadius(state.vx); val ry = quantizedRadius(state.vy)
+        if (rx == state.rx && ry == state.ry) return
+        state.rx = rx; state.ry = ry
+        try {
+            if (rx < 0.5f && ry < 0.5f) view.setRenderEffect(null)
+            else view.setRenderEffect(RenderEffect.createBlurEffect(rx.coerceAtLeast(0.5f), ry.coerceAtLeast(0.5f), Shader.TileMode.CLAMP))
+        } catch (_: Exception) { clearMotionBlur(view) }
+    }
+
+    private fun attachMotionBlur(view: View, animator: Animator) {
+        when (animator) {
+            is ValueAnimator -> animator.addUpdateListener { updateMotionBlur(view) }
+            is AnimatorSet -> animator.childAnimations?.forEach { attachMotionBlur(view, it) }
+        }
+    }
+
     private fun startManagedTransition(view: View, animator: Animator, onEnd: () -> Unit = {}) {
         val previous = activeTransitions.put(view, animator)
-        previous?.cancel()
-        view.animate().cancel()
+        previous?.cancel(); view.animate().cancel(); clearMotionBlur(view); beginMotionBlur(view); attachMotionBlur(view, animator)
         view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         animator.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
                 if (activeTransitions[view] !== animation) return
-                activeTransitions.remove(view)
-                view.setLayerType(View.LAYER_TYPE_NONE, null)
-                clearMotionBlur(view)
-                onEnd()
+                activeTransitions.remove(view); view.setLayerType(View.LAYER_TYPE_NONE, null); clearMotionBlur(view); onEnd()
             }
-
             override fun onAnimationCancel(animation: Animator) {
                 if (activeTransitions[view] !== animation) return
-                activeTransitions.remove(view)
-                view.setLayerType(View.LAYER_TYPE_NONE, null)
-                clearMotionBlur(view)
+                activeTransitions.remove(view); view.setLayerType(View.LAYER_TYPE_NONE, null); clearMotionBlur(view)
             }
         })
         animator.start()
     }
 
     fun cancelManagedTransition(view: View) {
-        val active = activeTransitions.remove(view)
-        active?.cancel()
-        view.animate().cancel()
-        view.setLayerType(View.LAYER_TYPE_NONE, null)
-        clearMotionBlur(view)
+        val active = activeTransitions.remove(view); active?.cancel(); view.animate().cancel()
+        view.setLayerType(View.LAYER_TYPE_NONE, null); clearMotionBlur(view)
     }
 
+    /** Legacy signature retained for source compatibility; managed transitions drive blur per frame. */
     fun applyTransientMotionBlur(view: View, radiusX: Float, radiusY: Float, durationMs: Long = 170L) {
-        if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val rx = radiusX.coerceIn(0.5f, 22f)
-        val ry = radiusY.coerceIn(0.5f, 22f)
-        try {
-            view.setRenderEffect(RenderEffect.createBlurEffect(rx, ry, Shader.TileMode.CLAMP))
-            blurClearTasks.remove(view)?.let { view.removeCallbacks(it) }
-            val clearTask = Runnable {
-                try {
-                    blurClearTasks.remove(view)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        view.setRenderEffect(null)
-                    }
-                } catch (_: Exception) {}
-            }
-            blurClearTasks[view] = clearTask
-            view.postDelayed(clearTask, (durationMs * 0.65f).toLong().coerceAtLeast(60L))
-        } catch (_: Exception) {}
+        if (motionBlurEnabled && !reducedMotionEnabled) beginMotionBlur(view)
     }
 
     fun clearMotionBlur(view: View) {
+        blurStates.remove(view)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        try {
-            blurClearTasks.remove(view)?.let { view.removeCallbacks(it) }
-            view.setRenderEffect(null)
-        } catch (_: Exception) {}
+        try { view.setRenderEffect(null) } catch (_: Exception) {}
     }
 
-    fun setBackdropBlur(view: View, blurred: Boolean, radius: Float = 10f) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        try {
-            if (blurred && motionBlurEnabled) {
-                view.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
-            } else {
-                view.setRenderEffect(null)
-            }
-        } catch (_: Exception) {}
-    }
+    /** RenderEffect affects the view itself, not pixels behind it; do not fake backdrop blur. */
+    fun setBackdropBlur(view: View, blurred: Boolean, radius: Float = 10f) { clearMotionBlur(view) }
 
     /** Zero-clunk tactile tap: quick 55ms squeeze + expressive spring rebound, firing action promptly */
     fun animateTap(view: View, action: () -> Unit) {
@@ -209,7 +211,6 @@ object AnimKit {
         root.translationY = 44f
         root.scaleX = 0.96f
         root.scaleY = 0.96f
-        applyTransientMotionBlur(root, 1f, 7f, 220L)
         val set = AnimatorSet().apply {
             playTogether(
                 ObjectAnimator.ofFloat(root, View.ALPHA, 0f, 1f).apply { duration = 175L; interpolator = DEFAULT_EFFECTS },
@@ -231,7 +232,6 @@ object AnimKit {
             onEnd()
             return
         }
-        applyTransientMotionBlur(root, 0.5f, 5f, 145L)
         val set = AnimatorSet().apply {
             playTogether(
                 ObjectAnimator.ofFloat(root, View.ALPHA, root.alpha, 0f).apply { duration = 155L; interpolator = EMPHASIZED_ACCEL },
@@ -312,7 +312,6 @@ object AnimKit {
         root.translationX = shift
         root.scaleX = 0.97f
         root.scaleY = 0.97f
-        applyTransientMotionBlur(root, 5f, 0.5f, 200L)
         val set = AnimatorSet().apply {
             playTogether(
                 ObjectAnimator.ofFloat(root, View.ALPHA, 0f, 1f).apply { duration = 160L; interpolator = DEFAULT_EFFECTS },
@@ -342,7 +341,6 @@ object AnimKit {
             ?: root.layoutParams?.width?.takeIf { it > 0 }?.toFloat()
             ?: root.resources.displayMetrics.widthPixels * 0.72f
         val shift = (shiftDistancePx ?: (width + 8f)) * (if (toRight) 1f else -1f)
-        applyTransientMotionBlur(root, 4f, 0.5f, 145L)
         val set = AnimatorSet().apply {
             playTogether(
                 ObjectAnimator.ofFloat(root, View.ALPHA, root.alpha, 0f).apply { duration = 155L; interpolator = EMPHASIZED_ACCEL },
@@ -408,7 +406,6 @@ object AnimKit {
         restoreButton.alpha = 0f
         restoreButton.scaleX = 0.75f
         restoreButton.scaleY = 0.75f
-        applyTransientMotionBlur(toolbar, 0.5f, 6f, 180L)
         val set = AnimatorSet().apply {
             playTogether(
                 ObjectAnimator.ofFloat(toolbar, View.TRANSLATION_Y, toolbar.translationY, shiftPx).apply { duration = 200L; interpolator = EMPHASIZED_ACCEL },
@@ -439,7 +436,6 @@ object AnimKit {
             return
         }
         toolbar.visibility = View.VISIBLE
-        applyTransientMotionBlur(toolbar, 0.5f, 6f, 190L)
         val set = AnimatorSet().apply {
             playTogether(
                 ObjectAnimator.ofFloat(toolbar, View.TRANSLATION_Y, toolbar.translationY, 0f).apply { duration = 220L; interpolator = STANDARD_FAST_SPATIAL },
@@ -464,7 +460,6 @@ object AnimKit {
         container.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         container.alpha = 0f
         container.translationX = shift
-        applyTransientMotionBlur(container, 10f, 0.5f, 200L)
 
         val alphaAnim = ObjectAnimator.ofFloat(container, View.ALPHA, 0f, 1f).apply {
             duration = 160L
@@ -474,18 +469,7 @@ object AnimKit {
             duration = 280L
             interpolator = STANDARD_FAST_SPATIAL
         }
-        AnimatorSet().apply {
-            playTogether(alphaAnim, txAnim)
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    container.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-                override fun onAnimationCancel(animation: Animator) {
-                    container.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-            })
-            start()
-        }
+        startManagedTransition(container, AnimatorSet().apply { playTogether(alphaAnim, txAnim) })
     }
 
     private fun isSurfaceBackedView(view: View): Boolean =
@@ -505,7 +489,6 @@ object AnimKit {
         view.scaleX = 0.93f
         view.scaleY = 0.93f
         view.translationY = 30f
-        applyTransientMotionBlur(view, 5f, 8f, 210L)
 
         val alphaAnim = ObjectAnimator.ofFloat(view, View.ALPHA, 0f, 1f).apply {
             duration = 170L
@@ -523,18 +506,7 @@ object AnimKit {
             duration = 310L
             interpolator = EXPRESSIVE_DEFAULT_SPATIAL
         }
-        AnimatorSet().apply {
-            playTogether(alphaAnim, tyAnim, sxAnim, syAnim)
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    view.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-                override fun onAnimationCancel(animation: Animator) {
-                    view.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-            })
-            start()
-        }
+        startManagedTransition(view, AnimatorSet().apply { playTogether(alphaAnim, tyAnim, sxAnim, syAnim) })
     }
 
     fun animateTabSwitch(view: View, direction: Int = 1) {
@@ -552,7 +524,6 @@ object AnimKit {
         view.scaleX = 0.975f
         view.scaleY = 0.975f
         view.translationX = shift
-        applyTransientMotionBlur(view, 9f, 1f, 190L)
 
         val alphaAnim = ObjectAnimator.ofFloat(view, View.ALPHA, 0.35f, 1f).apply {
             duration = 160L
@@ -570,16 +541,7 @@ object AnimKit {
             duration = 260L
             interpolator = STANDARD_FAST_SPATIAL
         }
-        AnimatorSet().apply {
-            playTogether(alphaAnim, txAnim, sxAnim, syAnim)
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    view.translationX = 0f
-                    view.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
-            })
-            start()
-        }
+        startManagedTransition(view, AnimatorSet().apply { playTogether(alphaAnim, txAnim, sxAnim, syAnim) })
     }
 
     fun animateHomeVisibility(homeOverlay: View, showHome: Boolean, onHidden: (() -> Unit)? = null) {
@@ -613,7 +575,6 @@ object AnimKit {
             homeOverlay.alpha = 0f
             homeOverlay.scaleX = 0.97f
             homeOverlay.scaleY = 0.97f
-            applyTransientMotionBlur(homeOverlay, 5f, 5f, 190L)
             homeOverlay.animate()
                 .alpha(1f)
                 .translationX(0f)
@@ -628,7 +589,6 @@ object AnimKit {
                 onHidden?.invoke()
                 return
             }
-            applyTransientMotionBlur(homeOverlay, 5f, 5f, 140L)
             homeOverlay.animate()
                 .alpha(0f)
                 .scaleX(1.02f)
@@ -742,7 +702,6 @@ object AnimKit {
         view.scaleX = 0.94f
         view.scaleY = 0.94f
         view.translationY = 10f
-        applyTransientMotionBlur(view, 0.5f, 4f, 160L)
         view.animate()
             .alpha(1f)
             .scaleX(1f)
