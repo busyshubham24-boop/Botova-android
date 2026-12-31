@@ -2175,10 +2175,15 @@ class MainActivity : Activity() {
     private fun captureActiveThumbnail(onDone: (() -> Unit)? = null) {
         val tab = app.tabManager.getActiveTab()
         val gv = _geckoView
-        if (tab == null || tab.isHome || gv == null || gv.visibility != View.VISIBLE) {
+        if (tab == null || tab.isHome || tab.isPrivate || gv == null ||
+            gv.visibility != View.VISIBLE || tab.session == null || gv.session !== tab.session) {
             onDone?.invoke()
             return
         }
+        val requestedTabId = tab.id
+        val requestedUrl = tab.url
+        val requestedSession = tab.session
+        val snapshotGeneration = ++tab.snapshotGeneration
         var fired = false
         val finish = {
             if (!fired) {
@@ -2192,6 +2197,16 @@ class MainActivity : Activity() {
         try {
             geckoView.capturePixels().accept(
                 { bmp ->
+                    val captureStillBelongsToTab = tab.id == requestedTabId &&
+                        app.tabManager.activeTabId == requestedTabId &&
+                        tab.url == requestedUrl &&
+                        tab.session === requestedSession &&
+                        gv.session === requestedSession
+                    if (!captureStillBelongsToTab) {
+                        if (bmp != null && !bmp.isRecycled) bmp.recycle()
+                        runOnUiThread { finish() }
+                        return@accept
+                    }
                     if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
                         val targetW = 360
                         val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW).toInt().coerceIn(200, 720)
@@ -2205,40 +2220,37 @@ class MainActivity : Activity() {
                         tab.thumbnail = scaled
                         if (old != null && old !== scaled && !old.isRecycled) old.recycle()
                         tab.hasRecordedPage = true
-                        tab.previewUrl = tab.url
+                        tab.previewUrl = requestedUrl
                         tab.previewTitle = tab.title
-                        if (!tab.isPrivate) {
-                            val generation = ++tab.snapshotGeneration
-                            val capturedUrl = tab.url
-                            val copyForDisk = try { scaled.copy(Bitmap.Config.RGB_565, false) } catch (_: Exception) { null }
-                            if (copyForDisk != null) {
-                                Thread({
-                                    val fileName = TabPreviewStore.save(
-                                        this@MainActivity,
-                                        tab.id,
-                                        System.currentTimeMillis(),
-                                        copyForDisk
-                                    )
+                        val generation = snapshotGeneration
+                        val copyForDisk = try { scaled.copy(Bitmap.Config.RGB_565, false) } catch (_: Exception) { null }
+                        if (copyForDisk != null) {
+                            Thread({
+                                val fileName = TabPreviewStore.save(
+                                    this@MainActivity,
+                                    requestedTabId,
+                                    System.currentTimeMillis(),
+                                    copyForDisk
+                                )
                                     if (!copyForDisk.isRecycled) copyForDisk.recycle()
                                     runOnUiThread {
                                         if (fileName == null) return@runOnUiThread
                                         val stillCurrent = tab.snapshotGeneration == generation &&
-                                            tab.url == capturedUrl && app.tabManager.tabs.any { it.id == tab.id } &&
+                                            tab.url == requestedUrl && app.tabManager.tabs.any { it.id == requestedTabId } &&
                                             !tab.isPrivate
                                         if (stillCurrent) {
                                             val previous = tab.previewFileName
                                             tab.previewFileName = fileName
                                             app.tabManager.persistTabs()
-                                            if (previous != fileName) TabPreviewStore.delete(this@MainActivity, tab.id, previous)
+                                            if (previous != fileName) TabPreviewStore.delete(this@MainActivity, requestedTabId, previous)
                                             if (tab.id == app.tabManager.activeTabId && recordedPreviewOverlay.visibility == View.VISIBLE) {
                                                 renderRecordedPagePreview(tab)
                                             }
                                         } else {
-                                            TabPreviewStore.delete(this@MainActivity, tab.id, fileName)
+                                            TabPreviewStore.delete(this@MainActivity, requestedTabId, fileName)
                                         }
                                     }
                                 }, "botova-tab-preview-save").apply { isDaemon = true; start() }
-                            }
                         }
                     }
                     runOnUiThread { finish() }
@@ -3074,6 +3086,7 @@ class MainActivity : Activity() {
                     tab.isHomePage = false
                     tab.isLoading = true
                     tab.savedSessionState = null
+                    tab.snapshotGeneration++
                     tab.pageStatus = TabPageStatus.LOADING.storageValue
                     tab.pendingNavigationUrl = null
                 }
