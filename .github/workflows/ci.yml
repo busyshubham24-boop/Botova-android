@@ -132,7 +132,7 @@ jobs:
           echo "APK_SIGNATURE_VERIFIED=true" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release v4.0
-        if: github.ref == 'refs/tags/v4.0'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v4.0'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -140,10 +140,10 @@ jobs:
           set -euo pipefail
           test -s docs/releases/v4.0.md
           if gh release view v4.0 >/dev/null 2>&1; then
-            gh release edit v4.0 --title "Botova 4.0" --notes-file docs/releases/v4.0.md --latest
+            gh release edit v4.0 --draft=false --title "Botova 4.0" --notes-file docs/releases/v4.0.md --latest
             gh release upload v4.0 release/Botova-4.0-arm64.apk release/Botova-4.0-arm64.apk.sha256 --clobber
           else
-            gh release create v4.0 release/Botova-4.0-arm64.apk release/Botova-4.0-arm64.apk.sha256 --title "Botova 4.0" --notes-file docs/releases/v4.0.md --latest
+            gh release create v4.0 release/Botova-4.0-arm64.apk release/Botova-4.0-arm64.apk.sha256 --title "Botova 4.0" --notes-file docs/releases/v4.0.md --target "$GITHUB_SHA" --latest
           fi
 
       - name: Upload release APK artifact
