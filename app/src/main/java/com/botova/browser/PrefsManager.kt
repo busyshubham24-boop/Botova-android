@@ -805,7 +805,7 @@ class PrefsManager(private val appContext: Context) {
                 searchEngine = SearchEngine.GOOGLE
                 showHomeStats = false
                 setHomeWidgetEnabled(WIDGET_STATS, false)
-                showBarNewTabBtn = false
+                showBarNewTabBtn = true
                 showBarDevToolsBtn = false
                 uiDensity = UiDensity.COMPACT
             }
