@@ -868,6 +868,11 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getBoolean("motion_blur_enabled", false)
         set(v) = prefs.edit().putBoolean("motion_blur_enabled", v).apply()
 
+    /** Glass styling is a global visual mode, independent of UI profile presets. */
+    var glassModeEnabled: Boolean
+        get() = prefs.getBoolean("glass_mode_enabled", false)
+        set(v) = prefs.edit().putBoolean("glass_mode_enabled", v).apply()
+
     // Appearance & Layout
     var themeMode: ThemeMode
         get() = ThemeMode.fromId(prefs.getString("theme_mode", ThemeMode.DARK_ONLY.id))
