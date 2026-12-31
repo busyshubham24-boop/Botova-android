@@ -1070,7 +1070,7 @@ class PrefsManager(private val appContext: Context) {
 
     // Toolbar Buttons
     var showBarNewTabBtn: Boolean
-        get() = prefs.getBoolean("bar_btn_newtab", false)
+        get() = prefs.getBoolean("bar_btn_newtab", true)
         set(v) = prefs.edit().putBoolean("bar_btn_newtab", v).apply()
 
     var showBarBackBtn: Boolean
