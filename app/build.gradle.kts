@@ -12,6 +12,10 @@ val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
 android {
+    buildFeatures {
+        buildConfig = true
+    }
+
     namespace = "com.botova.browser"
     compileSdk {
         version = release(37) {
@@ -26,6 +30,7 @@ android {
         targetSdk = 36
         versionCode = 6
         versionName = "3.1"
+        buildConfigField("String", "GECKOVIEW_VERSION", "\"162.0.20261204170453\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
