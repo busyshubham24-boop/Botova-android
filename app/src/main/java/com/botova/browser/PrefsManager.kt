@@ -614,6 +614,15 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getLong("last_update_check_ms", 0L)
         set(v) = prefs.edit().putLong("last_update_check_ms", v).apply()
 
+    var lastUpdateCheckLocalDay: String?
+        get() = prefs.getString("last_update_check_local_day", null)
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrBlank()) editor.remove("last_update_check_local_day")
+            else editor.putString("last_update_check_local_day", value)
+            editor.commit()
+        }
+
     /**
      * Claims today's check before network I/O but does not mark it complete yet.
      * A stale in-progress claim (process death / force-stop) can be retried after 15 minutes.
