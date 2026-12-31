@@ -24,7 +24,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import android.os.Handler
 import android.os.Looper
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -41,11 +40,10 @@ class TabSwitcherDialog(
     private val onBurnAll: () -> Unit
 ) {
     companion object {
-        private const private val previewHandler = Handler(Looper.getMainLooper())
+        private val previewHandler = Handler(Looper.getMainLooper())
         private val previewExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "botova-tab-preview").apply { isDaemon = true }
         }
-        private val previewsInFlight = ConcurrentHashMap.newKeySet<String>()
     }
 
     fun show() {
@@ -645,9 +643,7 @@ class TabSwitcherDialog(
                 dialog = dialog,
                 frame = previewFrame,
                 placeholder = previewPlaceholder,
-                host = host,
-                accent = accent,
-                soft = soft
+                host = host
             )
         }
         return card
@@ -658,16 +654,18 @@ class TabSwitcherDialog(
         dialog: Dialog,
         frame: FrameLayout,
         placeholder: View?,
-        host: String,
-        accent: Int,
-        soft: Int
+        host: String
     ) {
         val fileName = tab.previewFileName ?: return
         val key = "${tab.id}|$fileName"
         frame.tag = key
-        if (!previewsInFlight.add(key)) return
         try {
             previewExecutor.execute {
+                // A prior grid may have been rebuilt or dismissed while this task waited.
+                // Skip stale work before opening/decoding the file.
+                if (!dialog.isShowing || !frame.isAttachedToWindow || frame.tag != key) {
+                    return@execute
+                }
                 val bitmap = try {
                     TabPreviewStore.load(
                         context.applicationContext,
@@ -679,7 +677,6 @@ class TabSwitcherDialog(
                 } catch (_: Exception) {
                     null
                 }
-                previewsInFlight.remove(key)
                 previewHandler.post previewUpdate@{
                     val stillBelongs = bitmap != null &&
                         !bitmap.isRecycled &&
@@ -714,7 +711,7 @@ class TabSwitcherDialog(
                 }
             }
         } catch (_: Exception) {
-            previewsInFlight.remove(key)
+            // The placeholder remains; the preview can be retried when the switcher is reopened.
         }
     }
 }
