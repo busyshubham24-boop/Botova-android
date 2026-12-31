@@ -805,7 +805,7 @@ class PrefsManager(private val appContext: Context) {
                 searchEngine = SearchEngine.GOOGLE
                 showHomeStats = false
                 setHomeWidgetEnabled(WIDGET_STATS, false)
-                showBarNewTabBtn = false
+                showBarNewTabBtn = true
                 showBarDevToolsBtn = false
                 uiDensity = UiDensity.COMPACT
             }
@@ -867,6 +867,11 @@ class PrefsManager(private val appContext: Context) {
     var motionBlurEnabled: Boolean
         get() = prefs.getBoolean("motion_blur_enabled", false)
         set(v) = prefs.edit().putBoolean("motion_blur_enabled", v).apply()
+
+    /** Glass styling is a global visual mode, independent of UI profile presets. */
+    var glassModeEnabled: Boolean
+        get() = prefs.getBoolean("glass_mode_enabled", false)
+        set(v) = prefs.edit().putBoolean("glass_mode_enabled", v).apply()
 
     // Appearance & Layout
     var themeMode: ThemeMode
@@ -1070,7 +1075,7 @@ class PrefsManager(private val appContext: Context) {
 
     // Toolbar Buttons
     var showBarNewTabBtn: Boolean
-        get() = prefs.getBoolean("bar_btn_newtab", false)
+        get() = prefs.getBoolean("bar_btn_newtab", true)
         set(v) = prefs.edit().putBoolean("bar_btn_newtab", v).apply()
 
     var showBarBackBtn: Boolean

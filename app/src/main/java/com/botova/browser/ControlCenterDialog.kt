@@ -137,6 +137,7 @@ class ControlCenterDialog(
             SettingMeta("privacy.presets", "Quick setup presets", "Privacy"),
             SettingMeta("design.descriptions", "Show setting descriptions", "Design"),
             SettingMeta("design.motion_blur", "Motion blur", "Design"),
+            SettingMeta("design.glass_mode", "Glass mode", "Design"),
             SettingMeta("design.clock_24h", "Clock format", "Design"),
             SettingMeta("design.notifications", "In-app notices", "Design"),
             SettingMeta("design.home_placement", "Home screen customization", "Design"),
@@ -1694,21 +1695,41 @@ class ControlCenterDialog(
         // Animations & Motion Blur + Readability
         if (showSec("motion")) {
         val motionGroup = UiKit.groupCard(context)
+        addRemovableGroupRow(motionGroup, "design.glass_mode",
+            UiKit.toggleRow(
+                context,
+                "Glass mode",
+                "Translucent glass surfaces across the browser, with short velocity-based blur during movement",
+                app.prefs.glassModeEnabled,
+                accent,
+                grouped = true,
+                alwaysShowSubtitle = true
+            ) {
+                app.prefs.glassModeEnabled = it
+                if (it) app.prefs.motionBlurEnabled = true
+                app.prefs.syncCurrentToActiveProfile()
+                UiKit.syncTheme(context, app.prefs)
+                onThemeOrLayoutChanged()
+                refresh()
+                SlideNotice.show(context, if (it) "Glass mode enabled · motion blur on" else "Glass mode disabled", "layers")
+            }, refresh
+        )
         addRemovableGroupRow(motionGroup, "design.motion_blur",
             UiKit.toggleRow(
                 context,
                 "Motion blur",
-                "Optional directional GPU blur during fast transitions",
-                app.prefs.motionBlurEnabled,
+                if (app.prefs.glassModeEnabled) "Enabled automatically while Glass mode is on" else "Optional directional GPU blur during fast transitions",
+                app.prefs.motionBlurEnabled || app.prefs.glassModeEnabled,
                 accent,
                 grouped = true
             ) {
-                app.prefs.motionBlurEnabled = it
-                AnimKit.motionBlurEnabled = it
+                val enabled = it || app.prefs.glassModeEnabled
+                app.prefs.motionBlurEnabled = enabled
+                AnimKit.motionBlurEnabled = enabled
                 app.prefs.syncCurrentToActiveProfile()
                 UiKit.syncTheme(context, app.prefs)
                 refresh()
-                SlideNotice.show(context, if (it) "Motion blur enabled" else "Motion blur disabled", "blur")
+                SlideNotice.show(context, if (enabled) "Motion blur enabled" else "Motion blur disabled", "blur")
             }, refresh
         )
         addRemovableGroupRow(motionGroup, "design.clock_24h",
@@ -3799,8 +3820,14 @@ class ControlCenterDialog(
             "privacy.hibernate" -> UiKit.toggleRow(context, "Auto-hibernate background tabs", "", app.prefs.autoHibernateTabs, accent, grouped = true) {
                 app.prefs.autoHibernateTabs = it; refresh()
             }
-            "design.motion_blur" -> UiKit.toggleRow(context, "Motion blur", "", app.prefs.motionBlurEnabled, accent, grouped = true) {
-                app.prefs.motionBlurEnabled = it; AnimKit.motionBlurEnabled = it; app.prefs.syncCurrentToActiveProfile(); UiKit.syncTheme(context, app.prefs); refresh()
+            "design.motion_blur" -> UiKit.toggleRow(context, "Motion blur", "", app.prefs.motionBlurEnabled || app.prefs.glassModeEnabled, accent, grouped = true) {
+                val enabled = it || app.prefs.glassModeEnabled
+                app.prefs.motionBlurEnabled = enabled; AnimKit.motionBlurEnabled = enabled; app.prefs.syncCurrentToActiveProfile(); UiKit.syncTheme(context, app.prefs); refresh()
+            }
+            "design.glass_mode" -> UiKit.toggleRow(context, "Glass mode", "Translucent browser surfaces with transient motion blur", app.prefs.glassModeEnabled, accent, grouped = true) {
+                app.prefs.glassModeEnabled = it
+                if (it) app.prefs.motionBlurEnabled = true
+                app.prefs.syncCurrentToActiveProfile(); UiKit.syncTheme(context, app.prefs); onThemeOrLayoutChanged(); refresh()
             }
             "design.notifications" -> UiKit.toggleRow(context, "Show in-app notices", "", app.prefs.notificationsEnabled, accent, grouped = true) {
                 app.prefs.notificationsEnabled = it; refresh()

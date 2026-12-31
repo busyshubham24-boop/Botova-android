@@ -1,9 +1,17 @@
 package com.botova.browser
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.view.MotionEvent
+import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import kotlin.math.abs
+import kotlin.math.min
 
 enum class SwipeDirection(val key: String) {
     LEFT("swipeLeft"),
@@ -37,6 +45,123 @@ object SwipeGesturePolicy {
 }
 
 /**
+ * A tiny Chrome-inspired pull indicator. It draws only while the user is pulling or
+ * while a refresh is in flight; no bitmap, blur, or continuously running background work.
+ */
+private class PullRefreshIndicator(context: Context) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val arcBounds = RectF()
+    private val arrow = Path()
+    private var pullProgress = 0f
+    private var rotation = 0f
+    private var indicatorAlpha = 0f
+    private var refreshing = false
+    private var spinAnimator: ValueAnimator? = null
+    private var fadeAnimator: ValueAnimator? = null
+
+    init {
+        isClickable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        alpha = 0f
+    }
+
+    fun setPull(distancePx: Float, thresholdPx: Float) {
+        if (refreshing) return
+        fadeAnimator?.cancel()
+        pullProgress = (distancePx / thresholdPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        indicatorAlpha = pullProgress
+        alpha = indicatorAlpha
+        invalidate()
+    }
+
+    fun beginRefresh() {
+        fadeAnimator?.cancel()
+        refreshing = true
+        pullProgress = 1f
+        indicatorAlpha = 1f
+        alpha = 1f
+        spinAnimator?.cancel()
+        spinAnimator = ValueAnimator.ofFloat(rotation, rotation + 360f).apply {
+            duration = 850L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener {
+                rotation = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+        invalidate()
+    }
+
+    fun finishRefresh() {
+        refreshing = false
+        spinAnimator?.cancel()
+        spinAnimator = null
+        fadeAnimator?.cancel()
+        fadeAnimator = ValueAnimator.ofFloat(alpha, 0f).apply {
+            duration = 180L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                alpha = it.animatedValue as Float
+                indicatorAlpha = alpha
+                invalidate()
+            }
+            start()
+        }
+        pullProgress = 0f
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (indicatorAlpha <= 0.01f) return
+        val cx = width / 2f
+        val cy = height / 2f
+        val radius = 10f * density
+        paint.color = 0xFFF1F3F4.toInt()
+        paint.alpha = (indicatorAlpha * 210f).toInt().coerceIn(0, 210)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2.4f * density
+        arcBounds.set(cx - radius, cy - radius, cx + radius, cy + radius)
+
+        if (refreshing) {
+            canvas.save()
+            canvas.rotate(rotation, cx, cy)
+            canvas.drawArc(arcBounds, -92f, 285f, false, paint)
+            arrow.reset()
+            arrow.moveTo(cx + radius - 1f * density, cy - 4f * density)
+            arrow.lineTo(cx + radius + 1f * density, cy + 3f * density)
+            arrow.lineTo(cx + radius - 6f * density, cy + 2f * density)
+            canvas.drawPath(arrow, paint)
+            canvas.restore()
+        } else {
+            val sweep = 35f + 285f * pullProgress
+            canvas.drawArc(arcBounds, -90f, sweep, false, paint)
+            // The small arrow turns into the circular progress cue as the pull grows.
+            canvas.save()
+            canvas.rotate(pullProgress * 180f, cx, cy)
+            arrow.reset()
+            arrow.moveTo(cx - 4f * density, cy - radius - 1f * density)
+            arrow.lineTo(cx, cy - radius + 4f * density)
+            arrow.lineTo(cx + 4f * density, cy - radius - 1f * density)
+            canvas.drawPath(arrow, paint)
+            canvas.restore()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        spinAnimator?.cancel()
+        fadeAnimator?.cancel()
+        super.onDetachedFromWindow()
+    }
+}
+
+/**
  * Observes all touches that pass through the browser shell without consuming them.
  * This lets schema swipe bindings work over the page, toolbar and Home.
  */
@@ -48,6 +173,28 @@ class GestureChromeLayout(
     private var downX = 0f
     private var downY = 0f
     private var tracking = false
+    private val refreshThreshold = 84f * resources.displayMetrics.density
+    private val refreshIndicator = PullRefreshIndicator(context)
+
+    init {
+        clipChildren = false
+        addView(refreshIndicator, LayoutParams(
+            (44f * resources.displayMetrics.density).toInt(),
+            (44f * resources.displayMetrics.density).toInt(),
+            android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+        ).apply {
+            topMargin = (8f * resources.displayMetrics.density).toInt()
+        })
+    }
+
+    fun bringIndicatorToFront() {
+        refreshIndicator.bringToFront()
+    }
+
+    /** Called by the active tab's page lifecycle when refresh navigation settles. */
+    fun setPullRefreshing(refreshing: Boolean) {
+        if (refreshing) refreshIndicator.beginRefresh() else refreshIndicator.finishRefresh()
+    }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
@@ -55,21 +202,45 @@ class GestureChromeLayout(
                 downX = ev.rawX
                 downY = ev.rawY
                 tracking = true
+                refreshIndicator.setPull(0f, refreshThreshold)
             }
-            MotionEvent.ACTION_POINTER_DOWN -> tracking = false
-            MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_MOVE -> {
                 if (tracking) {
-                    tracking = false
-                    val dir = SwipeGesturePolicy.direction(ev.rawX - downX, ev.rawY - downY, resources.displayMetrics.density)
-                    if (dir != null) {
-                        val handledAsRefresh = dir == SwipeDirection.DOWN && try { onPullToRefresh?.invoke() == true } catch (_: Exception) { false }
-                        if (!handledAsRefresh) {
-                            try { onSwipe(dir) } catch (_: Exception) {}
-                        }
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (dy > 0f && dy > abs(dx) && downY <= height * 0.92f) {
+                        refreshIndicator.setPull(dy, refreshThreshold)
                     }
                 }
             }
-            MotionEvent.ACTION_CANCEL -> tracking = false
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                tracking = false
+                refreshIndicator.setPull(0f, refreshThreshold)
+            }
+            MotionEvent.ACTION_UP -> {
+                if (tracking) {
+                    tracking = false
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    val dir = SwipeGesturePolicy.direction(dx, dy, resources.displayMetrics.density)
+                    if (dir != null) {
+                        val handledAsRefresh = dir == SwipeDirection.DOWN &&
+                            try { onPullToRefresh?.invoke() == true } catch (_: Exception) { false }
+                        if (handledAsRefresh) {
+                            refreshIndicator.beginRefresh()
+                        } else {
+                            refreshIndicator.setPull(0f, refreshThreshold)
+                            try { onSwipe(dir) } catch (_: Exception) {}
+                        }
+                    } else {
+                        refreshIndicator.setPull(0f, refreshThreshold)
+                    }
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                tracking = false
+                refreshIndicator.setPull(0f, refreshThreshold)
+            }
         }
         return super.dispatchTouchEvent(ev)
     }

@@ -111,6 +111,10 @@ class BotovaApp : Application() {
             .aboutConfigEnabled(false)
             .consoleOutput(false)
             .remoteDebuggingEnabled(false)
+            // Prevent surprise zoom when focusing inputs or double-tapping page content.
+            // Pinch-to-zoom remains available to the user.
+            .inputAutoZoomEnabled(false)
+            .doubleTapZoomingEnabled(false)
             .automaticFontSizeAdjustment(true)
         if (doh.enabled) {
             settingsBuilder.trustedRecursiveResolverMode(doh.mode)

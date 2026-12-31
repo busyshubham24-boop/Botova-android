@@ -1,5 +1,8 @@
 package com.botova.browser
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import org.json.JSONObject
 import org.mozilla.geckoview.WebExtension
@@ -470,6 +473,12 @@ class ExtensionManager(private val app: BotovaApp) {
             onDone(ExtensionUpdateStatus(0, 0, 0, "Browser engine is not ready yet"))
             return
         }
+        // Background add-on checks are non-urgent and can compete with page traffic on
+        // metered mobile networks. User-triggered checks (force=true) remain available.
+        if (!force && !hasUnmeteredNetwork()) {
+            onDone(ExtensionUpdateStatus(0, 0, 0, "Automatic check deferred until Wi-Fi"))
+            return
+        }
         val now = System.currentTimeMillis()
         if (!force && now - app.prefs.lastExtensionUpdateCheckMs < UPDATE_INTERVAL_MS) {
             onDone(ExtensionUpdateStatus(0, 0, 0, "Up to date"))
@@ -539,6 +548,19 @@ class ExtensionManager(private val app: BotovaApp) {
         )
     }
 
+    private fun hasUnmeteredNetwork(): Boolean {
+        return try {
+            val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = manager.activeNetwork ?: return false
+            val capabilities = manager.getNetworkCapabilities(network) ?: return false
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun httpGet(url: String, timeoutMs: Int = 12000): Pair<Int, String?> {
         var conn: HttpURLConnection? = null
         return try {
@@ -546,8 +568,7 @@ class ExtensionManager(private val app: BotovaApp) {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "BotovaBrowser/3.1 (Android)")
-                setRequestProperty("Accept", "application/json")
+                // AMO's search/detail API already responds with JSON; use HttpURLConnection defaults.
             }
             val code = conn.responseCode
             if (code in 200..299) {

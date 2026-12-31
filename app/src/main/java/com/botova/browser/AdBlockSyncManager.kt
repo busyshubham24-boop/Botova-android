@@ -120,6 +120,9 @@ class AdBlockSyncManager(
         val now = System.currentTimeMillis()
         val elapsed = now - prefs.lastAdSyncTimeMs
         if (!force && elapsed < SYNC_INTERVAL_MS) return
+        // Large filter-list downloads can compete with page loads on metered mobile data.
+        // Automatic sync waits for Wi-Fi/unmetered access; an explicit "Sync now" still works.
+        if (!force && !isUnmeteredNetworkAvailable()) return
         if (!isNetworkAvailable()) {
             if (force) {
                 lastSummary = "Offline — using cached rules"
@@ -215,7 +218,7 @@ class AdBlockSyncManager(
                 connectTimeout = 9000
                 readTimeout = 12000
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "BotovaBrowser/1.0 (Android)")
+                // Preserve If-None-Match below: it avoids downloading unchanged filter lists.
                 val etag = prefs.getEtag(src.id)
                 if (!etag.isNullOrEmpty() && dest.exists()) {
                     setRequestProperty("If-None-Match", etag)
@@ -265,6 +268,18 @@ class AdBlockSyncManager(
                 out.append(it.readText())
             }
         } catch (_: Exception) {}
+    }
+
+    private fun isUnmeteredNetworkAvailable(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun isNetworkAvailable(): Boolean {

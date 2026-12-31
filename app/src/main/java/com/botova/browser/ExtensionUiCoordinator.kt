@@ -65,23 +65,57 @@ class ExtensionUiCoordinator(
     private var popupExtId: String? = null
     private var popupShowing: Boolean = false
     private var lastSig: String = ""
+    @Volatile private var installedExtensionsLoaded = false
+    @Volatile private var installedExtensionsLoadInFlight = false
+    @Volatile private var installedExtensionsForceRefreshPending = false
 
-    fun syncInstalledExtensions() {
+    /**
+     * Enumerating every installed add-on is not a resume-time operation. Load once per runtime;
+     * force a refresh only after an install, removal, update, or explicit extension change.
+     */
+    @Synchronized
+    fun syncInstalledExtensions(force: Boolean = false) {
         if (!app.isGeckoReady()) return
+        if (installedExtensionsLoadInFlight) {
+            if (force) installedExtensionsForceRefreshPending = true
+            return
+        }
+        if (installedExtensionsLoaded && !force) return
+        installedExtensionsLoadInFlight = true
         try {
             app.geckoRuntime.webExtensionController.list().accept(
                 { list ->
                     activity.runOnUiThread {
+                        val refreshAgain = synchronized(this) {
+                            installedExtensionsLoadInFlight = false
+                            if (list != null) installedExtensionsLoaded = true
+                            val pending = installedExtensionsForceRefreshPending
+                            installedExtensionsForceRefreshPending = false
+                            pending
+                        }
                         list?.forEach { ext ->
                             app.installedExtensionsCache[ext.id.lowercase()] = ext
                             attach(ext)
                         }
                         render()
+                        if (refreshAgain) syncInstalledExtensions(force = true)
                     }
                 },
-                {}
+                {
+                    val refreshAgain = synchronized(this) {
+                        installedExtensionsLoadInFlight = false
+                        val pending = installedExtensionsForceRefreshPending
+                        installedExtensionsForceRefreshPending = false
+                        pending
+                    }
+                    if (refreshAgain) activity.runOnUiThread {
+                        syncInstalledExtensions(force = true)
+                    }
+                }
             )
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            installedExtensionsLoadInFlight = false
+        }
     }
 
     fun attach(ext: WebExtension) {
@@ -162,6 +196,7 @@ class ExtensionUiCoordinator(
     fun attachToSession(session: GeckoSession) {
         val controller = try { session.webExtensionController } catch (_: Exception) { null } ?: return
         app.installedExtensionsCache.values.forEach { ext ->
+            if (!ext.metaData.enabled) return@forEach
             val delegate = actionDelegates[ext.id.lowercase()] ?: return@forEach
             try {
                 controller.setActionDelegate(ext, delegate)

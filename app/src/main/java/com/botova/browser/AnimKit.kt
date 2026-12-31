@@ -62,7 +62,9 @@ object AnimKit {
         if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || isSurfaceBackedView(view)) {
             clearMotionBlur(view); return
         }
-        blurStates[view] = MotionBlurState(view.translationX, view.translationY, view.scaleX, view.scaleY, SystemClock.uptimeMillis())
+        // Sample rendered coordinates, not only translationX/Y: x()/y() animations
+        // move left/top as well, and must contribute to the same short directional blur.
+        blurStates[view] = MotionBlurState(view.x, view.y, view.scaleX, view.scaleY, SystemClock.uptimeMillis())
     }
 
     private fun updateMotionBlur(view: View) {
@@ -71,9 +73,11 @@ object AnimKit {
         val now = SystemClock.uptimeMillis()
         if (now <= state.time) return
         val dt = (now - state.time).coerceIn(4L, 48L).toFloat()
-        val dx = (view.translationX - state.x) + (view.scaleX - state.sx) * view.width * 0.35f
-        val dy = (view.translationY - state.y) + (view.scaleY - state.sy) * view.height * 0.35f
-        state.x = view.translationX; state.y = view.translationY; state.sx = view.scaleX; state.sy = view.scaleY; state.time = now
+        val currentX = view.x
+        val currentY = view.y
+        val dx = (currentX - state.x) + (view.scaleX - state.sx) * view.width * 0.35f
+        val dy = (currentY - state.y) + (view.scaleY - state.sy) * view.height * 0.35f
+        state.x = currentX; state.y = currentY; state.sx = view.scaleX; state.sy = view.scaleY; state.time = now
         state.vx = state.vx * 0.58f + kotlin.math.abs(dx / dt) * 0.42f
         state.vy = state.vy * 0.58f + kotlin.math.abs(dy / dt) * 0.42f
         fun quantizedRadius(v: Float): Float = kotlin.math.round((v * 3.2f).coerceIn(0f, 5f) * 2f) / 2f

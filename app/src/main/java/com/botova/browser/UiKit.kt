@@ -41,6 +41,10 @@ object UiKit {
         private set
 
     @Volatile
+    var glassModeEnabled: Boolean = false
+        private set
+
+    @Volatile
     var currentIconTheme: IconTheme = IconTheme.LINE
         private set
 
@@ -62,8 +66,11 @@ object UiKit {
             isLightMode = prefs.isEffectiveLightMode(context)
             densityScale = prefs.uiDensity.scale
             showDescriptions = prefs.showDescriptions
+            glassModeEnabled = prefs.glassModeEnabled
             currentIconTheme = prefs.iconTheme
-            AnimKit.motionBlurEnabled = prefs.motionBlurEnabled
+            // Glass mode always includes transient motion blur; users can still disable it
+            // separately after turning Glass mode off.
+            AnimKit.motionBlurEnabled = prefs.motionBlurEnabled || glassModeEnabled
             AnimKit.syncReducedMotion(context)
         } catch (_: Exception) {
             // Hard-coded fallback: never let a bad layout block first paint.
@@ -248,6 +255,24 @@ object UiKit {
         strokeColor: Int = Color.TRANSPARENT,
         strokeDp: Int = 1
     ): GradientDrawable {
+        if (glassModeEnabled && fillColor != Color.TRANSPARENT) {
+            val alpha = if (isLightMode) 194 else 164
+            val translucent = Color.argb(
+                alpha,
+                Color.red(fillColor),
+                Color.green(fillColor),
+                Color.blue(fillColor)
+            )
+            val edge = if (strokeColor == Color.TRANSPARENT) BORDER_SUBTLE else strokeColor
+            return glassBg(
+                context = context,
+                baseColor = translucent,
+                accentTint = edge,
+                radiusDp = radiusDp,
+                strokeColor = edge,
+                strokeDp = strokeDp
+            )
+        }
         return GradientDrawable().apply {
             setColor(fillColor)
             val scaledRadius = (radiusDp * themeSpec.radiusScale).roundToInt().coerceAtLeast(0)
