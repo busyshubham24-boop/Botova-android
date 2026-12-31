@@ -281,8 +281,22 @@ class TabManager(
         val session = GeckoSession(settings)
         delegateBinder(tab, session)
         session.open(runtimeProvider())
-        tab.savedSessionState?.let { state ->
-            try { session.restoreState(state) } catch (_: Exception) {}
+        val savedState = tab.savedSessionState
+        if (savedState != null) {
+            val restored = try {
+                session.restoreState(savedState)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            // Never keep a failed state object as if it were restorable; the caller will
+            // use the preserved URL as the recovery target when connectivity permits.
+            tab.savedSessionState = null
+            if (!restored && !tab.isHomePage && SessionRestorePolicy.isPersistableUrl(tab.url)) {
+                tab.pendingNavigationUrl = tab.url
+                tab.isLoading = false
+                tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
+            }
         }
         tab.session = session
         tab.awaitingGeckoOpen = false
