@@ -121,14 +121,25 @@ jobs:
           APK=$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*.apk" -print -quit)
           test -n "$APK" || { echo "::error::Release APK was not produced."; exit 1; }
           APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          if [ ! -x "$APKSIGNER" ]; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)
+          fi
           test -x "$APKSIGNER" || { echo "::error::apksigner not found."; exit 1; }
-          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt" 2>&1
+          if ! "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt" 2>&1; then
+            cat "$RUNNER_TEMP/apk-signature.txt"
+            if [ -n "${JAVA_HOME_21_X64:-}" ]; then
+              JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH" "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt" 2>&1 || { cat "$RUNNER_TEMP/apk-signature.txt"; exit 1; }
+            else
+              exit 1
+            fi
+          fi
+          cat "$RUNNER_TEMP/apk-signature.txt"
           grep -q "Signer #1 certificate SHA-256 digest:" "$RUNNER_TEMP/apk-signature.txt"
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "$RUNNER_TEMP/apk-signature.txt"
           mkdir -p release
-          cp "$APK" release/Botova-4.0-arm64.apk
-          (cd release && sha256sum Botova-4.0-arm64.apk > Botova-4.0-arm64.apk.sha256)
-          cat release/Botova-4.0-arm64.apk.sha256
+          cp "$APK" release/v4.apk
+          (cd release && sha256sum v4.apk > v4.apk.sha256)
+          cat release/v4.apk.sha256
           echo "APK_SIGNATURE_VERIFIED=true" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release v4.0
@@ -140,10 +151,10 @@ jobs:
           set -euo pipefail
           test -s docs/releases/v4.0.md
           if gh release view v4.0 >/dev/null 2>&1; then
-            gh release edit v4.0 --draft=false --title "Botova 4.0" --notes-file docs/releases/v4.0.md --latest
-            gh release upload v4.0 release/Botova-4.0-arm64.apk release/Botova-4.0-arm64.apk.sha256 --clobber
+            gh release edit v4.0 --draft=false --title "Botova browser v4" --notes-file docs/releases/v4.0.md --latest
+            gh release upload v4.0 "release/v4.apk#Botova browser v4" release/v4.apk.sha256 --clobber
           else
-            gh release create v4.0 release/Botova-4.0-arm64.apk release/Botova-4.0-arm64.apk.sha256 --title "Botova 4.0" --notes-file docs/releases/v4.0.md --target "$GITHUB_SHA" --latest
+            gh release create v4.0 "release/v4.apk#Botova browser v4" release/v4.apk.sha256 --title "Botova browser v4" --notes-file docs/releases/v4.0.md --target "$GITHUB_SHA" --latest
           fi
 
       - name: Upload release APK artifact
