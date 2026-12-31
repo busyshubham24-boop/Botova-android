@@ -669,7 +669,13 @@ class TabSwitcherDialog(
         try {
             previewExecutor.execute {
                 val bitmap = try {
-                    TabPreviewStore.load(context.applicationContext, tab.id, fileName)
+                    TabPreviewStore.load(
+                        context.applicationContext,
+                        tab.id,
+                        fileName,
+                        maxWidth = 360,
+                        maxHeight = 720
+                    )
                 } catch (_: Exception) {
                     null
                 }
