@@ -721,7 +721,6 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    stagedVisualUploadFile = cleanFile
                     pendingVisualCallback?.invoke(cleanFile, bmp)
                     pendingVisualCallback = null
                 }
