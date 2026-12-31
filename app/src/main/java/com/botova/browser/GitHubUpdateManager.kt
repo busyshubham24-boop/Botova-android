@@ -214,17 +214,26 @@ object GitHubUpdateManager {
     }
 
     /** Called by WorkManager. A single local-day attempt is persisted before network I/O. */
-    fun runScheduledCheck(context: Context) {
+    fun runScheduledCheck(context: Context): Boolean {
         val appContext = context.applicationContext
         val prefs = PrefsManager(appContext)
         val now = System.currentTimeMillis()
         val dayKey = UpdateSchedulePolicy.localDayKey(now)
-        if (!UpdateDailyCheckGate.claim(prefs, dayKey, now)) return
+        if (!UpdateDailyCheckGate.claim(prefs, dayKey, now)) {
+            return prefs.isDailyUpdateCheckInProgress(dayKey, System.currentTimeMillis())
+        }
 
-        val cohort = prefs.getOrCreateUpdateRolloutCohortId()
-        val result = fetchLatestReleaseBlocking(currentVersionName(appContext), cohort)
-        prefs.pendingUpdateReleaseJson =
-            if (result is UpdateCheckResult.UpdateAvailable) "pending" else null
+        try {
+            val cohort = prefs.getOrCreateUpdateRolloutCohortId()
+            val result = fetchLatestReleaseBlocking(currentVersionName(appContext), cohort)
+            prefs.pendingUpdateReleaseJson =
+                if (result is UpdateCheckResult.UpdateAvailable) "pending" else null
+        } finally {
+            // Network/policy failures count as a completed daily attempt; only process death
+            // before this point leaves a recoverable in-progress claim.
+            prefs.completeDailyUpdateCheck(dayKey, System.currentTimeMillis())
+        }
+        return false
     }
 
     fun autoDownloadAndInstall(
