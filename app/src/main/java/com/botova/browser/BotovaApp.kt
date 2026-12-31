@@ -108,6 +108,7 @@ class BotovaApp : Application() {
             .remoteDebuggingEnabled(false)
             .automaticFontSizeAdjustment(true)
             .build()
+        applyFingerprintProtection(runtimeSettings)
 
         val created = GeckoRuntime.create(this, runtimeSettings)
         created.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
@@ -395,6 +396,14 @@ class BotovaApp : Application() {
             .build()
     }
 
+    private fun applyFingerprintProtection(settings: GeckoRuntimeSettings) {
+        val enabled = prefs.fingerprintProtection
+        settings.setFingerprintingProtection(enabled)
+        settings.setFingerprintingProtectionPrivateBrowsing(enabled)
+        settings.setFingerprintingProtectionOverrides(FingerprintProtectionPolicy.overridesFor(enabled))
+        settings.setFdlibmMathEnabled(enabled)
+    }
+
     private fun isMainProcess(): Boolean {
         val currentName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             getProcessName()
@@ -443,6 +452,7 @@ class BotovaApp : Application() {
         settings.contentBlocking.strictSocialTrackingProtection = strict
         settings.contentBlocking.cookiePurging =
             CookiePolicy.cookiePurgingForPreset(prefs.selectedPresetId, policy)
+        applyFingerprintProtection(settings)
         if (::nsfwGuardBridge.isInitialized) {
             nsfwGuardBridge.pushState()
         }
@@ -502,13 +512,5 @@ class BotovaApp : Application() {
     companion object {
         lateinit var instance: BotovaApp
             private set
-
-        const val STANDARD_MOBILE_UA =
-            "Mozilla/5.0 (Android 16; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0"
-        const val STANDARD_DESKTOP_UA =
-            "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0"
-
-        fun resolveUserAgent(desktopMode: Boolean): String =
-            if (desktopMode) STANDARD_DESKTOP_UA else STANDARD_MOBILE_UA
     }
 }

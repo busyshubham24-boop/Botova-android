@@ -199,7 +199,7 @@ class TabManager(
                 if (prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                 else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
             )
-            .userAgentOverride(BotovaApp.resolveUserAgent(prefs.desktopMode))
+            .userAgentOverride(UserAgentPolicy.resolveUserAgent(prefs.desktopMode))
             .viewportMode(
                 if (prefs.desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
                 else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
@@ -223,7 +223,7 @@ class TabManager(
         session.settings.userAgentMode =
             if (prefs.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
             else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-        session.settings.userAgentOverride = BotovaApp.resolveUserAgent(prefs.desktopMode)
+        session.settings.userAgentOverride = UserAgentPolicy.resolveUserAgent(prefs.desktopMode)
         session.settings.viewportMode =
             if (prefs.desktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
             else GeckoSessionSettings.VIEWPORT_MODE_MOBILE

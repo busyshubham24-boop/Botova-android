@@ -17,7 +17,7 @@ Botova Browser is an open-source, privacy-focused, and customizable Android web 
 
 Most independent Android browsers are lightweight wrappers around Android System WebView, which restricts them to Chromium's WebView engine and Google's update cycle. Mainstream browsers ship full engines, but often bundle telemetry, cloud sign-in prompts, or rigid interfaces.
 
-Botova takes a different path. It embeds **Mozilla GeckoView 162** directly in a clean Kotlin shell backed by a compiled Rust/C native core and 22 automated JUnit test suites (115 tests). Every feature—from ad blocking and tracking-parameter stripping to on-device DevTools and credential encryption—runs locally on your phone with zero Google Play Services, zero Firebase, and zero analytics SDKs.
+Botova takes a different path. It embeds **Mozilla GeckoView 162** directly in a clean Kotlin shell backed by a compiled Rust/C native core and 24 automated JUnit test suites (125 tests). Every feature—from ad blocking and tracking-parameter stripping to on-device DevTools and credential encryption—runs locally on your phone with zero Google Play Services, zero Firebase, and zero analytics SDKs.
 
 ## What's New in Botova 3.1
 
@@ -35,6 +35,11 @@ Botova ships a built-in ad and tracker shield (`botova_shield`) backed by `libbo
 
 When you use "Sign in with Google" on a third-party website, **Per-Site Google Auth Isolation** lets the OAuth redirect complete on that destination site and then automatically clears `accounts.google.com` and `google.com` session cookies. You remain logged into the site you chose without allowing cross-site Google SSO tracking. Global cleartext HTTP is disabled via `network_security_config.xml` (except `localhost` and `127.0.0.1`), `android:allowBackup` is disabled, and Private tabs enforce `FLAG_SECURE`.
 
+### Fingerprint Protection
+Botova turns on GeckoView Fingerprinting Protection by default for normal and Private tabs (**Settings → Privacy → Fingerprint protection**) with a hardened target set: canvas noise, font visibility, touch points, hardware concurrency, screen rounding, and hardened math. Botova also pins one standard Firefox 162 user agent, keeps the page locale equal to `Accept-Language`, and keeps the local time zone.
+
+Known limits in GeckoView 162 release: WebGL vendor/renderer strings, audio, and speech voices are not hidden. Desktop mode changes the user agent and layout only; sites can still detect the phone. See [Fingerprint Protection Scope](SECURITY.md#fingerprint-protection-scope).
+
 ### Clean Interface and Live JSON UI Packs
 Botova opens to a calm New Tab Page with a slide-out **Library Side Tab** (`HomeSideTabController`) for Bookmarks, History, and one-tap Quick Clear, while keeping the tab counter and `+ New tab` pinned while typing in the address bar. Settings use a clean 12-row drill-down structure, and the browser menu supports drag-to-reorder items and instant top or bottom toolbar switching.
 
@@ -51,6 +56,29 @@ Botova includes a lazy-mounted web inspector directly on Android—no desktop br
 ### Local Encrypted Password Vault
 Saved logins never leave your device. Botova encrypts credentials locally using Android Keystore `AES-256-GCM`, with an optional `PBKDF2-HMAC-SHA256` (210,000 iterations) Master Key and local CSV password import.
 
+## Verify Fingerprint Protection
+
+You can check these protections on your phone with public test sites: [EFF Cover Your Tracks](https://coveryourtracks.eff.org/) and [BrowserLeaks](https://browserleaks.com/). Botova sends no test data; the test pages run locally in the browser.
+
+To compare results:
+
+1. Open a test page and write down the values.
+2. Open the same page in a Private tab, then restart the browser and open it again.
+3. Compare the values with **Settings → Privacy → Fingerprint protection** on and off. Reload the page after you change the switch.
+
+| Signal | Where to check | What Botova enforces |
+| :--- | :--- | :--- |
+| Canvas | BrowserLeaks Canvas, EFF Cover Your Tracks | Canvas reads get small noise. The value stays the same on one site in one session, and changes on another site or in a new session. |
+| Fonts | BrowserLeaks Fonts, EFF Cover Your Tracks | Pages see only standard system fonts and language-pack fonts. |
+| Screen, touch, CPU | BrowserLeaks JavaScript, EFF Cover Your Tracks | Screen sizes are rounded, touch points collapse to 5, and CPU core counts are tiered. |
+| Math and timers | EFF Cover Your Tracks | Math functions use a fixed library (fdlibm), and timers have coarse resolution. |
+| User agent | BrowserLeaks JavaScript | HTTP and JavaScript report the same pinned Firefox 162 user agent. Desktop user agent changes only the user agent and the viewport. |
+| Locale | BrowserLeaks JavaScript | `navigator.language`, `navigator.languages`, and `Accept-Language` agree with the device locale, with `en-US` added when no English locale is set. |
+| Time zone | BrowserLeaks JavaScript | Reports the real device time zone, so it matches the system clock. |
+| WebGL vendor and renderer | BrowserLeaks WebGL | Not hidden. The strings can show the phone GPU. |
+| Audio | BrowserLeaks Audio | Not hidden. |
+| Speech voices | DevTools console: `speechSynthesis.getVoices()` | Not hidden. |
+
 ## Technical Specifications
 
 | Component | Details |
@@ -59,7 +87,7 @@ Saved logins never leave your device. Botova encrypts credentials locally using 
 | **Rendering Engine** | Mozilla GeckoView `162` (`arm64-v8a`) |
 | **Application & Native Core** | Kotlin + Rust/C JNI (`libbotova_core.so`) |
 | **Android Support** | Android 8.0 to Android 16 (`minSdk 26`, `targetSdk 36`, `compileSdk 37.2`) |
-| **Release Hardening** | R8 code shrinking and resource shrinking enabled; 22 JUnit test suites (115 tests) |
+| **Release Hardening** | R8 code shrinking and resource shrinking enabled; 24 JUnit test suites (125 tests) |
 | **Package ID** | `com.botova.browser` |
 
 ## Install and Verify

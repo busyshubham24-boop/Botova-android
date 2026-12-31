@@ -108,6 +108,7 @@ class ControlCenterDialog(
             SettingMeta("privacy.google_sso", "Hide sign-in popups", "Privacy"),
             SettingMeta("privacy.clean_links", "Clean shared links", "Privacy"),
             SettingMeta("privacy.https_only", "Always use HTTPS", "Privacy"),
+            SettingMeta("privacy.fingerprinting", "Fingerprint protection", "Privacy"),
             SettingMeta("privacy.nsfw", "Block adult content", "Privacy"),
             SettingMeta("privacy.new_tab_restart", "Start with a new tab", "Privacy"),
             SettingMeta("privacy.sleep_tabs", "Sleep unused tabs", "Privacy"),
@@ -894,6 +895,13 @@ class ControlCenterDialog(
                 app.applyRuntimePrivacySettings()
                 onThemeOrLayoutChanged()
                 SlideNotice.show(context, if (it) "HTTPS-only enabled" else "HTTPS-only disabled", "lock")
+            }, refresh
+        )
+        addRemovableGroupRow(shieldGroup, "privacy.fingerprinting",
+            UiKit.toggleRow(context, "Fingerprint protection", "Randomizes canvas data and limits browser and device details that websites can read. May break a few sites.", app.prefs.fingerprintProtection, accent, grouped = true) {
+                app.prefs.fingerprintProtection = it
+                app.applyRuntimePrivacySettings()
+                SlideNotice.show(context, if (it) "Fingerprint protection on" else "Fingerprint protection off", "shield")
             }, refresh
         )
         addRemovableGroupRow(shieldGroup, "privacy.nsfw",
@@ -3459,6 +3467,9 @@ class ControlCenterDialog(
             }
             "privacy.https", "privacy.https_only" -> UiKit.toggleRow(context, "Always use HTTPS", "", app.prefs.httpsOnly, accent, grouped = true) {
                 app.prefs.httpsOnly = it; app.applyRuntimePrivacySettings(); onThemeOrLayoutChanged(); refresh()
+            }
+            "privacy.fingerprinting", "privacy.fingerprint" -> UiKit.toggleRow(context, "Fingerprint protection", "", app.prefs.fingerprintProtection, accent, grouped = true) {
+                app.prefs.fingerprintProtection = it; app.applyRuntimePrivacySettings(); refresh()
             }
             "privacy.google_auth_isolation" -> UiKit.toggleRow(context, "Keep Google sign-in per site", "", app.prefs.isolateGoogleAuthToSite, accent, grouped = true) {
                 app.prefs.isolateGoogleAuthToSite = it; refresh()
