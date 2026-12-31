@@ -575,8 +575,11 @@ object GitHubUpdateManager {
             return
         }
 
+        // Preserve the candidate across process death while a user-selected installation is pending.
+        PrefsManager(activity.applicationContext).pendingUpdateReleaseJson = "pending"
         ioExecutor.execute {
             if (!isReleaseStillApproved(activity.applicationContext, release)) {
+                PrefsManager(activity.applicationContext).pendingUpdateReleaseJson = null
                 mainHandler.post { onError("Release was revoked or is no longer approved") }
                 return@execute
             }
