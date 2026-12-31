@@ -1657,7 +1657,7 @@ class MainActivity : Activity() {
         addressPill.visibility = View.VISIBLE
         if (focusPlan.addressBarExpanded) {
             tabCountBtn.visibility = View.VISIBLE
-            menuBtn.visibility = View.GONE
+            menuBtn.visibility = View.VISIBLE
             allOptionalViews.forEach { it.visibility = View.GONE }
             focusPlan.primaryButtons.forEach { btn ->
                 if (btn in structuralPlan.primaryButtons) {
