@@ -90,8 +90,8 @@ object AnimKit {
     private fun attachMotionBlur(view: View, animator: Animator): Boolean {
         if (animator is ObjectAnimator) {
             val property = animator.propertyName
-            if (property == View.TRANSLATION_X || property == View.TRANSLATION_Y ||
-                property == View.SCALE_X || property == View.SCALE_Y) {
+            if (property == "translationX" || property == "translationY" ||
+                property == "scaleX" || property == "scaleY") {
                 animator.addUpdateListener { updateMotionBlur(view) }
                 return true
             }
