@@ -480,10 +480,27 @@ class HomeScreenManager(
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(file.absolutePath, bounds)
                         val dm = context.resources.displayMetrics
-                        val reqW = dm.widthPixels.coerceAtLeast(720)
-                        val reqH = dm.heightPixels.coerceAtLeast(1280)
+                        val reqW = dm.widthPixels.coerceAtLeast(1)
+                        val reqH = dm.heightPixels.coerceAtLeast(1)
+                        // Decode close to the actual cover size. A fixed 2x width AND
+                        // height budget can retain ~4x the pixels needed for the screen.
+                        val screenAspect = reqW.toFloat() / reqH.toFloat()
+                        val imageAspect = bounds.outWidth.toFloat() / bounds.outHeight.toFloat()
+                        val coverW: Float
+                        val coverH: Float
+                        if (imageAspect > screenAspect) {
+                            coverH = reqH.toFloat()
+                            coverW = coverH * imageAspect
+                        } else {
+                            coverW = reqW.toFloat()
+                            coverH = coverW / imageAspect
+                        }
+                        val decodeW = coverW * 1.20f
+                        val decodeH = coverH * 1.20f
                         var sample = 1
-                        while ((bounds.outWidth / sample) > reqW * 2 || (bounds.outHeight / sample) > reqH * 2) {
+                        while ((bounds.outWidth / sample) > decodeW ||
+                            (bounds.outHeight / sample) > decodeH
+                        ) {
                             sample *= 2
                         }
                         BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
