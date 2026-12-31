@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ContentValues
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -257,6 +259,53 @@ class BrowserDownloadManager(
         }
     }
 
+    fun startFromMediaUrl(url: String, mimeType: String, copyToClipboard: Boolean = false, onOpenDownloadsUi: () -> Unit) {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            SlideNotice.show(context, "This media URL cannot be downloaded", "close", UiKit.COLOR_WARN)
+            return
+        }
+        val fileName = DownloadFilenameSanitizer.sanitize(URLUtil.guessFileName(url, null, mimeType))
+        try {
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(fileName)
+                setDescription("Downloading with Botova")
+                setMimeType(mimeType)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val id = manager.enqueue(request)
+            app.prefs.recordDownload(fileName, url, id)
+            mainHandler.post { SlideNotice.show(context, "Downloading $fileName", "download", onClick = onOpenDownloadsUi) }
+            if (copyToClipboard) {
+                executor.execute {
+                    val query = DownloadManager.Query().setFilterById(id)
+                    var status = DownloadManager.STATUS_PENDING
+                    var attempts = 0
+                    while (attempts++ < 300 && status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) {
+                        try {
+                            manager.query(query)?.use { cursor ->
+                                if (cursor.moveToFirst()) status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                            }
+                        } catch (_: Exception) { break }
+                        if (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) Thread.sleep(400L)
+                    }
+                    if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                        val uri = manager.getUriForDownloadedFile(id)
+                        if (uri != null) mainHandler.post {
+                            try {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, fileName, uri))
+                                SlideNotice.show(context, "Image copied to clipboard", "copy")
+                            } catch (_: Exception) { SlideNotice.show(context, "Could not copy image", "close", UiKit.COLOR_WARN) }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            SlideNotice.show(context, "Download failed: ${e.message ?: "error"}", "close", UiKit.COLOR_DANGER)
+        }
+    }
     private fun enqueueSystemDownloadManager(
         url: String,
         fileName: String,
