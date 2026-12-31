@@ -1460,7 +1460,7 @@ class MainActivity : Activity() {
         UiKit.setA11yLabel(newTabBtn, "New tab")
         UiKit.setA11yLabel(menuBtn, "Browser menu")
         outer.addView(bar)
-        outer.addView(extensionUi.actionStrip)
+        bar.addView(extensionUi.indicatorButton)
         outer.addView(secondaryActionBar)
         return outer
     }
@@ -1535,7 +1535,7 @@ class MainActivity : Activity() {
                 secondaryActionBar.addView(v)
             }
         }
-        extensionUi.actionStrip.visibility = if (barSchema.showExtensions) extensionUi.actionStrip.visibility else View.GONE
+        extensionUi.indicatorButton.visibility = if (barSchema.showExtensions) extensionUi.indicatorButton.visibility else View.GONE
 
         // Toggle visibility only on focus transitions so addressPill keeps focus & IME without crashing.
         addressPill.visibility = View.VISIBLE
