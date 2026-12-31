@@ -581,7 +581,9 @@ class TabSwitcherDialog(
                 val placeholderSub = when {
                     tab.pendingNavigationUrl != null || tab.pageStatus == TabPageStatus.WAITING_FOR_NETWORK.storageValue -> "Waiting for internet · page saved"
                     tab.isCrashed -> "Crashed · Tap to reload"
-                    tab.isHibernated || tab.session == null -> "Sleeping · preview saved"
+                    tab.isHibernated || tab.session == null ->
+                        if (tab.hasRecordedPage && (thumb != null || tab.previewFileName != null)) "Sleeping · preview saved"
+                        else "Sleeping"
                     tab.isLoading -> "Loading"
                     else -> "Page recorded"
                 }
