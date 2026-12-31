@@ -3073,6 +3073,7 @@ class MainActivity : Activity() {
                 if (url.isNotBlank() && url != "about:blank") {
                     tab.isHomePage = false
                     tab.isLoading = true
+                    tab.savedSessionState = null
                     tab.pageStatus = TabPageStatus.LOADING.storageValue
                     tab.pendingNavigationUrl = null
                 }
@@ -3348,6 +3349,7 @@ class MainActivity : Activity() {
         tab.url = ""
         tab.title = if (tab.isPrivate) "Private tab" else "New tab"
         tab.pendingNavigationUrl = null
+        tab.savedSessionState = null
         tab.pageStatus = TabPageStatus.IDLE.storageValue
         tab.hasRecordedPage = false
         tab.previewUrl = ""
@@ -3504,6 +3506,7 @@ class MainActivity : Activity() {
         }
 
         tab.pendingNavigationUrl = null
+        tab.savedSessionState = null
         tab.isLoading = true
         tab.pageStatus = if (blockedByNsfw) TabPageStatus.LOADED.storageValue
             else TabPageStatus.LOADING.storageValue
