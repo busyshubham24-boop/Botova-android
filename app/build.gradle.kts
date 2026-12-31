@@ -28,8 +28,8 @@ android {
         applicationId = "com.botova.browser"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "3.1"
+        versionCode = 7
+        versionName = "4.0"
         buildConfigField("String", "GECKOVIEW_VERSION", "\"162.0.20261204170453\"")
 
         ndk {
