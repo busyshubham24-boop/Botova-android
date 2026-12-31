@@ -642,7 +642,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun launchVisualSearch(initialQuery: String = "") {
+    private fun launchVisualSearch(initialQuery: String = "", clipboardImageUri: Uri? = null) {
         VisualSearchDialog(
             context = this,
             app = app,
@@ -650,15 +650,20 @@ class MainActivity : Activity() {
             initialQuery = initialQuery,
             onPickFromGallery = { onReady ->
                 pendingVisualCallback = onReady
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "image/*"
-                }
-                try {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, REQ_VISUAL_GALLERY)
-                } catch (_: Exception) {
-                    SlideNotice.show(this, "Could not open gallery", "lens", UiKit.COLOR_DANGER)
+                if (clipboardImageUri != null) {
+                    prepareSanitizedVisualImageFromUri(clipboardImageUri)
+                } else {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                    }
+                    try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_VISUAL_GALLERY)
+                    } catch (_: Exception) {
+                        pendingVisualCallback = null
+                        SlideNotice.show(this, "Could not open gallery", "lens", UiKit.COLOR_DANGER)
+                    }
                 }
             },
             onCaptureFromCamera = { onReady ->
@@ -1439,7 +1444,7 @@ class MainActivity : Activity() {
                     val uri = item.uri
                     if (uri != null) {
                         handled = true
-                        launchVisualSearch(urlInput.text?.toString().orEmpty())
+                        launchVisualSearch(urlInput.text?.toString().orEmpty(), uri)
                         // The image is handed to Visual Search through its normal document
                         // picker path; don't silently consume unsupported clipboard items.
                         break
