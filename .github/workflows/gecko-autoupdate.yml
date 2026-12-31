@@ -49,6 +49,9 @@ jobs:
   candidate:
     outputs:
       base_sha: ${{ steps.base.outputs.sha }}
+      target_version: ${{ steps.version.outputs.target }}
+      current_version: ${{ steps.version.outputs.current }}
+      security_snapshot_hash: ${{ steps.security.outputs.snapshot_hash }}
     name: Discover and test candidate only (no publishing)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -126,12 +129,14 @@ jobs:
           PY
 
       - name: Capture Mozilla security advisories for human review
+        id: security
         if: steps.version.outputs.needed == 'true'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p security-review
           python3 - <<'PY'
+          import hashlib
           from datetime import datetime, timezone
           from html.parser import HTMLParser
           from pathlib import Path
@@ -186,6 +191,12 @@ jobs:
                   text[:100000],
                   "",
               ])
+          digest = hashlib.sha256()
+          for filename in sorted(sources):
+              digest.update(filename.encode("utf-8"))
+              digest.update(Path("security-review", filename).read_bytes())
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"snapshot_hash={digest.hexdigest()}\\n")
           Path("security-review/REPORT.md").write_text("\n".join(report), encoding="utf-8")
           PY
 
@@ -269,6 +280,42 @@ jobs:
             exit 1
           fi
 
+      - name: Recheck Mozilla security evidence after approval
+        env:
+          EXPECTED_SNAPSHOT_HASH: ${{ needs.candidate.outputs.security_snapshot_hash }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, os
+          from urllib.parse import urlparse
+          from urllib.request import Request, urlopen
+          sources = {
+              "mozilla-advisories.html": "https://www.mozilla.org/en-US/security/advisories/",
+              "firefox-known-vulnerabilities.html": "https://www.mozilla.org/en-US/security/known-vulnerabilities/firefox/",
+          }
+          digest = hashlib.sha256()
+          for filename in sorted(sources):
+              url = sources[filename]
+              parsed = urlparse(url)
+              if parsed.scheme != "https" or parsed.hostname != "www.mozilla.org":
+                  raise SystemExit(f"Untrusted source: {url}")
+              request = Request(url, headers={"User-Agent": "Botova-Gecko-Security-Recheck/1.0", "Cache-Control": "no-cache"})
+              with urlopen(request, timeout=30) as response:
+                  final = urlparse(response.geturl())
+                  if final.scheme != "https" or final.hostname != "www.mozilla.org":
+                      raise SystemExit(f"Untrusted redirect: {response.geturl()}")
+                  payload = response.read(2_000_001)
+              if len(payload) > 2_000_000 or b"<html" not in payload[:8192].lower():
+                  raise SystemExit(f"Invalid or oversized security source: {url}")
+              digest.update(filename.encode("utf-8"))
+              digest.update(payload)
+          actual = digest.hexdigest()
+          expected = os.environ.get("EXPECTED_SNAPSHOT_HASH", "")
+          if not expected or actual != expected:
+              raise SystemExit("Mozilla security evidence changed after candidate review; promotion blocked")
+          PY
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -283,7 +330,7 @@ jobs:
       - name: Resolve target and require explicit rollback approval
         id: version
         env:
-          GECKO_INPUT: ${{ inputs.gecko_version }}
+          GECKO_INPUT: ${{ needs.candidate.outputs.target_version }}
           ENGINE_ROLLBACK: ${{ inputs.engine_rollback }}
         shell: bash
         run: |
