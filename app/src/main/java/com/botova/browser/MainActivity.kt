@@ -1157,9 +1157,12 @@ class MainActivity : Activity() {
         // ControlCenterDialog & DevToolsSheet are created lazily on first open for instant cold start.
 
         activityRoot.addView(rootLayout)
-        (activityRoot as? GestureChromeLayout)?.bringIndicatorToFront()
         activityRoot.addView(overlayHost)
         setContentView(activityRoot)
+        (activityRoot as? GestureChromeLayout)?.apply {
+            setRefreshAnchor(viewportContainer)
+            bringIndicatorToFront()
+        }
         homeManager.refresh(forceRebuild = true)
         applyToolbarStyle()
     }
