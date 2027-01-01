@@ -145,14 +145,14 @@ jobs:
           next_name = ".".join(str(part) for part in version_parts)
 
           gradle_text, code_changed = re.subn(
-              r"(^[ \\t]*versionCode = )[0-9]+$",
+              r"(^[ \t]*versionCode = )[0-9]+$",
               lambda match: match.group(1) + str(next_code),
               gradle_text,
               count=1,
               flags=re.MULTILINE,
           )
           gradle_text, name_changed = re.subn(
-              r'(^[ \\t]*versionName = ")[0-9]+(?:\\.[0-9]+)*("$)',
+              r'(^[ \t]*versionName = ")[0-9]+(?:\.[0-9]+)*("$)',
               lambda match: match.group(1) + next_name + match.group(2),
               gradle_text,
               count=1,
