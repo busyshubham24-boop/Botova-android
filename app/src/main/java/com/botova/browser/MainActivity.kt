@@ -1001,24 +1001,28 @@ class MainActivity : Activity() {
         activityRoot = GestureChromeLayout(
             this,
             onSwipe = { dir -> handleLayoutGesture(dir) },
+            canStartPullToRefresh = {
+                val tab = app.tabManager.getActiveTab()
+                tab != null && !tab.isHome && !isVideoFullscreen &&
+                    _geckoView?.visibility == View.VISIBLE && lastScrollY <= 0
+            },
             onPullToRefresh = {
                 val tab = app.tabManager.getActiveTab()
-                if (tab != null && !tab.isHome && lastScrollY <= 0) {
-                    if (tab.isLoading) {
-                        tab.session?.stop()
-                    } else {
-                        requestTabReload(tab)
-                        // Offline/pending reloads don't receive a Gecko page-stop callback.
-                        (activityRoot as? GestureChromeLayout)?.post {
-                            if (!tab.isLoading) {
-                                (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
-                            }
+                if (tab != null && !tab.isHome && !isVideoFullscreen && lastScrollY <= 0) {
+                    // A pull is a reload, never a stop command. Chrome restarts the
+                    // current navigation when the user deliberately pulls to refresh.
+                    requestTabReload(tab)
+                    // Offline/pending reloads do not receive a Gecko page-stop callback.
+                    (activityRoot as? GestureChromeLayout)?.post {
+                        if (!tab.isLoading) {
+                            (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
                         }
                     }
                     true
                 } else false
             }
         ).apply {
+            setIndicatorColor(app.prefs.accent.hex)
             setBackgroundColor(UiKit.BG_BAR)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
