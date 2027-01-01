@@ -149,8 +149,14 @@ class TabManager(
     }
 
     private fun clearPersistedTabs() {
-        persistGeneration.incrementAndGet()
-        prefs.clearSavedSessionTabs()
+        val generation = persistGeneration.incrementAndGet()
+        // Keep clear/write ordering on the same worker so an older in-flight snapshot
+        // can never recreate saved tabs after the user has cleared them.
+        persistExecutor.execute {
+            if (generation == persistGeneration.get()) {
+                prefs.clearSavedSessionTabs()
+            }
+        }
     }
 
     fun restoreSavedTabs(
