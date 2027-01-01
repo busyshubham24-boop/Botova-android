@@ -126,6 +126,9 @@ class BotovaApp : Application() {
         applyFingerprintProtection(runtimeSettings)
 
         val created = GeckoRuntime.create(this, runtimeSettings)
+        // GeckoView 150+ no longer eagerly starts a child process at runtime creation.
+        // Warm it now, after the first frame / idle callback, so the first navigation does not pay that startup cost.
+        created.warmUp()
         created.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
             override fun onInstallPromptRequest(
                 extension: WebExtension,
