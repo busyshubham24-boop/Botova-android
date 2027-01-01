@@ -1800,6 +1800,11 @@ class PrefsManager(private val appContext: Context) {
             disabledBuiltInIds = disabledSearchProviderIds
         )
 
+    /** Default engine used by the Visual Search sheet. Defaults to Google. */
+    var imageSearchEngine: ImageSearchEngine
+        get() = ImageSearchEngine.fromId(prefs.getString("image_search_engine", ImageSearchEngine.DEFAULT_ID))
+        set(v) = prefs.edit().putString("image_search_engine", v.id).apply()
+
     fun enabledSearchProviders(): List<SearchProvider> = SearchProviderRegistry.allProviders(
         customProviders = customSearchProviders,
         disabledBuiltInIds = disabledSearchProviderIds,

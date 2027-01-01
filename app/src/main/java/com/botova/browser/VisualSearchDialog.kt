@@ -34,12 +34,11 @@ import java.io.File
 class VisualSearchDialog(
     private val context: Context,
     private val app: BotovaApp,
-    private val selectedProvider: SearchProvider,
     private val initialQuery: String = "",
     private val autoPickImage: Boolean = false,
     private val onPickFromGallery: (onReady: (File, Bitmap) -> Unit) -> Unit,
     private val onCaptureFromCamera: (onReady: (File, Bitmap) -> Unit) -> Unit,
-    private val onOpenPrivateSearch: (url: String, stagedImageFile: File?, searchQuery: String) -> Unit
+    private val onOpenPrivateSearch: (url: String, uploadEndpoint: String?, stagedImageFile: File?, searchQuery: String) -> Unit
 ) {
     private var stagedFile: File? = null
     private var stagedPreview: Bitmap? = null
@@ -226,7 +225,7 @@ class VisualSearchDialog(
                 val target = "https://tineye.com/search?url=${Uri.encode(raw)}"
                 AnimKit.animateSheetExit(root) {
                     dialog.dismiss()
-                    onOpenPrivateSearch(target, null, queryInput.text.toString().trim())
+                    onOpenPrivateSearch(target, null, null, queryInput.text.toString().trim())
                 }
             } else {
                 SlideNotice.show(context, "Enter a valid image URL", "lens", UiKit.COLOR_WARN)
@@ -240,19 +239,8 @@ class VisualSearchDialog(
         // Privacy-First Reverse Image Search Providers
         body.addView(UiKit.sectionHeader(context, "Private Visual Engines"))
         val providersGroup = UiKit.groupCard(context)
-
-        data class VisualEngine(val name: String, val desc: String, val badge: String, val url: String)
-        val selectedVisualEngine = when (selectedProvider.id.lowercase()) {
-            "google" -> VisualEngine(selectedProvider.displayName, "Use your selected search engine", "Selected", "https://lens.google.com/upload")
-            "bing" -> VisualEngine(selectedProvider.displayName, "Use your selected search engine", "Selected", "https://www.bing.com/visualsearch")
-            else -> VisualEngine("TinEye", "Reverse-image upload fallback for ${selectedProvider.displayName}", "Fallback", "https://tineye.com/")
-        }
-        val engines = listOf(selectedVisualEngine) + listOf(
-            VisualEngine("TinEye", "Reverse image matching", "Alternative", "https://tineye.com/"),
-            VisualEngine("Bing Visual Search", "Object, landmark & product lookup", "Alternative", "https://www.bing.com/visualsearch"),
-            VisualEngine("Yandex Visual", "Visual matching", "Alternative", "https://yandex.com/images/"),
-            VisualEngine("Google Lens Web", "Visual & text recognition", "Alternative", "https://lens.google.com/upload")
-        ).filterNot { it.url == selectedVisualEngine.url }
+        val defaultEngine = app.prefs.imageSearchEngine
+        val engines = listOf(defaultEngine) + ImageSearchEngine.values().filterNot { it.id == defaultEngine.id }
 
         engines.forEachIndexed { idx, eng ->
             if (idx > 0) providersGroup.addView(UiKit.divider(context, 12))
@@ -265,7 +253,7 @@ class VisualSearchDialog(
                         val file = stagedFile
                         AnimKit.animateSheetExit(root) {
                             dialog.dismiss()
-                            onOpenPrivateSearch(eng.url, file, queryInput.text.toString().trim())
+                            onOpenPrivateSearch(eng.pageUrl, eng.uploadEndpoint, file, queryInput.text.toString().trim())
                         }
                     }
                 }
@@ -276,14 +264,14 @@ class VisualSearchDialog(
                     marginEnd = UiKit.dp(context, 8)
                 }
             }
-            col.addView(UiKit.label(context, eng.name, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
-            col.addView(UiKit.label(context, eng.desc, 11f, UiKit.TEXT_SECONDARY).apply {
+            col.addView(UiKit.label(context, eng.displayName, 13.5f, UiKit.TEXT_PRIMARY, bold = true))
+            col.addView(UiKit.label(context, eng.description, 11f, UiKit.TEXT_SECONDARY).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
             val pill = UiKit.label(
                 context,
-                eng.badge,
+                if (idx == 0) "Default" else "Alternative",
                 10f,
                 if (idx == 0) UiKit.COLOR_SUCCESS else accent,
                 bold = true

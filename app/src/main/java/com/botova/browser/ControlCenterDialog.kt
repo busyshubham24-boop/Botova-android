@@ -2469,6 +2469,30 @@ class ControlCenterDialog(
             engWrap.addView(capCard)
             engWrap.addView(UiKit.spacer(context, 8))
 
+            // Default engine for the Visual Search sheet (image search)
+            val activeImageEngine = app.prefs.imageSearchEngine
+            val imgScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+            val imgRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            ImageSearchEngine.values().forEach { engine ->
+                val sel = activeImageEngine == engine
+                imgRow.addView(UiKit.pillButton(
+                    context, engine.displayName,
+                    if (sel) soft else UiKit.BG_CARD,
+                    if (sel) accent else UiKit.TEXT_SECONDARY,
+                    if (sel) accent else UiKit.BORDER_LIGHT
+                ) {
+                    app.prefs.imageSearchEngine = engine
+                    refresh()
+                    SlideNotice.show(context, "Image search engine: ${engine.displayName}", "lens")
+                })
+                imgRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 6), 1) })
+            }
+            imgScroll.addView(imgRow)
+            engWrap.addView(UiKit.label(context, "Image search engine", 12f, UiKit.TEXT_SECONDARY, bold = true))
+            engWrap.addView(UiKit.spacer(context, 4))
+            engWrap.addView(imgScroll)
+            engWrap.addView(UiKit.spacer(context, 8))
+
             // Opt-in remote search suggestions toggle
             val suggestSubtitle = if (activeProvider.supportsSuggestions) {
                 "Sends partial queries to ${activeProvider.displayName} while typing. Off in Private tabs."

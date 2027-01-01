@@ -675,7 +675,6 @@ class MainActivity : Activity() {
         VisualSearchDialog(
             context = this,
             app = app,
-            selectedProvider = app.prefs.activeSearchProvider,
             initialQuery = initialQuery,
             autoPickImage = clipboardImageUri != null,
             onPickFromGallery = { onReady ->
@@ -706,25 +705,59 @@ class MainActivity : Activity() {
                     SlideNotice.show(this, "Camera is unavailable", "lens", UiKit.COLOR_WARN)
                 }
             },
-            onOpenPrivateSearch = { url, stagedFile, searchQuery ->
+            onOpenPrivateSearch = { url, uploadEndpoint, stagedFile, searchQuery ->
                 captureActiveThumbnail()
-                val visualTab = app.tabManager.createTab(
-                    url = url,
-                    isPrivate = true,
-                    select = true,
-                    delegateBinder = ::bindSessionDelegates
-                )
-                visualTab.stagedVisualUploadFile = stagedFile
-                visualTab.stagedVisualUploadHost = if (stagedFile != null) Uri.parse(url).host?.lowercase() else null
-                visualTab.stagedVisualSearchQuery = searchQuery
-                attachActiveTab(forceResume = true, animateKind = "create")
-                if (stagedFile != null) {
-                    SlideNotice.show(this, "Private visual search ready — tap upload to use stripped photo", "lens")
+                if (stagedFile != null && uploadEndpoint != null) {
+                    uploadVisualImageAndOpenResults(url, uploadEndpoint, stagedFile, searchQuery)
                 } else {
-                    SlideNotice.show(this, "Opened visual search in private tab", "lens")
+                    openVisualSearchTab(url, stagedFile, searchQuery)
                 }
             }
         ).show()
+    }
+
+    private fun openVisualSearchTab(url: String, stagedFile: File?, searchQuery: String) {
+        val visualTab = app.tabManager.createTab(
+            url = url,
+            isPrivate = true,
+            select = true,
+            delegateBinder = ::bindSessionDelegates
+        )
+        visualTab.stagedVisualUploadFile = stagedFile
+        visualTab.stagedVisualUploadHost = if (stagedFile != null) Uri.parse(url).host?.lowercase() else null
+        visualTab.stagedVisualSearchQuery = searchQuery
+        attachActiveTab(forceResume = true, animateKind = "create")
+        if (stagedFile != null) {
+            SlideNotice.show(this, "Private visual search ready — tap upload to use stripped photo", "lens")
+        } else {
+            SlideNotice.show(this, "Opened visual search in private tab", "lens")
+        }
+    }
+
+    /** Uploads the sanitized image directly so the image search runs without an extra upload tap. */
+    private fun uploadVisualImageAndOpenResults(
+        pageUrl: String,
+        endpoint: String,
+        stagedFile: File,
+        searchQuery: String
+    ) {
+        SlideNotice.show(this, "Searching image…", "lens")
+        Thread {
+            val resultUrl = ImageSearchPolicy.uploadForResults(
+                endpoint = endpoint,
+                imageFile = stagedFile,
+                userAgent = UserAgentPolicy.STANDARD_MOBILE_UA
+            )
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (resultUrl != null) {
+                    stagedFile.delete()
+                    openVisualSearchTab(resultUrl, null, searchQuery)
+                } else {
+                    openVisualSearchTab(pageUrl, stagedFile, searchQuery)
+                }
+            }
+        }.apply { isDaemon = true; name = "botova-image-search" }.start()
     }
 
     private fun prepareSanitizedVisualImageFromUri(uri: Uri) {
