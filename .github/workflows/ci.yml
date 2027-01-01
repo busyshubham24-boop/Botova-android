@@ -177,11 +177,11 @@ jobs:
           fi
           # Compatibility bridge for older shipped updaters. The current updater ignores
           # these fields; previous versions require them to accept the new Botova APK.
-          ENGINE_VERSION=$(sed -nE 's/^val geckoViewVersion = "([^"]+)".*/\\1/p' app/build.gradle.kts | head -n 1)
+          ENGINE_VERSION=$(sed -nE 's/^val geckoViewVersion = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
           REVIEWED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           if ! grep -q '^BOTOVA_SECURITY_REVIEW:' "$NOTES_FILE"; then
             {
-              printf '\\n%s\\n' 'Legacy updater compatibility metadata:'
+              printf '\n%s\n' 'Legacy updater compatibility metadata:'
               printf '%s\\n' 'BOTOVA_SECURITY_REVIEW: APPROVED'
               printf '%s\\n' 'BOTOVA_ROLLOUT_PERCENT: 100'
               printf '%s\\n' "BOTOVA_REVIEWED_AT: $REVIEWED_AT"
