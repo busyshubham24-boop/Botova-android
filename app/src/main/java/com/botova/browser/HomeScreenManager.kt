@@ -328,6 +328,12 @@ class HomeScreenManager(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4), UiKit.dp(context, 4))
+            setOnTouchListener { _, event ->
+                if (!isEditing && event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    app.speculativeConnect(shortcut.url)
+                }
+                false
+            }
             setOnClickListener {
                 AnimKit.animateTap(this) {
                     if (isEditing) {
