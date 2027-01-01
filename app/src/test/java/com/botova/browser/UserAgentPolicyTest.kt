@@ -40,7 +40,7 @@ class UserAgentPolicyTest {
         assertTrue("Single GeckoView version pin not found in build.gradle.kts", versionMatch != null)
         assertTrue(
             "ARM64 dependency must use the shared GeckoView version pin",
-            Regex("""geckoview-arm64-v8a:\$geckoViewVersion""").containsMatchIn(gradle)
+            Regex("""geckoview-arm64-v8a:[$]geckoViewVersion""").containsMatchIn(gradle)
         )
         val major = versionMatch!!.groupValues[1].substringBefore(".")
         assertTrue(
