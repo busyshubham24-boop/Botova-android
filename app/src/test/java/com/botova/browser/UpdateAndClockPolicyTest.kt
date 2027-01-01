@@ -31,18 +31,18 @@ class UpdateAndClockPolicyTest {
     }
 
     @Test
-    fun updateCheckCadenceUsesLocalCalendarDaysAndCollapsesMissedDays() {
-        val zone = java.time.ZoneId.of("Asia/Kolkata")
-        val now = java.time.Instant.parse("2026-12-31T20:00:00Z").toEpochMilli()
-        val today = UpdateSchedulePolicy.localDayKey(now, zone)
-        val yesterday = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(1).toString()
+    fun updateCheckCadenceUsesElapsedFortyEightHourWindow() {
+        val now = java.time.Instant.parse("2027-01-01T12:00:00Z").toEpochMilli()
+        val interval = UpdateSchedulePolicy.CHECK_INTERVAL_MS
 
-        assertTrue(UpdateSchedulePolicy.isCheckDue(null, now, zone))
-        assertFalse(UpdateSchedulePolicy.isCheckDue(today, now, zone))
-        assertTrue(UpdateSchedulePolicy.isCheckDue(yesterday, now, zone))
-        // A twenty-day outage still produces one due check, not twenty queued replays.
-        assertTrue(UpdateSchedulePolicy.isCheckDue(yesterday, now, zone))
-        assertTrue(UpdateSchedulePolicy.delayUntilNextLocalMidnightMs(now, zone) in 1L..24L * 60L * 60L * 1000L)
+        assertTrue(UpdateSchedulePolicy.isCheckDue(0L, now))
+        assertFalse(UpdateSchedulePolicy.isCheckDue(now, now))
+        assertFalse(UpdateSchedulePolicy.isCheckDue(now - interval + 1L, now))
+        assertTrue(UpdateSchedulePolicy.isCheckDue(now - interval, now))
+        // A long outage triggers one check rather than replaying every missed interval.
+        assertTrue(UpdateSchedulePolicy.isCheckDue(now - 20L * interval, now))
+        // A wall-clock rollback must not suppress checks indefinitely.
+        assertTrue(UpdateSchedulePolicy.isCheckDue(now + 60L * 60L * 1000L, now))
     }
 
     @Test
@@ -61,10 +61,8 @@ class UpdateAndClockPolicyTest {
             htmlUrl = UpdateVersionPolicy.RELEASES_PAGE_URL,
             apkAsset = trustedAsset,
             publishedAtMs = 1_000L,
-            approvalMetadata = ReleaseApprovalMetadata(true, 10, 1_000L, "162.0.test")
         )
         assertFalse(UpdateVersionPolicy.shouldAutoInstall(autoInstallEnabled = false, release = release))
-        assertFalse(UpdateVersionPolicy.shouldAutoInstall(autoInstallEnabled = true, release = release.copy(approvalMetadata = null)))
         assertTrue(UpdateVersionPolicy.shouldAutoInstall(autoInstallEnabled = true, release = release))
         assertFalse(
             UpdateVersionPolicy.shouldAutoInstall(
