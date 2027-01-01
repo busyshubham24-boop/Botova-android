@@ -203,9 +203,10 @@ object AnimKit {
                     .setDuration(220L)
                     .setInterpolator(EXPRESSIVE_FAST_SPATIAL)
                     .start()
-                action()
             }
             .start()
+        // Dispatch the operation on touch activation, not after the decorative animation.
+        action()
     }
 
     fun animateShortcutTap(view: View, action: () -> Unit) {
@@ -234,9 +235,9 @@ object AnimKit {
                             .start()
                     }
                     .start()
-                action()
             }
             .start()
+        action()
     }
 
     fun animateBadgePulse(view: View) = animateBadgePop(view)
