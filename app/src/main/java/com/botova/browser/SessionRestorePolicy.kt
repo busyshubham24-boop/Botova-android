@@ -207,8 +207,9 @@ enum class TabPageStatus(val storageValue: String) {
 object LaunchCacheMaintenancePolicy {
     const val CLEANUP_INTERVAL_LAUNCHES = 5
 
-    fun shouldClearCaches(launchCount: Int): Boolean =
-        launchCount > 0 && launchCount % CLEANUP_INTERVAL_LAUNCHES == 0
+    // Browser HTTP cache is part of fast cold-page surfacing. Clear it only on an explicit
+    // user request (for example, the manual memory/cache maintenance action), never by launch count.
+    fun shouldClearCaches(launchCount: Int): Boolean = false
 
     fun safeGeckoClearFlags(): Long =
         org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES
