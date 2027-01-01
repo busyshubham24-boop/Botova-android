@@ -68,6 +68,13 @@ class ColdStartLaunchPolicyTest {
     }
 
     @Test
+    fun automaticLaunchCleanupNeverPurgesReusableBrowserCache() {
+        assertFalse(LaunchCacheMaintenancePolicy.shouldClearCaches(1))
+        assertFalse(LaunchCacheMaintenancePolicy.shouldClearCaches(5))
+        assertFalse(LaunchCacheMaintenancePolicy.shouldClearCaches(10))
+    }
+
+    @Test
     fun recentBackgroundSessionsStayWarmWhileOlderOnesAreEvicted() {
         val retained = BackgroundSessionRetentionPolicy.retainedIds(
             listOf("old" to 10L, "recent" to 40L, "middle" to 20L, "newest" to 50L)
