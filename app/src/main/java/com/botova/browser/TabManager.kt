@@ -25,6 +25,9 @@ data class TabItem(
     var isLoading: Boolean = false,
     var isHibernated: Boolean = false,
     var isColdRestoring: Boolean = false,
+    // Activity recreation must not resurrect the loading indicator after real content painted.
+    // Reset only when Gecko reports a new navigation start.
+    var hasPaintedCurrentNavigation: Boolean = false,
     var isCrashed: Boolean = false,
     var lastCrashTimeMs: Long = 0L,
     var blockedOnTab: Int = 0,
