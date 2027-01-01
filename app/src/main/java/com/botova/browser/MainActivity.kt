@@ -3266,6 +3266,16 @@ class MainActivity : Activity() {
         if (::extensionUi.isInitialized) extensionUi.attachToSession(session)
 
         session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onFirstContentfulPaint(session: GeckoSession) {
+                if (!tab.isColdRestoring) return
+                tab.isColdRestoring = false
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        updateChrome()
+                    }
+                }
+            }
+
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!title.isNullOrBlank()) {
                     tab.title = title
@@ -3473,13 +3483,16 @@ class MainActivity : Activity() {
                     // The about:blank fallback used to cancel an offline load is not a real
                     // successful navigation; keep the previous page record and queued URL.
                     tab.pageStatus = TabPageStatus.WAITING_FOR_NETWORK.storageValue
-                } else if (success) {
+                } else {
+                    tab.isColdRestoring = false
+                }
+                if (success && !waitingForNetwork) {
                     tab.pageStatus = TabPageStatus.LOADED.storageValue
                     tab.hasRecordedPage = true
                     tab.previewUrl = tab.url
                     tab.previewTitle = tab.title
                     tab.pendingNavigationUrl = null
-                } else {
+                } else if (!waitingForNetwork) {
                     tab.pageStatus = TabPageStatus.ERROR.storageValue
                 }
                 app.tabManager.persistTabs()
@@ -3487,6 +3500,7 @@ class MainActivity : Activity() {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
                         if (pullRefreshingTabId == tab.id) pullRefreshingTabId = null
                         (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
+                        updateChrome()
                         progressTrickleAnim?.cancel()
                         AnimKit.animateFadeOut(progressBar, 200L) {
                             progressBar.visibility = View.INVISIBLE
@@ -3721,6 +3735,7 @@ class MainActivity : Activity() {
         }
         tab.session = null
         tab.isHomePage = true
+        tab.isColdRestoring = false
         tab.isLoading = false
         tab.isHibernated = false
         tab.url = ""
@@ -3870,6 +3885,7 @@ class MainActivity : Activity() {
 
         // Record the requested destination before creating or attaching a GeckoSession.
         // Offline navigation therefore creates a visible tab record, not a doomed request.
+        tab.isColdRestoring = false
         tab.isHomePage = false
         tab.url = targetUrl
         tab.savedSessionState = null
@@ -3924,14 +3940,23 @@ class MainActivity : Activity() {
         val tab = app.tabManager.getActiveTab()
         val accent = app.prefs.accent.hex
         val isHome = tab == null || tab.isHome
-        val showRecordedPreview = tab != null && !isHome &&
-            tab.pendingNavigationUrl != null && !tab.isLoading
+        val hasPendingNavigation = tab?.pendingNavigationUrl != null
+        val showRecordedPreview = tab != null && ColdRestorePreviewPolicy.shouldShowRecordedPreview(
+            isHome = isHome,
+            isColdRestoring = tab.isColdRestoring,
+            hasPendingNavigation = hasPendingNavigation,
+            isLoading = tab.isLoading
+        )
+        val showLiveViewBehindPreview = ColdRestorePreviewPolicy.shouldKeepLiveViewVisible(
+            isColdRestoring = tab?.isColdRestoring == true,
+            hasPendingNavigation = hasPendingNavigation
+        )
 
         if ((isHome || showRecordedPreview) && isBarCompressed) {
             expandToolbar(animated = false)
         }
 
-        if (!isHome && !showRecordedPreview && _geckoView != null) {
+        if (!isHome && (!showRecordedPreview || showLiveViewBehindPreview) && _geckoView != null) {
             _geckoView?.visibility = View.VISIBLE
         } else {
             _geckoView?.visibility = View.GONE
@@ -3943,7 +3968,13 @@ class MainActivity : Activity() {
                 AnimKit.animateHomeVisibility(homeOverlay, showHome = true)
             }
             showRecordedPreview -> {
-                try { tab?.session?.setActive(false) } catch (_: Exception) {}
+                // A cold restore must keep Gecko running behind the saved image so it can
+                // produce its first live paint. An offline queued navigation stays inactive.
+                if (showLiveViewBehindPreview) {
+                    try { tab?.session?.setActive(true) } catch (_: Exception) {}
+                } else {
+                    try { tab?.session?.setActive(false) } catch (_: Exception) {}
+                }
                 AnimKit.animateHomeVisibility(homeOverlay, showHome = false)
                 renderRecordedPagePreview(tab!!)
                 recordedPreviewOverlay.visibility = View.VISIBLE
