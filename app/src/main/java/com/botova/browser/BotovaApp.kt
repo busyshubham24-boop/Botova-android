@@ -43,6 +43,8 @@ class BotovaApp : Application() {
         private set
     @Volatile
     private var _geckoRuntime: GeckoRuntime? = null
+    @Volatile
+    private var _geckoWebExecutor: org.mozilla.geckoview.GeckoWebExecutor? = null
     private val runtimeBootScheduled = AtomicBoolean(false)
 
     val geckoRuntime: GeckoRuntime
