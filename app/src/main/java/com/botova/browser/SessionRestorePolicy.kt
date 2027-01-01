@@ -219,6 +219,25 @@ object BackgroundSessionRetentionPolicy {
 }
 
 /**
+ * Rules for surfacing a recorded page while a hibernated tab is being restored.
+ * An online restore keeps GeckoView live behind the preview; an offline queued
+ * destination remains a preview-only state until connectivity returns.
+ */
+object ColdRestorePreviewPolicy {
+    fun shouldShowRecordedPreview(
+        isHome: Boolean,
+        isColdRestoring: Boolean,
+        hasPendingNavigation: Boolean,
+        isLoading: Boolean
+    ): Boolean = !isHome && (isColdRestoring || (hasPendingNavigation && !isLoading))
+
+    fun shouldKeepLiveViewVisible(
+        isColdRestoring: Boolean,
+        hasPendingNavigation: Boolean
+    ): Boolean = isColdRestoring && !hasPendingNavigation
+}
+
+/**
  * Legacy automatic cache-cleanup hook. Automatic HTTP-cache eviction is disabled because
  * preserving reusable responses is important for fast cold-page resurfacing.
  */
