@@ -34,6 +34,12 @@ object UpdateScheduler {
     fun ensureScheduled(context: Context) {
         val appContext = context.applicationContext
         val manager = WorkManager.getInstance(appContext)
+
+        // Remove one-time daily jobs left by previous app versions. They share the same
+        // worker class, so keeping them would create redundant wakeups after the migration.
+        manager.cancelAllWorkByTag("botova-update-midnight")
+        manager.cancelAllWorkByTag("botova-update-catch-up")
+
         if (!PrefsManager(appContext).autoCheckUpdates) {
             manager.cancelUniqueWork(WORK_NAME)
             return
