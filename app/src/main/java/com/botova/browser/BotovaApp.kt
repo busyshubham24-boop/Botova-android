@@ -45,6 +45,8 @@ class BotovaApp : Application() {
     private var _geckoRuntime: GeckoRuntime? = null
     @Volatile
     private var _geckoWebExecutor: org.mozilla.geckoview.GeckoWebExecutor? = null
+    @Volatile
+    private var pendingSpeculativeOrigin: String? = null
     private val runtimeBootScheduled = AtomicBoolean(false)
 
     val geckoRuntime: GeckoRuntime
@@ -184,6 +186,14 @@ class BotovaApp : Application() {
         _geckoWebExecutor = org.mozilla.geckoview.GeckoWebExecutor(created)
         _geckoRuntime = created
         applyNetworkPrivacyPrefs(created)
+        // A first-touch hint may arrive before GeckoRuntime exists. Drain only after
+        // the runtime and executor are ready; never boot Gecko from ACTION_DOWN.
+        pendingSpeculativeOrigin?.also { origin ->
+            pendingSpeculativeOrigin = null
+            if (!prefs.privateSearchMode && tabManager.getActiveTab()?.isPrivate != true) {
+                runCatching { _geckoWebExecutor?.speculativeConnect(origin) }
+            }
+        }
 
         if (runtimeBootScheduled.compareAndSet(false, true)) {
             mainHandler.post {
@@ -493,7 +503,6 @@ class BotovaApp : Application() {
      */
     fun speculativeConnect(rawUrl: String) {
         if (prefs.privateSearchMode || tabManager.getActiveTab()?.isPrivate == true) return
-        val runtime = _geckoRuntime ?: return
         val uri = try {
             java.net.URI(rawUrl.trim())
         } catch (_: Exception) {
@@ -506,11 +515,14 @@ class BotovaApp : Application() {
         } catch (_: Exception) {
             return
         }
-        runCatching {
-            val executor = _geckoWebExecutor
-                ?: org.mozilla.geckoview.GeckoWebExecutor(runtime).also { _geckoWebExecutor = it }
-            executor.speculativeConnect(safeOrigin)
+        val executor = _geckoWebExecutor
+        if (executor == null) {
+            // Keep only the latest likely destination. The actual navigation can
+            // initialize Gecko normally; this hint must not trigger startup itself.
+            pendingSpeculativeOrigin = safeOrigin
+            return
         }
+        runCatching { executor.speculativeConnect(safeOrigin) }
     }
 
     fun applyNetworkPrivacyPrefs(runtime: GeckoRuntime? = _geckoRuntime) {
