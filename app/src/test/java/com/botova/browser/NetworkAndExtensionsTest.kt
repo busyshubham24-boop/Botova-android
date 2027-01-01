@@ -37,6 +37,14 @@ class NetworkAndExtensionsTest {
     }
 
     @Test
+    fun youtubeShareUrlsKeepTheirQueryContextWithoutTrackerRedirects() {
+        assertFalse(NetworkPrivacyPolicy.shouldStripTrackingParams("https://www.youtube.com/watch?v=abc&si=share-token"))
+        assertFalse(NetworkPrivacyPolicy.shouldStripTrackingParams("https://m.youtube.com/shorts/abc?si=share-token"))
+        assertFalse(NetworkPrivacyPolicy.shouldStripTrackingParams("https://youtu.be/abc?si=share-token"))
+        assertTrue(NetworkPrivacyPolicy.shouldStripTrackingParams("https://example.com/page?utm_source=newsletter"))
+    }
+
+    @Test
     fun customDohEndpointRequiresHttpsAndHost() {
         assertTrue(NetworkPrivacyPolicy.isValidCustomUrl("https://doh.example.com/dns-query"))
         assertTrue(NetworkPrivacyPolicy.isValidCustomUrl("https://dns.example.com:8443/dns-query"))

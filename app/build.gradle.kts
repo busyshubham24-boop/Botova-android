@@ -2,6 +2,9 @@ plugins {
     id("com.android.application")
 }
 
+// Single source of truth for the stable ARM64 GeckoView dependency.
+val geckoViewVersion = "162.0.20261218144139"
+
 // Release signing is supplied through environment variables, never stored in source.
 val releaseStorePath = providers.environmentVariable("BOTOVA_RELEASE_STORE_FILE").orNull
 val releaseStorePassword = providers.environmentVariable("BOTOVA_RELEASE_STORE_PASSWORD").orNull
@@ -28,9 +31,9 @@ android {
         applicationId = "com.botova.browser"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "4.1"
-        buildConfigField("String", "GECKOVIEW_VERSION", "\"162.0.20261204170453\"")
+        versionCode = 10
+        versionName = "4.1.1"
+        buildConfigField("String", "GECKOVIEW_VERSION", "\"$geckoViewVersion\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -84,7 +87,7 @@ android {
 }
 
 dependencies {
-    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261204170453")
+    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:$geckoViewVersion")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.work:work-runtime:2.12.0")
     testImplementation("junit:junit:4.13.2")

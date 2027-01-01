@@ -200,15 +200,52 @@ enum class TabPageStatus(val storageValue: String) {
 }
 
 /**
- * Silent background cache maintenance policy (runs every 5th cold launch).
- * Clears strictly non-essential temporary caches; never touches cookies,
- * auth sessions, DOM storage, site data, permissions, or user files.
+ * Keeps a small LRU window of background Gecko sessions alive. Older sessions are still
+ * closed to bound memory use, while recent tabs can be resurfaced without a cold restore.
+ */
+object BackgroundSessionRetentionPolicy {
+    const val MAX_BACKGROUND_SESSIONS = 3
+
+    fun retainedIds(
+        sessionsByLastSelectedNanos: List<Pair<String, Long>>,
+        maxRetained: Int = MAX_BACKGROUND_SESSIONS
+    ): Set<String> {
+        if (maxRetained <= 0) return emptySet()
+        return sessionsByLastSelectedNanos
+            .sortedByDescending { it.second }
+            .take(maxRetained)
+            .mapTo(LinkedHashSet<String>()) { it.first }
+    }
+}
+
+/**
+ * Rules for surfacing a recorded page while a hibernated tab is being restored.
+ * An online restore keeps GeckoView live behind the preview; an offline queued
+ * destination remains a preview-only state until connectivity returns.
+ */
+object ColdRestorePreviewPolicy {
+    fun shouldShowRecordedPreview(
+        isHome: Boolean,
+        isColdRestoring: Boolean,
+        hasPendingNavigation: Boolean,
+        isLoading: Boolean
+    ): Boolean = !isHome && (isColdRestoring || (hasPendingNavigation && !isLoading))
+
+    fun shouldKeepLiveViewVisible(
+        isColdRestoring: Boolean,
+        hasPendingNavigation: Boolean
+    ): Boolean = isColdRestoring && !hasPendingNavigation
+}
+
+/**
+ * Legacy automatic cache-cleanup hook. Automatic HTTP-cache eviction is disabled because
+ * preserving reusable responses is important for fast cold-page resurfacing.
  */
 object LaunchCacheMaintenancePolicy {
-    const val CLEANUP_INTERVAL_LAUNCHES = 5
 
-    fun shouldClearCaches(launchCount: Int): Boolean =
-        launchCount > 0 && launchCount % CLEANUP_INTERVAL_LAUNCHES == 0
+    // Browser HTTP cache is part of fast cold-page surfacing. Clear it only on an explicit
+    // user request (for example, the manual memory/cache maintenance action), never by launch count.
+    fun shouldClearCaches(launchCount: Int): Boolean = false
 
     fun safeGeckoClearFlags(): Long =
         org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES

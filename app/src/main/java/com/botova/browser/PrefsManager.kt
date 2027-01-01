@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
 
 data class BookmarkItem(val title: String, val url: String, val addedAt: Long)
 data class HistoryItem(val title: String, val url: String, val visitedAt: Long)
@@ -506,6 +507,18 @@ class PrefsManager(private val appContext: Context) {
     private val prefs: SharedPreferences =
         appContext.applicationContext.getSharedPreferences("botova_prefs_v2", Context.MODE_PRIVATE)
     private val bookmarkIndexLock = Any()
+
+    // Navigation delegates can emit several location/title updates for one page load.
+    // Serialize and coalesce history writes off the UI thread instead of parsing and
+    // rewriting the full 300-entry history JSON for every redirect.
+    private val historyWriteLock = Any()
+    private val historyIoLock = Any()
+    private val historyWriteExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "botova-history-writer").apply { isDaemon = true }
+    }
+    private val pendingHistoryWrites = LinkedHashMap<String, HistoryItem>()
+    private var historyWriteScheduled = false
+    @Volatile private var historyWriteGeneration = 0L
     @Volatile private var cachedBookmarksRaw: String? = null
     @Volatile private var cachedBookmarkUrls: Set<String> = emptySet()
 
@@ -617,61 +630,34 @@ class PrefsManager(private val appContext: Context) {
         get() = prefs.getLong("last_update_check_ms", 0L)
         set(v) = prefs.edit().putLong("last_update_check_ms", v).apply()
 
-    var lastUpdateCheckLocalDay: String?
-        get() = prefs.getString("last_update_check_local_day", null)
-        set(value) {
-            val editor = prefs.edit()
-            if (value.isNullOrBlank()) editor.remove("last_update_check_local_day")
-            else editor.putString("last_update_check_local_day", value)
-            editor.commit()
-        }
-
     /**
-     * Claims today's check before network I/O but does not mark it complete yet.
-     * A stale in-progress claim (process death / force-stop) can be retried after 15 minutes.
+     * Claims an update check before network I/O. A killed or stuck request can be reclaimed
+     * after 15 minutes; completed attempts are throttled for 48 hours.
      */
     @Synchronized
-    fun beginDailyUpdateCheck(dayKey: String, nowMs: Long): Boolean {
-        if (!autoCheckUpdates || dayKey.isBlank()) return false
-        if (prefs.getString("last_update_check_local_day", null) == dayKey) return false
+    fun beginUpdateCheck(nowMs: Long): Boolean {
+        if (!autoCheckUpdates || !UpdateSchedulePolicy.isCheckDue(lastUpdateCheckMs, nowMs)) return false
 
-        val inProgressDay = prefs.getString("update_check_in_progress_day", null)
         val startedAt = prefs.getLong("update_check_started_at_ms", 0L)
         val retryWindowMs = 15L * 60L * 1000L
-        if (inProgressDay == dayKey && startedAt > 0L &&
-            nowMs >= startedAt && nowMs - startedAt < retryWindowMs
-        ) return false
-
-        // Migrate the previous timestamp cadence. Old versions recorded the timestamp
-        // before networking, so treat a same-day legacy timestamp as already checked.
-        if (prefs.getString("last_update_check_local_day", null).isNullOrBlank()) {
-            val legacyCheck = prefs.getLong("last_update_check_ms", 0L)
-            if (legacyCheck > 0L && UpdateSchedulePolicy.localDayKey(legacyCheck) == dayKey) {
-                prefs.edit().putString("last_update_check_local_day", dayKey).commit()
-                return false
-            }
-        }
+        if (startedAt > 0L && nowMs >= startedAt && nowMs - startedAt < retryWindowMs) return false
 
         return prefs.edit()
-            .putString("update_check_in_progress_day", dayKey)
             .putLong("update_check_started_at_ms", nowMs)
             .commit()
     }
 
     @Synchronized
-    fun isDailyUpdateCheckInProgress(dayKey: String, nowMs: Long): Boolean {
-        if (prefs.getString("update_check_in_progress_day", null) != dayKey) return false
+    fun isUpdateCheckInProgress(nowMs: Long): Boolean {
         val startedAt = prefs.getLong("update_check_started_at_ms", 0L)
         return startedAt > 0L && nowMs >= startedAt && nowMs - startedAt < 15L * 60L * 1000L
     }
 
     @Synchronized
-    fun completeDailyUpdateCheck(dayKey: String, completedAtMs: Long): Boolean {
-        if (prefs.getString("update_check_in_progress_day", null) != dayKey) return false
+    fun completeUpdateCheck(completedAtMs: Long): Boolean {
+        if (prefs.getLong("update_check_started_at_ms", 0L) <= 0L) return false
         return prefs.edit()
-            .putString("last_update_check_local_day", dayKey)
             .putLong("last_update_check_ms", completedAtMs)
-            .remove("update_check_in_progress_day")
             .remove("update_check_started_at_ms")
             .commit()
     }
@@ -684,15 +670,6 @@ class PrefsManager(private val appContext: Context) {
             else editor.putString("pending_update_release_json", value)
             editor.commit()
         }
-
-    @Synchronized
-    fun getOrCreateUpdateRolloutCohortId(): String {
-        val existing = prefs.getString("update_rollout_cohort_id", null)
-        if (!existing.isNullOrBlank()) return existing
-        val created = UUID.randomUUID().toString()
-        prefs.edit().putString("update_rollout_cohort_id", created).commit()
-        return created
-    }
 
     var shortcutStyle: ShortcutStyle
         get() = ShortcutStyle.fromId(prefs.getString("home_shortcut_style", ShortcutStyle.PILL.id))
@@ -2204,14 +2181,49 @@ class PrefsManager(private val appContext: Context) {
 
     fun recordHistory(title: String, url: String) {
         if (!url.startsWith("http")) return
-        val list = getHistory()
-        list.removeAll { it.url == url }
-        list.add(0, HistoryItem(title.ifBlank { url }, url, System.currentTimeMillis()))
-        val arr = JSONArray()
-        list.take(300).forEach {
-            arr.put(JSONObject().put("t", it.title).put("u", it.url).put("v", it.visitedAt))
+        synchronized(historyWriteLock) {
+            pendingHistoryWrites.remove(url)
+            pendingHistoryWrites[url] =
+                HistoryItem(title.ifBlank { url }, url, System.currentTimeMillis())
+            if (historyWriteScheduled) return
+            historyWriteScheduled = true
+            val generation = historyWriteGeneration
+            historyWriteExecutor.execute { flushPendingHistoryWrites(generation) }
         }
-        prefs.edit().putString("history_json", arr.toString()).apply()
+    }
+
+    private fun flushPendingHistoryWrites(generation: Long) {
+        val updates = synchronized(historyWriteLock) {
+            if (generation != historyWriteGeneration) return
+            pendingHistoryWrites.values.toList().also { pendingHistoryWrites.clear() }
+        }
+        if (updates.isNotEmpty()) {
+            synchronized(historyIoLock) {
+                // A clear-history request may invalidate this batch while it waits for
+                // the I/O lock. Never let an older batch repopulate a cleared history.
+                if (generation != historyWriteGeneration) return
+                val list = getHistory()
+                updates.forEach { item ->
+                    list.removeAll { it.url == item.url }
+                    list.add(0, item)
+                }
+                val arr = JSONArray()
+                list.take(300).forEach {
+                    arr.put(JSONObject().put("t", it.title).put("u", it.url).put("v", it.visitedAt))
+                }
+                prefs.edit().putString("history_json", arr.toString()).apply()
+            }
+        }
+        synchronized(historyWriteLock) {
+            if (generation != historyWriteGeneration) return
+            if (pendingHistoryWrites.isEmpty()) {
+                historyWriteScheduled = false
+            } else {
+                // Schedule one follow-up batch. Events arriving during a write are
+                // coalesced instead of each causing a 300-entry JSON rewrite.
+                historyWriteExecutor.execute { flushPendingHistoryWrites(generation) }
+            }
+        }
     }
 
     var clearHistoryOnExit: Boolean
@@ -2219,8 +2231,17 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putBoolean("clear_history_on_exit", v).apply()
 
     fun clearHistory() {
-        // commit() so the wipe is on disk before the process can be killed.
-        prefs.edit().putString("history_json", "[]").commit()
+        // Invalidate queued work first; the short lock is never held while JSON is
+        // serialized or preferences hit disk, so navigation callbacks stay non-blocking.
+        synchronized(historyWriteLock) {
+            historyWriteGeneration += 1L
+            pendingHistoryWrites.clear()
+            historyWriteScheduled = false
+        }
+        synchronized(historyIoLock) {
+            // commit() so the wipe is on disk before the process can be killed.
+            prefs.edit().putString("history_json", "[]").commit()
+        }
     }
 
     fun getDownloads(): MutableList<DownloadRecord> {

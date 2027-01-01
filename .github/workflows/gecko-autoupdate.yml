@@ -1,74 +1,32 @@
-name: GeckoView Candidate Verification & Approved Release
+name: GeckoView Stable ARM64 Check
 
-# Scheduled checks only discover and test candidates. They NEVER bump main or publish.
-# Promotion is manual, restricted to main, and gated by the protected
-# "gecko-release-approval" GitHub Environment. Configure required reviewers in Settings.
-#
-# Required signing secrets:
-# BOTOVA_RELEASE_KEYSTORE_BASE64, BOTOVA_RELEASE_STORE_PASSWORD,
-# BOTOVA_RELEASE_KEY_ALIAS, BOTOVA_RELEASE_KEY_PASSWORD
-
+# The schedule is evaluated in UTC by GitHub Actions.
+# Mozilla Maven is the source of truth; GitHub releases are not used for engine discovery.
 on:
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
-    inputs:
-      gecko_version:
-        description: "Exact published GeckoView version (blank = Maven release)"
-        required: false
-        default: ""
-        type: string
-      approve_release:
-        description: "Request production promotion (protected environment approval required)"
-        required: true
-        default: false
-        type: boolean
-      rollout_percent:
-        description: "Initial staged rollout cohort"
-        required: true
-        default: "10"
-        type: choice
-        options:
-          - "10"
-          - "50"
-          - "100"
-      engine_rollback:
-        description: "Explicitly authorize a previous GeckoView engine"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 concurrency:
-  group: geckoview-release-${{ github.ref }}
+  group: geckoview-stable-arm64
   cancel-in-progress: false
 
 jobs:
-  candidate:
-    outputs:
-      base_sha: ${{ steps.base.outputs.sha }}
-      target_version: ${{ steps.version.outputs.target }}
-      current_version: ${{ steps.version.outputs.current }}
-      security_snapshot_hash: ${{ steps.security.outputs.snapshot_hash }}
-    name: Discover and test candidate only (no publishing)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+  check:
+    name: Check Mozilla stable ARM64 and prepare PR
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
+    timeout-minutes: 45
     steps:
       - name: Checkout default branch
-        id: checkout
         uses: actions/checkout@v6
         with:
           ref: main
 
-      - name: Record candidate base revision
-        id: base
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -80,439 +38,162 @@ jobs:
         with:
           cache-provider: basic
 
-      - name: Resolve candidate from Mozilla Maven metadata
+      - name: Discover latest stable GeckoView ARM64 release
         id: version
-        env:
-          GECKO_INPUT: ${{ inputs.gecko_version }}
-          ENGINE_ROLLBACK: ${{ inputs.engine_rollback }}
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, re, urllib.request, xml.etree.ElementTree as ET
-          url = "https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a/maven-metadata.xml"
-          req = urllib.request.Request(url, headers={"User-Agent": "Botova-Gecko-Candidate-Audit/1.0"})
-          with urllib.request.urlopen(req, timeout=45) as response:
+          import os
+          import re
+          import urllib.request
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          base = "https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a"
+          metadata_url = base + "/maven-metadata.xml"
+          headers = {
+              "User-Agent": "Botova-GeckoView-Stable-Check/1.0",
+              "Cache-Control": "no-cache",
+          }
+          request = urllib.request.Request(metadata_url, headers=headers)
+          with urllib.request.urlopen(request, timeout=45) as response:
+              if response.geturl() != metadata_url or response.status != 200:
+                  raise SystemExit("Mozilla Maven metadata endpoint could not be verified")
               payload = response.read(2_000_001)
           if len(payload) > 2_000_000:
-              raise SystemExit("Maven metadata exceeded size limit")
+              raise SystemExit("Mozilla Maven metadata exceeded the size limit")
+
           root = ET.fromstring(payload)
-          versions = [v.text.strip() for v in root.findall("./versioning/versions/version") if v.text and v.text.strip()]
-          def key(value):
-              if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", value):
-                  return (-1,)
-              return tuple(int(part) for part in value.split("."))
+          numeric_versions = []
+          for item in root.findall("./versioning/versions/version"):
+              value = (item.text or "").strip()
+              if re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", value):
+                  numeric_versions.append(value)
+          if not numeric_versions:
+              raise SystemExit("No numeric stable GeckoView versions were found")
+
+          # The metadata <release> is preferred only when it is a numeric stable version.
           release = (root.findtext("./versioning/release") or "").strip()
-          latest = release if release in versions else max(versions, key=key)
-          manual = os.environ.get("GECKO_INPUT", "").strip()
-          if manual:
-              if manual not in versions or key(manual) == (-1,):
-                  raise SystemExit("Requested GeckoView version is not an exact published version")
-              latest = manual
-          with open("app/build.gradle.kts", encoding="utf-8") as file:
-              text = file.read()
-          match = re.search(r'geckoview-arm64-v8a:([^"]+)', text)
-          if not match:
-              raise SystemExit("Pinned GeckoView dependency was not found")
-          current = match.group(1)
-          rollback = key(latest) < key(current)
-          authorized = os.environ.get("ENGINE_ROLLBACK", "").lower() == "true"
-          if rollback and not authorized:
-              raise SystemExit("Older candidate requires engine_rollback=true")
-          if key(latest) == (-1,):
-              raise SystemExit("Maven returned an invalid version")
+          if release in numeric_versions:
+              latest = release
+          else:
+              latest = max(numeric_versions, key=lambda v: tuple(int(p) for p in v.split(".")))
+
+          # Confirm that this exact version is published as the ARM64 artifact.
+          pom_url = f"{base}/{latest}/geckoview-arm64-v8a-{latest}.pom"
+          pom_request = urllib.request.Request(pom_url, headers=headers)
+          with urllib.request.urlopen(pom_request, timeout=45) as response:
+              if response.geturl() != pom_url or response.status != 200:
+                  raise SystemExit("Exact GeckoView ARM64 POM could not be verified")
+              pom = response.read(256_001)
+          if len(pom) > 256_000 or b"<artifactId>geckoview-arm64-v8a</artifactId>" not in pom:
+              raise SystemExit("Candidate POM does not identify the expected ARM64 artifact")
+
+          gradle_path = Path("app/build.gradle.kts")
+          gradle_text = gradle_path.read_text(encoding="utf-8")
+          current_match = re.search(
+              r'^val geckoViewVersion = "([^"]+)"$',
+              gradle_text,
+              re.MULTILINE,
+          )
+          if not current_match:
+              raise SystemExit("Single-source geckoViewVersion pin was not found")
+          current = current_match.group(1)
+          if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", current):
+              raise SystemExit("Current GeckoView version is malformed")
+
+          key = lambda value: tuple(int(part) for part in value.split("."))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"current={current}\n")
-              output.write(f"target={latest}\n")
-              output.write(f"needed={'true' if latest != current else 'false'}\n")
-              output.write(f"rollback={'true' if rollback else 'false'}\n")
-          PY
+              output.write(f"latest={latest}\n")
 
-      - name: Capture Mozilla security advisories for human review
-        id: security
-        if: steps.version.outputs.needed == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p security-review
-          python3 - <<'PY'
-          import hashlib, os
-          from datetime import datetime, timezone
-          from html.parser import HTMLParser
-          from pathlib import Path
-          from urllib.parse import urlparse
-          from urllib.request import Request, urlopen
+          if key(latest) <= key(current):
+              output.write("update_available=false\n")
+              print(f"GeckoView ARM64 is current: {current}")
+              raise SystemExit(0)
 
-          sources = {
-              "mozilla-advisories.html": "https://www.mozilla.org/en-US/security/advisories/",
-              "firefox-known-vulnerabilities.html": "https://www.mozilla.org/en-US/security/known-vulnerabilities/firefox/",
-          }
+          gradle_text, changed = re.subn(
+              r'^val geckoViewVersion = "[^"]+"$',
+              f'val geckoViewVersion = "{latest}"',
+              gradle_text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if changed != 1:
+              raise SystemExit("Expected to update exactly one GeckoView version pin")
 
-          class TextExtractor(HTMLParser):
-              def __init__(self):
-                  super().__init__()
-                  self.parts = []
-              def handle_data(self, data):
-                  if data.strip():
-                      self.parts.append(data.strip())
+          code_match = re.search(
+              r'^[ \t]*versionCode = ([0-9]+)$',
+              gradle_text,
+              re.MULTILINE,
+          )
+          name_match = re.search(
+              r'^[ \t]*versionName = "([0-9]+(?:\.[0-9]+)*)"$',
+              gradle_text,
+              re.MULTILINE,
+          )
+          if not code_match or not name_match:
+              raise SystemExit("Could not safely read app versionCode/versionName")
 
-          report = [
-              "# GeckoView candidate security review",
-              "",
-              f"Snapshot time (UTC): {datetime.now(timezone.utc).isoformat()}",
-              "",
-              "These official Mozilla pages are evidence for the human reviewer, not an automated safety verdict.",
-              "Firefox version and GeckoView build-number mapping must be checked against the exact candidate build.",
-              "Unknown or ambiguous applicability must remain HOLD.",
-              "",
-          ]
-          for filename, url in sources.items():
-              parsed = urlparse(url)
-              if parsed.scheme != "https" or parsed.hostname != "www.mozilla.org":
-                  raise SystemExit(f"Untrusted security source: {url}")
-              request = Request(url, headers={"User-Agent": "Botova-Gecko-Security-Review/1.0", "Cache-Control": "no-cache"})
-              with urlopen(request, timeout=30) as response:
-                  final = urlparse(response.geturl())
-                  if final.scheme != "https" or final.hostname != "www.mozilla.org":
-                      raise SystemExit(f"Security source redirected outside Mozilla: {response.geturl()}")
-                  payload = response.read(2_000_001)
-              if len(payload) > 2_000_000 or b"<html" not in payload[:8192].lower():
-                  raise SystemExit(f"Security source response is invalid or oversized: {url}")
-              Path("security-review", filename).write_bytes(payload)
-              parser = TextExtractor()
-              parser.feed(payload.decode("utf-8", errors="strict"))
-              text = " ".join(parser.parts)
-              if len(text) < 500:
-                  raise SystemExit(f"Security source has insufficient readable content: {url}")
-              report.extend([
-                  f"## {filename}",
-                  f"Source: {url}",
-                  "",
-                  text[:100000],
-                  "",
-              ])
-          digest = hashlib.sha256()
-          for filename in sorted(sources):
-              digest.update(filename.encode("utf-8"))
-              digest.update(Path("security-review", filename).read_bytes())
+          next_code = int(code_match.group(1)) + 1
+          version_parts = [int(part) for part in name_match.group(1).split(".")]
+          if len(version_parts) == 2:
+              version_parts.append(1)
+          else:
+              version_parts[-1] += 1
+          next_name = ".".join(str(part) for part in version_parts)
+
+          gradle_text, code_changed = re.subn(
+              r"(^[ \t]*versionCode = )[0-9]+$",
+              lambda match: match.group(1) + str(next_code),
+              gradle_text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          gradle_text, name_changed = re.subn(
+              r'(^[ \t]*versionName = ")[0-9]+(?:\.[0-9]+)*("$)',
+              lambda match: match.group(1) + next_name + match.group(2),
+              gradle_text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if code_changed != 1 or name_changed != 1:
+              raise SystemExit("Could not safely increment app version metadata")
+          gradle_path.write_text(gradle_text, encoding="utf-8")
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"snapshot_hash={digest.hexdigest()}\n")
-          Path("security-review/REPORT.md").write_text("\n".join(report), encoding="utf-8")
+              output.write("update_available=true\n")
+              output.write(f"version_name={next_name}\n")
+              output.write(f"version_code={next_code}\n")
+          print(f"Prepared GeckoView ARM64 update {current} -> {latest}")
+
           PY
 
-      - name: Apply candidate in temporary workspace only
-        if: steps.version.outputs.needed == 'true'
-        env:
-          NEW_VERSION: ${{ steps.version.outputs.target }}
-        shell: bash
+      - name: Run UI audit, unit tests and debug build
+        if: steps.version.outputs.update_available == 'true'
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, os, re
-          version = os.environ["NEW_VERSION"]
-          if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version):
-              raise SystemExit("Invalid GeckoView version")
-          path = "app/build.gradle.kts"
-          with open(path, encoding="utf-8") as file:
-              text = file.read()
-          text, count = re.subn(r'(geckoview-arm64-v8a:)[^"]+', lambda m: m.group(1) + version, text)
-          if count != 1:
-              raise SystemExit(f"Expected one GeckoView dependency, found {count}")
-          code = re.search(r"versionCode\s*=\s*(\d+)", text)
-          name = re.search(r'versionName\s*=\s*"([^"]+)"', text)
-          if not code or not name:
-              raise SystemExit("App version fields are missing")
-          text = text[:code.start(1)] + str(int(code.group(1)) + 1) + text[code.end(1):]
-          base = name.group(1).split("-gecko", 1)[0]
-          replacement = f"{base}-gecko.{version}"
-          text = text[:name.start(1)] + replacement + text[name.end(1):]
-          field = r'buildConfigField\("String",\s*"GECKOVIEW_VERSION",\s*"[^)]*"\)'
-          text, field_count = re.subn(field, lambda m: 'buildConfigField("String", "GECKOVIEW_VERSION", ' + json.dumps('"' + version + '"') + ')', text)
-          if field_count != 1:
-              raise SystemExit(f"Expected one GECKOVIEW_VERSION field, found {field_count}")
-          with open(path, "w", encoding="utf-8") as file:
-              file.write(text)
-          PY
-
-      - name: Run UI audit, unit tests and debug candidate build
-        if: steps.version.outputs.needed == 'true'
-        run: |
           python3 tools/ui_audit.py
           ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
 
-      - name: Upload unapproved candidate APK
-        if: steps.version.outputs.needed == 'true'
-        uses: actions/upload-artifact@v4
+      - name: Open or update stable GeckoView pull request
+        if: steps.version.outputs.update_available == 'true'
+        uses: peter-evans/create-pull-request@v7
         with:
-          name: geckoview-candidate-${{ steps.version.outputs.target }}
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            security-review/
-          if-no-files-found: error
-          retention-days: 14
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/geckoview-stable
+          delete-branch: true
+          commit-message: "Update GeckoView ARM64 to ${{ steps.version.outputs.latest }}"
+          title: "Update GeckoView ARM64 to ${{ steps.version.outputs.latest }}"
+          body: |
+            ## Automated GeckoView stable update
 
-  promote:
-    needs: candidate
-    name: Build and publish explicitly approved GeckoView release
-    if: github.event_name == 'workflow_dispatch' && inputs.approve_release == true && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    environment:
-      name: gecko-release-approval
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout main
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.candidate.outputs.base_sha }}
+            - Current pinned engine: ${{ steps.version.outputs.current }}
+            - Latest stable Mozilla ARM64 release: ${{ steps.version.outputs.latest }}
+            - Botova app version: ${{ steps.version.outputs.version_name }} (versionCode ${{ steps.version.outputs.version_code }})
 
-      - name: Confirm reviewed base is still current
-        env:
-          REVIEWED_BASE: ${{ needs.candidate.outputs.base_sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch origin main
-          CURRENT_MAIN=$(git rev-parse origin/main)
-          if [ "$CURRENT_MAIN" != "$REVIEWED_BASE" ]; then
-            echo "::error::main changed after candidate review; rebuild and review a fresh candidate."
-            exit 1
-          fi
+            Source: Mozilla's official GeckoView ARM64 Maven metadata and exact published ARM64 POM.
+            Validation: stable numeric version selection, exact artifact POM check, UI audit, unit tests, and a debug APK build.
 
-      - name: Recheck Mozilla security evidence after approval
-        env:
-          EXPECTED_SNAPSHOT_HASH: ${{ needs.candidate.outputs.security_snapshot_hash }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, os
-          from urllib.parse import urlparse
-          from urllib.request import Request, urlopen
-          sources = {
-              "mozilla-advisories.html": "https://www.mozilla.org/en-US/security/advisories/",
-              "firefox-known-vulnerabilities.html": "https://www.mozilla.org/en-US/security/known-vulnerabilities/firefox/",
-          }
-          digest = hashlib.sha256()
-          for filename in sorted(sources):
-              url = sources[filename]
-              parsed = urlparse(url)
-              if parsed.scheme != "https" or parsed.hostname != "www.mozilla.org":
-                  raise SystemExit(f"Untrusted source: {url}")
-              request = Request(url, headers={"User-Agent": "Botova-Gecko-Security-Recheck/1.0", "Cache-Control": "no-cache"})
-              with urlopen(request, timeout=30) as response:
-                  final = urlparse(response.geturl())
-                  if final.scheme != "https" or final.hostname != "www.mozilla.org":
-                      raise SystemExit(f"Untrusted redirect: {response.geturl()}")
-                  payload = response.read(2_000_001)
-              if len(payload) > 2_000_000 or b"<html" not in payload[:8192].lower():
-                  raise SystemExit(f"Invalid or oversized security source: {url}")
-              digest.update(filename.encode("utf-8"))
-              digest.update(payload)
-          actual = digest.hexdigest()
-          expected = os.environ.get("EXPECTED_SNAPSHOT_HASH", "")
-          if not expected or actual != expected:
-              raise SystemExit("Mozilla security evidence changed after candidate review; promotion blocked")
-          PY
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-provider: basic
-
-      - name: Resolve target and require explicit rollback approval
-        id: version
-        env:
-          GECKO_INPUT: ${{ needs.candidate.outputs.target_version }}
-          ENGINE_ROLLBACK: ${{ inputs.engine_rollback }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os, re, urllib.request, xml.etree.ElementTree as ET
-          url = "https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a/maven-metadata.xml"
-          req = urllib.request.Request(url, headers={"User-Agent": "Botova-Gecko-Release/1.0"})
-          with urllib.request.urlopen(req, timeout=45) as response:
-              payload = response.read(2_000_001)
-          if len(payload) > 2_000_000:
-              raise SystemExit("Maven metadata exceeded size limit")
-          root = ET.fromstring(payload)
-          versions = [v.text.strip() for v in root.findall("./versioning/versions/version") if v.text and v.text.strip()]
-          def key(value):
-              if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", value):
-                  return (-1,)
-              return tuple(int(part) for part in value.split("."))
-          release = (root.findtext("./versioning/release") or "").strip()
-          target = os.environ.get("GECKO_INPUT", "").strip() or (release if release in versions else max(versions, key=key))
-          if target not in versions or key(target) == (-1,):
-              raise SystemExit("Target is not an exact published GeckoView version")
-          with open("app/build.gradle.kts", encoding="utf-8") as file:
-              text = file.read()
-          match = re.search(r'geckoview-arm64-v8a:([^"]+)', text)
-          if not match:
-              raise SystemExit("Pinned GeckoView dependency not found")
-          current = match.group(1)
-          rollback = key(target) < key(current)
-          authorized = os.environ.get("ENGINE_ROLLBACK", "").lower() == "true"
-          if rollback and not authorized:
-              raise SystemExit("Older GeckoView target requires engine_rollback=true and protected approval")
-          if target == current:
-              raise SystemExit("Target is already pinned; no release is necessary")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"current={current}\n")
-              output.write(f"target={target}\n")
-              output.write(f"rollback={'true' if rollback else 'false'}\n")
-          PY
-
-      - name: Prepare release signing material
-        env:
-          KEYSTORE_BASE64: ${{ secrets.BOTOVA_RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.BOTOVA_RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.BOTOVA_RELEASE_KEY_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "$KEYSTORE_BASE64" || { echo "::error::Missing BOTOVA_RELEASE_KEYSTORE_BASE64"; exit 1; }
-          test -n "$STORE_PASSWORD" || { echo "::error::Missing BOTOVA_RELEASE_STORE_PASSWORD"; exit 1; }
-          test -n "$KEY_ALIAS" || { echo "::error::Missing BOTOVA_RELEASE_KEY_ALIAS"; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo "::error::Missing BOTOVA_RELEASE_KEY_PASSWORD"; exit 1; }
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
-          test -s "$RUNNER_TEMP/release.jks"
-
-      - name: Update GeckoView dependency and app version
-        env:
-          NEW_VERSION: ${{ steps.version.outputs.target }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, os, re
-          version = os.environ["NEW_VERSION"]
-          if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version):
-              raise SystemExit("Invalid GeckoView version")
-          path = "app/build.gradle.kts"
-          with open(path, encoding="utf-8") as file:
-              text = file.read()
-          text, count = re.subn(r'(geckoview-arm64-v8a:)[^"]+', lambda m: m.group(1) + version, text)
-          if count != 1:
-              raise SystemExit(f"Expected one GeckoView dependency, found {count}")
-          code = re.search(r"versionCode\s*=\s*(\d+)", text)
-          name = re.search(r'versionName\s*=\s*"([^"]+)"', text)
-          if not code or not name:
-              raise SystemExit("App version fields are missing")
-          text = text[:code.start(1)] + str(int(code.group(1)) + 1) + text[code.end(1):]
-          base = name.group(1).split("-gecko", 1)[0]
-          replacement = f"{base}-gecko.{version}"
-          text = text[:name.start(1)] + replacement + text[name.end(1):]
-          field = r'buildConfigField\("String",\s*"GECKOVIEW_VERSION",\s*"[^)]*"\)'
-          text, field_count = re.subn(field, lambda m: 'buildConfigField("String", "GECKOVIEW_VERSION", ' + json.dumps('"' + version + '"') + ')', text)
-          if field_count != 1:
-              raise SystemExit(f"Expected one GECKOVIEW_VERSION field, found {field_count}")
-          with open(path, "w", encoding="utf-8") as file:
-              file.write(text)
-
-          PY
-
-      - name: Run static audit, unit tests and signed release build
-        env:
-          BOTOVA_RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
-          BOTOVA_RELEASE_STORE_PASSWORD: ${{ secrets.BOTOVA_RELEASE_STORE_PASSWORD }}
-          BOTOVA_RELEASE_KEY_ALIAS: ${{ secrets.BOTOVA_RELEASE_KEY_ALIAS }}
-          BOTOVA_RELEASE_KEY_PASSWORD: ${{ secrets.BOTOVA_RELEASE_KEY_PASSWORD }}
-        run: |
-          python3 tools/ui_audit.py
-          ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
-
-      - name: Verify signed APK and calculate digest
-        id: artifact
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK="app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK" || { echo "::error::Release APK missing"; exit 1; }
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          test -x "$APKSIGNER" || { echo "::error::apksigner missing"; exit 1; }
-          "$APKSIGNER" verify --print-certs "$APK"
-          HASH=$(sha256sum "$APK" | cut -d' ' -f1)
-          SIZE=$(stat -c '%s' "$APK")
-          VERSION_CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -1 | grep -oE '[0-9]+')
-          VERSION_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)"/\1/')
-          ASSET="Botova-gecko-${{ steps.version.outputs.target }}-vc$VERSION_CODE.apk"
-          cp "$APK" "$RUNNER_TEMP/$ASSET"
-          (cd "$RUNNER_TEMP" && sha256sum "$ASSET" > "$ASSET.sha256")
-          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
-          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
-          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-
-      - name: Commit exact tested GeckoView bump to main
-        env:
-          TARGET_VERSION: ${{ steps.version.outputs.target }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/build.gradle.kts
-          git diff --cached --quiet && { echo "::error::No version changes staged"; exit 1; }
-          git commit -m "Approve GeckoView $TARGET_VERSION after protected review"
-          git push origin HEAD:main
-
-      - name: Publish staged release with explicit approval markers
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET_VERSION: ${{ steps.version.outputs.target }}
-          ROLLOUT_PERCENT: ${{ inputs.rollout_percent }}
-          ROLLBACK_APPROVED: ${{ steps.version.outputs.rollback }}
-          ASSET: ${{ steps.artifact.outputs.asset }}
-          VERSION_NAME: ${{ steps.artifact.outputs.version_name }}
-          VERSION_CODE: ${{ steps.artifact.outputs.version_code }}
-          APK_HASH: ${{ steps.artifact.outputs.hash }}
-          APK_SIZE: ${{ steps.artifact.outputs.size }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          case "$ROLLOUT_PERCENT" in 10|50|100) ;; *) echo "::error::Invalid rollout percentage"; exit 1 ;; esac
-          TAG="botova-$VERSION_CODE-gecko-$TARGET_VERSION"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::error::Release tag $TAG already exists; refusing to overwrite."
-            exit 1
-          fi
-          REVIEWED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          NOTES=$(cat <<EOF
-          Botova GeckoView update. This release passed the protected gecko-release-approval environment and mandatory build checks.
-
-          - GeckoView: `$TARGET_VERSION`
-          - App: `$VERSION_NAME` (versionCode `$VERSION_CODE`)
-          - Initial staged rollout: `$ROLLOUT_PERCENT%`
-          - APK SHA-256: `$APK_HASH`
-          - APK bytes: `$APK_SIZE`
-
-          BOTOVA_SECURITY_REVIEW: APPROVED
-          BOTOVA_ROLLOUT_PERCENT: $ROLLOUT_PERCENT
-          BOTOVA_REVIEWED_AT: $REVIEWED_AT
-          BOTOVA_GECKOVIEW_VERSION: $TARGET_VERSION
-          EOF
-          )
-          if [ "$ROLLBACK_APPROVED" = "true" ]; then
-            NOTES="$NOTES
-          BOTOVA_ENGINE_ROLLBACK: APPROVED"
-          fi
-          gh release create "$TAG" \
-            "$RUNNER_TEMP/$ASSET" \
-            "$RUNNER_TEMP/$ASSET.sha256" \
-            --title "Botova $VERSION_NAME (GeckoView $TARGET_VERSION)" \
-            --notes "$NOTES"
-
-      - name: Clean up decoded signing material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/release.jks"
+            This PR updates the Gradle dependency only after validation. The app's GitHub updater does not discover or download GeckoView.

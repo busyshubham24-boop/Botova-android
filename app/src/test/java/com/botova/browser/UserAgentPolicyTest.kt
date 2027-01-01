@@ -36,15 +36,18 @@ class UserAgentPolicyTest {
     @Test
     fun engineVersionMatchesBundledGeckoView() {
         val gradle = repoFile("build.gradle.kts").readText()
-        val match = Regex("""geckoview-arm64-v8a:(\d+)\.""").find(gradle)
-        assertTrue("GeckoView dependency not found in build.gradle.kts", match != null)
-        val major = match!!.groupValues[1]
+        val versionMatch = Regex("""val geckoViewVersion = "(\d+(?:\.\d+)+)"""").find(gradle)
+        assertTrue("Single GeckoView version pin not found in build.gradle.kts", versionMatch != null)
+        assertTrue(
+            "ARM64 dependency must use the shared GeckoView version pin",
+            Regex("""geckoview-arm64-v8a:[$]geckoViewVersion""").containsMatchIn(gradle)
+        )
+        val major = versionMatch!!.groupValues[1].substringBefore(".")
         assertTrue(
             "User agent must pin the bundled GeckoView major version $major",
             UserAgentPolicy.ENGINE_VERSION.startsWith("$major.")
         )
     }
-
     @Test
     fun mobileUserAgentMatchesAndroidFirefoxFormat() {
         val ua = UserAgentPolicy.resolveUserAgent(desktopMode = false)

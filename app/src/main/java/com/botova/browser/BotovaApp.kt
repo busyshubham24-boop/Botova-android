@@ -43,6 +43,10 @@ class BotovaApp : Application() {
         private set
     @Volatile
     private var _geckoRuntime: GeckoRuntime? = null
+    @Volatile
+    private var _geckoWebExecutor: org.mozilla.geckoview.GeckoWebExecutor? = null
+    @Volatile
+    private var pendingSpeculativeOrigin: String? = null
     private val runtimeBootScheduled = AtomicBoolean(false)
 
     val geckoRuntime: GeckoRuntime
@@ -126,6 +130,9 @@ class BotovaApp : Application() {
         applyFingerprintProtection(runtimeSettings)
 
         val created = GeckoRuntime.create(this, runtimeSettings)
+        // GeckoView 150+ no longer eagerly starts a child process at runtime creation.
+        // Warm it now, after the first frame / idle callback, so the first navigation does not pay that startup cost.
+        created.warmUp()
         created.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
             override fun onInstallPromptRequest(
                 extension: WebExtension,
@@ -176,8 +183,17 @@ class BotovaApp : Application() {
                 return result
             }
         })
+        _geckoWebExecutor = org.mozilla.geckoview.GeckoWebExecutor(created)
         _geckoRuntime = created
         applyNetworkPrivacyPrefs(created)
+        // A first-touch hint may arrive before GeckoRuntime exists. Drain only after
+        // the runtime and executor are ready; never boot Gecko from ACTION_DOWN.
+        pendingSpeculativeOrigin?.also { origin ->
+            pendingSpeculativeOrigin = null
+            if (!prefs.privateSearchMode && tabManager.getActiveTab()?.isPrivate != true) {
+                runCatching { _geckoWebExecutor?.speculativeConnect(origin) }
+            }
+        }
 
         if (runtimeBootScheduled.compareAndSet(false, true)) {
             mainHandler.post {
@@ -476,6 +492,38 @@ class BotovaApp : Application() {
         if (::nsfwGuardBridge.isInitialized) {
             nsfwGuardBridge.pushState()
         }
+    }
+
+    /**
+     * Warm a likely next origin through Gecko's own network stack so its DNS/TCP/TLS
+     * connection can be reused by the subsequent GeckoSession navigation.
+     *
+     * This is deliberately origin-only: no page is fetched, no cookies are sent, and
+     * private browsing contexts never trigger speculative network activity.
+     */
+    @Synchronized
+    fun speculativeConnect(rawUrl: String) {
+        if (prefs.privateSearchMode || tabManager.getActiveTab()?.isPrivate == true) return
+        val uri = try {
+            java.net.URI(rawUrl.trim())
+        } catch (_: Exception) {
+            return
+        }
+        val scheme = uri.scheme?.lowercase()
+        if ((scheme != "http" && scheme != "https") || uri.host.isNullOrBlank()) return
+        val safeOrigin = try {
+            java.net.URI(scheme, null, uri.host, uri.port, null, null, null).toASCIIString()
+        } catch (_: Exception) {
+            return
+        }
+        val executor = _geckoWebExecutor
+        if (executor == null) {
+            // Keep only the latest likely destination. The actual navigation can
+            // initialize Gecko normally; this hint must not trigger startup itself.
+            pendingSpeculativeOrigin = safeOrigin
+            return
+        }
+        runCatching { executor.speculativeConnect(safeOrigin) }
     }
 
     fun applyNetworkPrivacyPrefs(runtime: GeckoRuntime? = _geckoRuntime) {

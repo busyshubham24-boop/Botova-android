@@ -13,6 +13,8 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.StorageController
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 data class TabItem(
     val id: String = UUID.randomUUID().toString().take(8),
@@ -22,6 +24,10 @@ data class TabItem(
     var isHomePage: Boolean = true,
     var isLoading: Boolean = false,
     var isHibernated: Boolean = false,
+    var isColdRestoring: Boolean = false,
+    // Activity recreation must not resurrect the loading indicator after real content painted.
+    // Reset only when Gecko reports a new navigation start.
+    var hasPaintedCurrentNavigation: Boolean = false,
     var isCrashed: Boolean = false,
     var lastCrashTimeMs: Long = 0L,
     var blockedOnTab: Int = 0,
@@ -46,7 +52,9 @@ data class TabItem(
     // Visual Search staging belongs to this tab and is never persisted.
     var stagedVisualUploadFile: File? = null,
     var stagedVisualUploadHost: String? = null,
-    var stagedVisualSearchQuery: String = ""
+    var stagedVisualSearchQuery: String = "",
+    // Monotonic in-process recency for deciding which background sessions stay resident.
+    var lastSelectedAtNs: Long = 0L
 ) {
     val isHome: Boolean get() = isHomePage
 }
@@ -96,6 +104,10 @@ class TabManager(
         }
     }
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val persistGeneration = AtomicLong(0L)
+    private val persistExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "botova-tab-state-writer").apply { isDaemon = true }
+    }
     val tabs = mutableListOf<TabItem>()
     var activeTabId: String? = null
         private set
@@ -107,6 +119,8 @@ class TabManager(
     }
 
     fun persistTabs() {
+        // Snapshot mutable tab state on the caller thread, then do filtering, JSON
+        // serialization and SharedPreferences writes on one background worker.
         val candidates = tabs.map {
             PersistableTabCandidate(
                 id = it.id,
@@ -123,12 +137,32 @@ class TabManager(
                 previewTitle = it.previewTitle
             )
         }
-        val (records, activeIdx) = SessionRestorePolicy.filterPersistableTabs(candidates, activeTabId)
-        if (records.isEmpty()) {
-            prefs.clearSavedSessionTabs()
-            return
+        val selectedId = activeTabId
+        val generation = persistGeneration.incrementAndGet()
+        persistExecutor.execute {
+            // Navigation can emit several updates in quick succession. Only the newest
+            // snapshot needs to hit disk; older queued writes are discarded.
+            if (generation != persistGeneration.get()) return@execute
+            val (records, activeIdx) =
+                SessionRestorePolicy.filterPersistableTabs(candidates, selectedId)
+            if (generation != persistGeneration.get()) return@execute
+            if (records.isEmpty()) {
+                prefs.clearSavedSessionTabs()
+            } else {
+                prefs.saveSessionTabs(records, activeIdx)
+            }
         }
-        prefs.saveSessionTabs(records, activeIdx)
+    }
+
+    private fun clearPersistedTabs() {
+        val generation = persistGeneration.incrementAndGet()
+        // Keep clear/write ordering on the same worker so an older in-flight snapshot
+        // can never recreate saved tabs after the user has cleared them.
+        persistExecutor.execute {
+            if (generation == persistGeneration.get()) {
+                prefs.clearSavedSessionTabs()
+            }
+        }
     }
 
     fun restoreSavedTabs(
@@ -168,7 +202,7 @@ class TabManager(
                 selectTab(target.id, delegateBinder, deferSession = deferSession)
             }
         } else {
-            if (rawSaved.isNotEmpty()) prefs.clearSavedSessionTabs()
+            if (rawSaved.isNotEmpty()) clearPersistedTabs()
             createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder, deferSession = deferSession)
         }
     }
@@ -207,6 +241,7 @@ class TabManager(
                 else -> TabPageStatus.IDLE.storageValue
             }
         )
+        if (select) tab.lastSelectedAtNs = System.nanoTime()
         tabs.add(tab)
         if (select) {
             activeTabId = tab.id
@@ -230,11 +265,15 @@ class TabManager(
                 try { oldSession.setActive(false) } catch (_: Exception) {}
             }
         }
+        target.lastSelectedAtNs = System.nanoTime()
         if (prefs.autoHibernateTabs) {
             hibernateBackgroundTabs(exceptId = tabId)
         }
         activeTabId = target.id
         val wasHibernatedOrCrashed = target.isHibernated || target.isCrashed || target.session == null
+        target.isColdRestoring = wasHibernatedOrCrashed &&
+            !target.isPrivate && target.hasRecordedPage &&
+            SessionRestorePolicy.isPersistableUrl(target.url)
         target.isCrashed = false
         if (!isNetworkAvailable() && target.session == null && target.savedSessionState == null &&
             !target.isHomePage && SessionRestorePolicy.isPersistableUrl(target.url)) {
@@ -332,10 +371,25 @@ class TabManager(
             else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
     }
 
-    fun hibernateBackgroundTabs(exceptId: String? = activeTabId): Int {
+    fun hibernateBackgroundTabs(
+        exceptId: String? = activeTabId,
+        force: Boolean = false
+    ): Int {
+        val keepAliveIds = if (force) {
+            emptySet()
+        } else {
+            BackgroundSessionRetentionPolicy.retainedIds(
+                tabs.asSequence()
+                    .filter { it.id != exceptId && it.session != null }
+                    .map { it.id to it.lastSelectedAtNs }
+                    .toList()
+            )
+        }
         var count = 0
         for (tab in tabs) {
-            if (tab.id != exceptId && tab.session != null) {
+            if (tab.id != exceptId && tab.session != null &&
+                (force || tab.id !in keepAliveIds)
+            ) {
                 try {
                     tab.session?.setActive(false)
                     tab.session?.close()
@@ -428,7 +482,7 @@ class TabManager(
             tab.stagedVisualUploadHost = null
         }
         tabs.clear()
-        prefs.clearSavedSessionTabs()
+        clearPersistedTabs()
         // Closing tabs is not a request to erase shared profile data.
         // Keep cookies, site storage, and browsing history intact.
         return createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
@@ -441,7 +495,7 @@ class TabManager(
      * 3. Awaits GeckoView ALL_CACHES clear, then performs two-pass GC & reports final memory
      */
     fun trimMemory(onComplete: ((hibernatedCount: Int, finalMb: Int) -> Unit)? = null): Int {
-        val hibernated = hibernateBackgroundTabs(exceptId = activeTabId)
+        val hibernated = hibernateBackgroundTabs(exceptId = activeTabId, force = true)
         for (tab in tabs) {
             if (tab.id != activeTabId) {
                 tab.thumbnail?.let { bmp ->

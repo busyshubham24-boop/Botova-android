@@ -59,6 +59,10 @@ object AnimKit {
         var vx: Float = 0f, var vy: Float = 0f, var rx: Float = -1f, var ry: Float = -1f,
         var effectTime: Long = 0L)
 
+    private fun shouldSampleMotionBlur(view: View): Boolean =
+        motionBlurEnabled && !reducedMotionEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isSurfaceBackedView(view)
+
     private fun beginMotionBlur(view: View) {
         if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || isSurfaceBackedView(view)) {
             clearMotionBlur(view); return
@@ -118,15 +122,28 @@ object AnimKit {
 
     private fun startManagedTransition(view: View, animator: Animator, onEnd: () -> Unit = {}) {
         val previous = activeTransitions.put(view, animator)
-        previous?.cancel(); view.animate().cancel(); clearMotionBlur(view); beginMotionBlur(view); attachMotionBlur(view, animator)
+        previous?.cancel()
+        view.animate().cancel()
+        val sampleMotionBlur = motionBlurEnabled && !reducedMotionEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isSurfaceBackedView(view)
+        clearMotionBlur(view)
+        if (sampleMotionBlur) {
+            beginMotionBlur(view)
+            attachMotionBlur(view, animator)
+        }
         animator.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
                 if (activeTransitions[view] !== animation) return
-                activeTransitions.remove(view); view.setLayerType(View.LAYER_TYPE_NONE, null); clearMotionBlur(view); onEnd()
+                activeTransitions.remove(view)
+                view.setLayerType(View.LAYER_TYPE_NONE, null)
+                clearMotionBlur(view)
+                onEnd()
             }
             override fun onAnimationCancel(animation: Animator) {
                 if (activeTransitions[view] !== animation) return
-                activeTransitions.remove(view); view.setLayerType(View.LAYER_TYPE_NONE, null); clearMotionBlur(view)
+                activeTransitions.remove(view)
+                view.setLayerType(View.LAYER_TYPE_NONE, null)
+                clearMotionBlur(view)
             }
         })
         animator.start()
@@ -141,14 +158,16 @@ object AnimKit {
     fun animateFloatingPanelTo(view: View, x: Float, y: Float, durationMs: Long, interpolator: android.animation.TimeInterpolator) {
         view.animate().cancel()
         clearMotionBlur(view)
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        val sampleMotionBlur = motionBlurEnabled && !reducedMotionEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isSurfaceBackedView(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
             .x(x).y(y)
             .setDuration(durationMs)
             .setInterpolator(interpolator)
             .withEndAction { clearMotionBlur(view) }
-            .start()
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
     }
 
     /** Legacy signature retained for source compatibility; managed transitions drive blur per frame. */
@@ -157,8 +176,8 @@ object AnimKit {
     }
 
     fun clearMotionBlur(view: View) {
-        blurStates.remove(view)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val hadMotionBlur = blurStates.remove(view) != null
+        if (!hadMotionBlur || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         try { view.setRenderEffect(null) } catch (_: Exception) {}
     }
 
@@ -184,9 +203,10 @@ object AnimKit {
                     .setDuration(220L)
                     .setInterpolator(EXPRESSIVE_FAST_SPATIAL)
                     .start()
-                action()
             }
             .start()
+        // Dispatch the operation on touch activation, not after the decorative animation.
+        action()
     }
 
     fun animateShortcutTap(view: View, action: () -> Unit) {
@@ -215,9 +235,9 @@ object AnimKit {
                             .start()
                     }
                     .start()
-                action()
             }
             .start()
+        action()
     }
 
     fun animateBadgePulse(view: View) = animateBadgePop(view)
@@ -522,28 +542,21 @@ object AnimKit {
         }
         view.animate().cancel()
         view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        val shift = 18f * view.resources.displayMetrics.density
         view.alpha = 0f
-        view.scaleX = 0.93f
-        view.scaleY = 0.93f
-        view.translationY = 30f
+        view.translationY = shift
+        view.scaleX = 1f
+        view.scaleY = 1f
 
         val alphaAnim = ObjectAnimator.ofFloat(view, View.ALPHA, 0f, 1f).apply {
-            duration = 170L
+            duration = 135L
             interpolator = DEFAULT_EFFECTS
         }
-        val tyAnim = ObjectAnimator.ofFloat(view, View.TRANSLATION_Y, 30f, 0f).apply {
-            duration = 310L
-            interpolator = EXPRESSIVE_DEFAULT_SPATIAL
+        val moveAnim = ObjectAnimator.ofFloat(view, View.TRANSLATION_Y, shift, 0f).apply {
+            duration = 185L
+            interpolator = STANDARD_FAST_SPATIAL
         }
-        val sxAnim = ObjectAnimator.ofFloat(view, View.SCALE_X, 0.93f, 1f).apply {
-            duration = 310L
-            interpolator = EXPRESSIVE_DEFAULT_SPATIAL
-        }
-        val syAnim = ObjectAnimator.ofFloat(view, View.SCALE_Y, 0.93f, 1f).apply {
-            duration = 310L
-            interpolator = EXPRESSIVE_DEFAULT_SPATIAL
-        }
-        startManagedTransition(view, AnimatorSet().apply { playTogether(alphaAnim, tyAnim, sxAnim, syAnim) })
+        startManagedTransition(view, AnimatorSet().apply { playTogether(alphaAnim, moveAnim) })
     }
 
     fun animateTabSwitch(view: View, direction: Int = 1) {
@@ -556,38 +569,30 @@ object AnimKit {
         }
         view.animate().cancel()
         view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        val shift = 46f * (if (direction >= 0) 1f else -1f)
-        view.alpha = 0.35f
-        view.scaleX = 0.975f
-        view.scaleY = 0.975f
+        val shift = 18f * view.resources.displayMetrics.density *
+            (if (direction >= 0) 1f else -1f)
+        view.alpha = 0.78f
+        view.scaleX = 1f
+        view.scaleY = 1f
         view.translationX = shift
 
-        val alphaAnim = ObjectAnimator.ofFloat(view, View.ALPHA, 0.35f, 1f).apply {
-            duration = 160L
+        val alphaAnim = ObjectAnimator.ofFloat(view, View.ALPHA, 0.78f, 1f).apply {
+            duration = 125L
             interpolator = DEFAULT_EFFECTS
         }
-        val txAnim = ObjectAnimator.ofFloat(view, View.TRANSLATION_X, shift, 0f).apply {
-            duration = 260L
+        val moveAnim = ObjectAnimator.ofFloat(view, View.TRANSLATION_X, shift, 0f).apply {
+            duration = 175L
             interpolator = STANDARD_FAST_SPATIAL
         }
-        val sxAnim = ObjectAnimator.ofFloat(view, View.SCALE_X, 0.975f, 1f).apply {
-            duration = 260L
-            interpolator = STANDARD_FAST_SPATIAL
-        }
-        val syAnim = ObjectAnimator.ofFloat(view, View.SCALE_Y, 0.975f, 1f).apply {
-            duration = 260L
-            interpolator = STANDARD_FAST_SPATIAL
-        }
-        startManagedTransition(view, AnimatorSet().apply { playTogether(alphaAnim, txAnim, sxAnim, syAnim) })
+        startManagedTransition(view, AnimatorSet().apply { playTogether(alphaAnim, moveAnim) })
     }
 
     fun animateHomeVisibility(homeOverlay: View, showHome: Boolean, onHidden: (() -> Unit)? = null) {
+        cancelManagedTransition(homeOverlay)
+        homeOverlay.translationX = 0f
+        val shift = 10f * homeOverlay.resources.displayMetrics.density
         if (reducedMotionEnabled) {
-            homeOverlay.animate().cancel()
             homeOverlay.alpha = 1f
-            homeOverlay.scaleX = 1f
-            homeOverlay.scaleY = 1f
-            homeOverlay.translationX = 0f
             homeOverlay.translationY = 0f
             if (showHome) {
                 homeOverlay.visibility = View.VISIBLE
@@ -599,53 +604,53 @@ object AnimKit {
             }
             return
         }
-        homeOverlay.animate().cancel()
-        homeOverlay.translationX = 0f
-        homeOverlay.translationY = 0f
         if (showHome) {
-            if (homeOverlay.visibility == View.VISIBLE && homeOverlay.alpha >= 0.99f && homeOverlay.scaleX >= 0.99f) {
-                homeOverlay.scaleX = 1f
-                homeOverlay.scaleY = 1f
+            if (homeOverlay.visibility == View.VISIBLE && homeOverlay.alpha >= 0.99f &&
+                kotlin.math.abs(homeOverlay.translationY) < 0.5f
+            ) {
+                homeOverlay.alpha = 1f
+                homeOverlay.translationY = 0f
                 return
             }
             homeOverlay.visibility = View.VISIBLE
             homeOverlay.alpha = 0f
-            homeOverlay.scaleX = 0.97f
-            homeOverlay.scaleY = 0.97f
-            beginMotionBlur(homeOverlay)
-            homeOverlay.animate()
-                .setUpdateListener { updateMotionBlur(homeOverlay) }
-                .alpha(1f)
-                .translationX(0f)
-                .translationY(0f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(240L)
-                .setInterpolator(STANDARD_FAST_SPATIAL)
-                .withEndAction { clearMotionBlur(homeOverlay) }
-                .start()
+            homeOverlay.translationY = shift
+            val alphaAnim = ObjectAnimator.ofFloat(homeOverlay, View.ALPHA, 0f, 1f).apply {
+                duration = 125L
+                interpolator = DEFAULT_EFFECTS
+            }
+            val moveAnim = ObjectAnimator.ofFloat(homeOverlay, View.TRANSLATION_Y, shift, 0f).apply {
+                duration = 165L
+                interpolator = STANDARD_FAST_SPATIAL
+            }
+            startManagedTransition(homeOverlay, AnimatorSet().apply { playTogether(alphaAnim, moveAnim) }) {
+                homeOverlay.alpha = 1f
+                homeOverlay.translationY = 0f
+            }
         } else {
             if (homeOverlay.visibility != View.VISIBLE) {
                 onHidden?.invoke()
                 return
             }
-            beginMotionBlur(homeOverlay)
-            homeOverlay.animate()
-                .setUpdateListener { updateMotionBlur(homeOverlay) }
-                .alpha(0f)
-                .scaleX(1.02f)
-                .scaleY(1.02f)
-                .setDuration(150L)
-                .setInterpolator(EMPHASIZED_ACCEL)
-                .withEndAction {
-                    homeOverlay.visibility = View.GONE
-                    homeOverlay.alpha = 1f
-                    homeOverlay.scaleX = 1f
-                    homeOverlay.scaleY = 1f
-                    clearMotionBlur(homeOverlay)
-                    onHidden?.invoke()
-                }
-                .start()
+            val exitShift = -4f * homeOverlay.resources.displayMetrics.density
+            val alphaAnim = ObjectAnimator.ofFloat(homeOverlay, View.ALPHA, homeOverlay.alpha, 0f).apply {
+                duration = 115L
+                interpolator = FAST_EFFECTS
+            }
+            val moveAnim = ObjectAnimator.ofFloat(
+                homeOverlay, View.TRANSLATION_Y, homeOverlay.translationY, exitShift
+            ).apply {
+                duration = 135L
+                interpolator = EMPHASIZED_ACCEL
+            }
+            startManagedTransition(homeOverlay, AnimatorSet().apply { playTogether(alphaAnim, moveAnim) }) {
+                homeOverlay.visibility = View.GONE
+                homeOverlay.alpha = 1f
+                homeOverlay.translationY = 0f
+                homeOverlay.scaleX = 1f
+                homeOverlay.scaleY = 1f
+                onHidden?.invoke()
+            }
         }
     }
 
@@ -669,31 +674,31 @@ object AnimKit {
     }
 
     private fun runStagger(view: View, index: Int, fromY: Float) {
+        val shift = fromY * view.resources.displayMetrics.density
         view.alpha = 0f
-        view.translationY = fromY
-        view.scaleX = 0.96f
-        view.scaleY = 0.96f
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
-            .alpha(1f)
-            .translationY(0f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setStartDelay((index * 24L).coerceAtMost(140L))
-            .setDuration(260L)
-            .setInterpolator(STANDARD_FAST_SPATIAL)
-            .withEndAction { clearMotionBlur(view) }
-            .start()
+        view.translationY = shift
+        view.scaleX = 1f
+        view.scaleY = 1f
+        val alphaAnim = ObjectAnimator.ofFloat(view, View.ALPHA, 0f, 1f).apply {
+            duration = 130L
+            interpolator = DEFAULT_EFFECTS
+        }
+        val moveAnim = ObjectAnimator.ofFloat(view, View.TRANSLATION_Y, shift, 0f).apply {
+            duration = 175L
+            interpolator = STANDARD_FAST_SPATIAL
+        }
+        startManagedTransition(view, AnimatorSet().apply {
+            startDelay = (index * 18L).coerceAtMost(90L)
+            playTogether(alphaAnim, moveAnim)
+        })
     }
 
-    const val COLD_START_REVEAL_DURATION_MS = 160L
+    const val COLD_START_REVEAL_DURATION_MS = 175L
     const val COLD_START_START_ALPHA = 0.88f
-    const val COLD_START_START_SCALE = 0.985f
 
-    /** Single lightweight, non-blocking cold-start reveal (never starts at alpha 0). */
+    /** Lightweight cold-start reveal: alpha + a small translation, with no scaling or blur work by default. */
     fun animateColdStartReveal(root: View) {
-        root.animate().cancel()
+        cancelManagedTransition(root)
         if (reducedMotionEnabled) {
             root.alpha = 1f
             root.scaleX = 1f
@@ -701,26 +706,21 @@ object AnimKit {
             root.translationY = 0f
             return
         }
-        val shiftPx = 12f * root.resources.displayMetrics.density
+        val shiftPx = 8f * root.resources.displayMetrics.density
         root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         root.alpha = COLD_START_START_ALPHA
-        root.scaleX = COLD_START_START_SCALE
-        root.scaleY = COLD_START_START_SCALE
+        root.scaleX = 1f
+        root.scaleY = 1f
         root.translationY = shiftPx
-        beginMotionBlur(root)
-        root.animate()
-            .setUpdateListener { updateMotionBlur(root) }
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationY(0f)
-            .setDuration(COLD_START_REVEAL_DURATION_MS)
-            .setInterpolator(STANDARD_FAST_SPATIAL)
-            .withEndAction {
-                root.setLayerType(View.LAYER_TYPE_NONE, null)
-                clearMotionBlur(root)
-            }
-            .start()
+        val alphaAnim = ObjectAnimator.ofFloat(root, View.ALPHA, COLD_START_START_ALPHA, 1f).apply {
+            duration = 140L
+            interpolator = DEFAULT_EFFECTS
+        }
+        val moveAnim = ObjectAnimator.ofFloat(root, View.TRANSLATION_Y, shiftPx, 0f).apply {
+            duration = COLD_START_REVEAL_DURATION_MS
+            interpolator = STANDARD_FAST_SPATIAL
+        }
+        startManagedTransition(root, AnimatorSet().apply { playTogether(alphaAnim, moveAnim) })
     }
 
     fun animateViewRemove(view: View, onEnd: () -> Unit) {
@@ -729,16 +729,20 @@ object AnimKit {
             return
         }
         view.animate().cancel()
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        val sampleMotionBlur = shouldSampleMotionBlur(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
             .alpha(0f)
             .scaleX(0.84f)
             .scaleY(0.84f)
             .setDuration(155L)
             .setInterpolator(EMPHASIZED_ACCEL)
-            .withEndAction { clearMotionBlur(view); onEnd() }
-            .start()
+            .withEndAction {
+                if (sampleMotionBlur) clearMotionBlur(view)
+                onEnd()
+            }
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
     }
 
     /**
@@ -749,20 +753,21 @@ object AnimKit {
         if (reducedMotionEnabled) return
         view.animate().cancel()
         view.alpha = 0f
-        view.scaleX = 0.94f
-        view.scaleY = 0.94f
-        view.translationY = 10f
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        view.scaleX = 0.96f
+        view.scaleY = 0.96f
+        view.translationY = 8f * view.resources.displayMetrics.density
+        val sampleMotionBlur = shouldSampleMotionBlur(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
             .translationY(0f)
-            .setDuration(260L)
-            .setInterpolator(EXPRESSIVE_FAST_SPATIAL)
-            .withEndAction { clearMotionBlur(view) }
-            .start()
+            .setDuration(185L)
+            .setInterpolator(STANDARD_FAST_SPATIAL)
+            .withEndAction { if (sampleMotionBlur) clearMotionBlur(view) }
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
     }
 
     /**
@@ -786,17 +791,18 @@ object AnimKit {
     fun animateTerminalLine(view: View, index: Int) {
         if (reducedMotionEnabled) return
         view.alpha = 0f
-        view.translationX = -8f
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        view.translationX = -8f * view.resources.displayMetrics.density
+        val sampleMotionBlur = shouldSampleMotionBlur(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
             .alpha(1f)
             .translationX(0f)
-            .setStartDelay((index.coerceIn(0, 10) * 12L))
-            .setDuration(170L)
+            .setStartDelay(index.coerceIn(0, 10) * 12L)
+            .setDuration(150L)
             .setInterpolator(FAST_EFFECTS)
-            .withEndAction { clearMotionBlur(view) }
-            .start()
+            .withEndAction { if (sampleMotionBlur) clearMotionBlur(view) }
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
     }
 
     /** Window-level panel entry used by compact assets: fade + small scale without moving outside bounds. */
@@ -804,16 +810,18 @@ object AnimKit {
         if (reducedMotionEnabled) return
         view.animate().cancel()
         view.alpha = 0f
-        view.translationY = 8f
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        view.translationY = 8f * view.resources.displayMetrics.density
+        val sampleMotionBlur = shouldSampleMotionBlur(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
             .alpha(1f)
             .translationY(0f)
-            .setStartDelay((index.coerceIn(0, 8) * 18L))
-            .setDuration(200L)
+            .setStartDelay(index.coerceIn(0, 8) * 18L)
+            .setDuration(165L)
             .setInterpolator(STANDARD_FAST_SPATIAL)
-            .withEndAction { clearMotionBlur(view) }
-            .start()
+            .withEndAction { if (sampleMotionBlur) clearMotionBlur(view) }
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
     }
+
 }
