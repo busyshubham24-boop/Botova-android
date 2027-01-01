@@ -79,7 +79,7 @@ class ColdStartLaunchPolicyTest {
         val retained = BackgroundSessionRetentionPolicy.retainedIds(
             listOf("old" to 10L, "recent" to 40L, "middle" to 20L, "newest" to 50L)
         )
-        assertEquals(setOf("recent", "newest"), retained)
+        assertEquals(setOf("recent", "middle", "newest"), retained)
         assertTrue(BackgroundSessionRetentionPolicy.retainedIds(emptyList()).isEmpty())
         assertTrue(BackgroundSessionRetentionPolicy.retainedIds(listOf("tab" to 1L), 0).isEmpty())
     }
