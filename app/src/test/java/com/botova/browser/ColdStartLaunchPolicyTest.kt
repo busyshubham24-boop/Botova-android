@@ -68,6 +68,16 @@ class ColdStartLaunchPolicyTest {
     }
 
     @Test
+    fun recentBackgroundSessionsStayWarmWhileOlderOnesAreEvicted() {
+        val retained = BackgroundSessionRetentionPolicy.retainedIds(
+            listOf("old" to 10L, "recent" to 40L, "middle" to 20L, "newest" to 50L)
+        )
+        assertEquals(setOf("recent", "newest"), retained)
+        assertTrue(BackgroundSessionRetentionPolicy.retainedIds(emptyList()).isEmpty())
+        assertTrue(BackgroundSessionRetentionPolicy.retainedIds(listOf("tab" to 1L), 0).isEmpty())
+    }
+
+    @Test
     fun coldStartRevealIsFastAndNeverStartsOpaqueBlack() {
         assertTrue(AnimKit.COLD_START_REVEAL_DURATION_MS in 100L..180L)
         assertTrue(AnimKit.COLD_START_START_ALPHA >= 0.85f)
