@@ -1457,6 +1457,13 @@ class MainActivity : Activity() {
             setSelectAllOnFocus(true)
             background = null
             setPadding(UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 7), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 7))
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    val candidate = AddressInputClassifier.classify(text?.toString().orEmpty())
+                    if (candidate is AddressInputAction.Navigate) app.speculativeConnect(candidate.url)
+                }
+                false
+            }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
@@ -2130,6 +2137,12 @@ class MainActivity : Activity() {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 8), UiKit.dp(this@MainActivity, 4), UiKit.dp(this@MainActivity, 8))
+                        setOnTouchListener { _, event ->
+                            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                                app.speculativeConnect(suggestion)
+                            }
+                            false
+                        }
                         setOnClickListener {
                             AnimKit.animateTap(this) {
                                 hideAddressBarSuggestions()
