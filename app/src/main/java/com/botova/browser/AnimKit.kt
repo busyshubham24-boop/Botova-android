@@ -824,12 +824,3 @@ object AnimKit {
     }
 
 }
-            .alpha(1f)
-            .translationY(0f)
-            .setStartDelay((index.coerceIn(0, 8) * 18L))
-            .setDuration(200L)
-            .setInterpolator(STANDARD_FAST_SPATIAL)
-            .withEndAction { clearMotionBlur(view) }
-            .start()
-    }
-}
