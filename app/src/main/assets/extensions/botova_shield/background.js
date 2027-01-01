@@ -111,6 +111,12 @@ function isGoogleSsoRequest(urlStr) {
   return false;
 }
 
+function isYouTubeNavigationHost(hostname) {
+  return hostname === "youtube.com" || hostname.endsWith(".youtube.com") ||
+    hostname === "youtu.be" || hostname.endsWith(".youtu.be") ||
+    hostname === "youtube-nocookie.com" || hostname.endsWith(".youtube-nocookie.com");
+}
+
 function stripParams(urlStr) {
   if (urlStr.indexOf("?") === -1) return null;
   try {
@@ -189,7 +195,8 @@ function onBeforeRequestHandler(details) {
 
   const isGoogleRedirect = (reqHost === "www.google.com" || reqHost === "google.com" || reqHost.endsWith(".google.com") || reqHost.endsWith("googleadservices.com")) &&
     (url.indexOf("/url?") !== -1 || url.indexOf("/aclk?") !== -1 || reqHost.endsWith("googleadservices.com"));
-  if (details.type === "main_frame" && config.stripTrackingParams && !paused && !isGoogleRedirect) {
+  if (details.type === "main_frame" && config.stripTrackingParams && !paused &&
+      !isGoogleRedirect && !isYouTubeNavigationHost(reqHost)) {
     const cleaned = stripParams(url);
     if (cleaned && cleaned !== url) {
       if (config.devToolsOpen) reqMeta.delete(details.requestId);
