@@ -501,6 +501,7 @@ class BotovaApp : Application() {
      * This is deliberately origin-only: no page is fetched, no cookies are sent, and
      * private browsing contexts never trigger speculative network activity.
      */
+    @Synchronized
     fun speculativeConnect(rawUrl: String) {
         if (prefs.privateSearchMode || tabManager.getActiveTab()?.isPrivate == true) return
         val uri = try {
