@@ -214,17 +214,15 @@ object BackgroundSessionRetentionPolicy {
         return sessionsByLastSelectedNanos
             .sortedByDescending { it.second }
             .take(maxRetained)
-            .mapTo(LinkedHashSet()) { it.first }
+            .mapTo(LinkedHashSet<String>()) { it.first }
     }
 }
 
 /**
- * Silent background cache maintenance policy (runs every 5th cold launch).
- * Clears strictly non-essential temporary caches; never touches cookies,
- * auth sessions, DOM storage, site data, permissions, or user files.
+ * Legacy automatic cache-cleanup hook. Automatic HTTP-cache eviction is disabled because
+ * preserving reusable responses is important for fast cold-page resurfacing.
  */
 object LaunchCacheMaintenancePolicy {
-    const val CLEANUP_INTERVAL_LAUNCHES = 5
 
     // Browser HTTP cache is part of fast cold-page surfacing. Clear it only on an explicit
     // user request (for example, the manual memory/cache maintenance action), never by launch count.
