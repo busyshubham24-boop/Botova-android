@@ -144,14 +144,22 @@ jobs:
               version_parts[-1] += 1
           next_name = ".".join(str(part) for part in version_parts)
 
-          gradle_text = (
-              gradle_text[:code_match.start(1)] + str(next_code) +
-              gradle_text[code_match.end(1):]
+          gradle_text, code_changed = re.subn(
+              r"(^[ \\t]*versionCode = )[0-9]+$",
+              lambda match: match.group(1) + str(next_code),
+              gradle_text,
+              count=1,
+              flags=re.MULTILINE,
           )
-          gradle_text = (
-              gradle_text[:name_match.start(1)] + next_name +
-              gradle_text[name_match.end(1):]
+          gradle_text, name_changed = re.subn(
+              r'(^[ \\t]*versionName = ")[0-9]+(?:\\.[0-9]+)*("$)',
+              lambda match: match.group(1) + next_name + match.group(2),
+              gradle_text,
+              count=1,
+              flags=re.MULTILINE,
           )
+          if code_changed != 1 or name_changed != 1:
+              raise SystemExit("Could not safely increment app version metadata")
           gradle_path.write_text(gradle_text, encoding="utf-8")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
