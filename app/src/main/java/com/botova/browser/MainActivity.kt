@@ -3850,7 +3850,10 @@ class MainActivity : Activity() {
             is AddressInputAction.Search -> app.prefs.resolveRawSearchUrl(action.query) ?: return
             AddressInputAction.Empty -> return
         }
-        val cleaned = if (app.prefs.stripTrackingParams && NativeCore.isLoaded) {
+        val cleaned = if (
+            app.prefs.stripTrackingParams && NativeCore.isLoaded &&
+            NetworkPrivacyPolicy.shouldStripTrackingParams(rawTarget)
+        ) {
             NativeCore.stripUrlParams(rawTarget)
         } else rawTarget
         val targetUrl = if (app.prefs.nsfwFilterEnabled) NsfwFilter.enforceSafeSearch(cleaned) else cleaned
