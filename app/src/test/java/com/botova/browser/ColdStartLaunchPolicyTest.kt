@@ -68,6 +68,38 @@ class ColdStartLaunchPolicyTest {
     }
 
     @Test
+    fun coldRestoreShowsRecordedPageUntilLiveContentStartsPainting() {
+        assertTrue(
+            ColdRestorePreviewPolicy.shouldShowRecordedPreview(
+                isHome = false, isColdRestoring = true,
+                hasPendingNavigation = false, isLoading = true
+            )
+        )
+        assertTrue(
+            ColdRestorePreviewPolicy.shouldKeepLiveViewVisible(
+                isColdRestoring = true, hasPendingNavigation = false
+            )
+        )
+        assertTrue(
+            ColdRestorePreviewPolicy.shouldShowRecordedPreview(
+                isHome = false, isColdRestoring = false,
+                hasPendingNavigation = true, isLoading = false
+            )
+        )
+        assertFalse(
+            ColdRestorePreviewPolicy.shouldKeepLiveViewVisible(
+                isColdRestoring = true, hasPendingNavigation = true
+            )
+        )
+        assertFalse(
+            ColdRestorePreviewPolicy.shouldShowRecordedPreview(
+                isHome = true, isColdRestoring = true,
+                hasPendingNavigation = false, isLoading = false
+            )
+        )
+    }
+
+    @Test
     fun automaticLaunchCleanupNeverPurgesReusableBrowserCache() {
         assertFalse(LaunchCacheMaintenancePolicy.shouldClearCaches(1))
         assertFalse(LaunchCacheMaintenancePolicy.shouldClearCaches(5))
