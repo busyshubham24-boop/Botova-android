@@ -180,10 +180,20 @@ object GitHubUpdateManager {
         val pendingRaw = prefs.pendingUpdateReleaseJson
         val cachedRelease = deserializePendingRelease(pendingRaw)
         if (cachedRelease != null) {
-            // WorkManager already performed the scheduled check. Surface its cached result
-            // without making another GitHub request on every app resume.
-            mainHandler.post { onUpdateAvailable(cachedRelease) }
-            return
+            val stillNewer = UpdateVersionPolicy.isNewerVersion(
+                cachedRelease.tagName,
+                cachedRelease.releaseName,
+                cachedRelease.apkAsset?.name,
+                currentVersionName(context)
+            )
+            if (stillNewer) {
+                // WorkManager already performed the scheduled check. Surface its cached result
+                // without making another GitHub request on every app resume.
+                mainHandler.post { onUpdateAvailable(cachedRelease) }
+                return
+            }
+            // The cached APK is now installed (or no longer newer); discard the stale notice.
+            prefs.pendingUpdateReleaseJson = null
         }
 
         checkForUpdates(context, prefs) { result ->
@@ -594,8 +604,7 @@ object GitHubUpdateManager {
             return
         }
 
-        // Preserve the candidate across process death while a user-selected installation is pending.
-        PrefsManager(activity.applicationContext).pendingUpdateReleaseJson = "pending"
+        // The verified release metadata remains cached until the new app version is installed.
         ioExecutor.execute {
             if (!isReleaseStillAvailable(activity.applicationContext, release)) {
                 PrefsManager(activity.applicationContext).pendingUpdateReleaseJson = null
