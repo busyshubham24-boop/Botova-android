@@ -3660,6 +3660,17 @@ class MainActivity : Activity() {
         allowDeferredBoot: Boolean = false
     ) {
         val tab = app.tabManager.getActiveTab() ?: return
+        // Reflect the selected tab before session attachment/restore can touch Gecko.
+        if (!urlInput.isFocused) {
+            val selectedUrl = if (tab.isHome) "" else tab.url
+            if (urlInput.text.toString() != selectedUrl) urlInput.setText(selectedUrl)
+        }
+        if (!tab.isHome && (tab.isLoading || tab.isColdRestoring)) {
+            progressTrickleAnim?.cancel()
+            progressBar.progress = 15
+            progressBar.alpha = 1f
+            progressBar.visibility = View.VISIBLE
+        }
         if (pullRefreshingTabId != null && pullRefreshingTabId != tab.id) {
             pullRefreshingTabId = null
             (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
