@@ -5,5 +5,5 @@
   "blocked_gecko_versions": [],
   "minimum_release_age_hours": 72,
   "minimum_review_age_hours": 72,
-  "maximum_rollout_percent": 10
+  "maximum_rollout_percent": 100
 }
