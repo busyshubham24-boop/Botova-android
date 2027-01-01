@@ -147,20 +147,26 @@ class TabSwitcherDialog(
             )
         }
         val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        var tabSnapshot = emptyList<TabItem>()
+        var renderedTabCount = 0
+        var pendingHighlightId: String? = null
 
-        lateinit var renderGrid: (highlightActiveId: String?) -> Unit
-        renderGrid = { highlightActiveId ->
-            grid.removeAllViews()
-            updateHeaderStats()
-            val tabs = app.tabManager.tabs.toList()
-            var idx = 0
-            while (idx < tabs.size) {
+        fun appendMoreTabRows() {
+            if (renderedTabCount >= tabSnapshot.size) return
+            // Keep the initial tab-switcher frame light. Only build the next six rows
+            // when the user approaches the end of the content already rendered.
+            val end = (renderedTabCount + 12).coerceAtMost(tabSnapshot.size)
+            var idx = renderedTabCount
+            while (idx < end) {
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
                 }
-                for (c in 0 until 2) {
-                    val tab = tabs.getOrNull(idx + c)
+                for (column in 0 until 2) {
+                    val tab = tabSnapshot.getOrNull(idx + column)
                     if (tab != null) {
                         val card = buildTabCard(
                             tab = tab,
@@ -174,13 +180,17 @@ class TabSwitcherDialog(
                                 renderGrid(if (newActiveId != prevActiveId) newActiveId else null)
                             }
                         )
-                        val lp = LinearLayout.LayoutParams(0, UiKit.dp(context, 196), 1f).apply {
-                            if (c == 0) marginEnd = UiKit.dp(context, 8)
+                        card.layoutParams = LinearLayout.LayoutParams(
+                            0,
+                            UiKit.dp(context, 196),
+                            1f
+                        ).apply {
+                            if (column == 0) marginEnd = UiKit.dp(context, 8)
                         }
-                        card.layoutParams = lp
                         row.addView(card)
-                        if (highlightActiveId != null && tab.id == highlightActiveId) {
+                        if (pendingHighlightId == tab.id) {
                             AnimKit.animateTabSwitch(card, direction = 1)
+                            pendingHighlightId = null
                         }
                     } else {
                         row.addView(View(context).apply {
@@ -192,10 +202,34 @@ class TabSwitcherDialog(
                 grid.addView(UiKit.spacer(context, 8))
                 idx += 2
             }
+            renderedTabCount = end
         }
-        renderGrid(null)
+
+        lateinit var renderGrid: (highlightActiveId: String?) -> Unit
+        renderGrid = { highlightActiveId ->
+            grid.removeAllViews()
+            scroll.scrollTo(0, 0)
+            updateHeaderStats()
+            tabSnapshot = app.tabManager.tabs.toList()
+            renderedTabCount = 0
+            pendingHighlightId = highlightActiveId
+            appendMoreTabRows()
+            scroll.post {
+                if (scroll.isShown && renderedTabCount < tabSnapshot.size) {
+                    val content = scroll.getChildAt(0)
+                    val remaining = (content?.bottom ?: 0) - scroll.height
+                    if (remaining <= scroll.height) appendMoreTabRows()
+                }
+            }
+        }
 
         scroll.addView(grid)
+        scroll.setOnScrollChangeListener { view, _, scrollY, _, _ ->
+            val content = (view as? ScrollView)?.getChildAt(0) ?: return@setOnScrollChangeListener
+            val remaining = content.bottom - (view.height + scrollY)
+            if (remaining <= view.height * 1.5f) appendMoreTabRows()
+        }
+        renderGrid(null)
         root.addView(scroll)
         root.addView(UiKit.spacer(context, 10))
 
