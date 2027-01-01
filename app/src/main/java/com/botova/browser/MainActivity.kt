@@ -227,11 +227,10 @@ class MainActivity : Activity() {
     private var progressTrickleAnim: android.animation.ObjectAnimator? = null
     private var pendingProgressValue: Int = 0
     private var lastProgressUiAtMs: Long = 0L
-    private val firstPaintedTabIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val progressUiRunnable = Runnable {
         if (!isFinishing && !isDestroyed) {
             val tab = app.tabManager.getActiveTab()
-            if (tab != null && tab.isLoading && !firstPaintedTabIds.contains(tab.id)) {
+            if (tab != null && tab.isLoading && !tab.hasPaintedCurrentNavigation) {
                 progressTrickleAnim?.cancel()
                 progressBar.progress = pendingProgressValue.coerceIn(1, 99)
                 progressBar.alpha = 1f
@@ -481,7 +480,6 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         networkStateHandler.removeCallbacks(progressUiRunnable)
         progressTrickleAnim?.cancel()
-        firstPaintedTabIds.clear()
         unregisterNetworkCallback()
         if (isFinishing && app.prefs.clearHistoryOnExit) {
             app.prefs.clearHistory()
@@ -3297,7 +3295,7 @@ class MainActivity : Activity() {
             override fun onFirstContentfulPaint(session: GeckoSession) {
                 // Gecko has painted real page content. Hide the indicator now, even if
                 // images, scripts, ads, or other subresources are still loading.
-                firstPaintedTabIds.add(tab.id)
+                tab.hasPaintedCurrentNavigation = true
                 networkStateHandler.removeCallbacks(progressUiRunnable)
                 val wasColdRestoring = tab.isColdRestoring
                 tab.isColdRestoring = false
@@ -3489,7 +3487,7 @@ class MainActivity : Activity() {
                     tab.awaitingGeckoOpen = false
                 }
                 if (url.isNotBlank() && url != "about:blank") {
-                    firstPaintedTabIds.remove(tab.id)
+                    tab.hasPaintedCurrentNavigation = false
                     tab.progress = 0
                     tab.isHomePage = false
                     tab.isLoading = true
@@ -3563,7 +3561,7 @@ class MainActivity : Activity() {
                 if (tab.id != app.tabManager.activeTabId || isFinishing || isDestroyed) return
                 // Once content is on screen, later network/resource progress must not
                 // bring the loading bar back.
-                if (firstPaintedTabIds.contains(tab.id)) {
+                if (tab.hasPaintedCurrentNavigation) {
                     networkStateHandler.removeCallbacks(progressUiRunnable)
                     return
                 }
@@ -3699,7 +3697,7 @@ class MainActivity : Activity() {
         progressTrickleAnim?.cancel()
         progressBar.animate().cancel()
         progressBar.alpha = 1f
-        if (!tab.isHome && tab.isLoading && !firstPaintedTabIds.contains(tab.id) &&
+        if (!tab.isHome && tab.isLoading && !tab.hasPaintedCurrentNavigation &&
             tab.progress in 1..99) {
             progressBar.progress = tab.progress
             progressBar.visibility = View.VISIBLE
@@ -3975,7 +3973,7 @@ class MainActivity : Activity() {
         tab.pendingNavigationUrl = null
         tab.isLoading = true
         tab.progress = 0
-        firstPaintedTabIds.remove(tab.id)
+        tab.hasPaintedCurrentNavigation = false
         tab.pageStatus = if (blockedByNsfw) TabPageStatus.LOADED.storageValue
             else TabPageStatus.LOADING.storageValue
         val session = app.tabManager.ensureSession(tab, ::bindSessionDelegates)
