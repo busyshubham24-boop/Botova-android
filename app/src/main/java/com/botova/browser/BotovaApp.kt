@@ -484,6 +484,35 @@ class BotovaApp : Application() {
         }
     }
 
+    /**
+     * Warm a likely next origin through Gecko's own network stack so its DNS/TCP/TLS
+     * connection can be reused by the subsequent GeckoSession navigation.
+     *
+     * This is deliberately origin-only: no page is fetched, no cookies are sent, and
+     * private browsing contexts never trigger speculative network activity.
+     */
+    fun speculativeConnect(rawUrl: String) {
+        if (prefs.privateSearchMode || tabManager.getActiveTab()?.isPrivate == true) return
+        val runtime = _geckoRuntime ?: return
+        val uri = try {
+            java.net.URI(rawUrl.trim())
+        } catch (_: Exception) {
+            return
+        }
+        val scheme = uri.scheme?.lowercase()
+        if ((scheme != "http" && scheme != "https") || uri.host.isNullOrBlank()) return
+        val safeOrigin = try {
+            java.net.URI(scheme, null, uri.host, uri.port, null, null, null).toASCIIString()
+        } catch (_: Exception) {
+            return
+        }
+        runCatching {
+            val executor = _geckoWebExecutor
+                ?: org.mozilla.geckoview.GeckoWebExecutor(runtime).also { _geckoWebExecutor = it }
+            executor.speculativeConnect(safeOrigin)
+        }
+    }
+
     fun applyNetworkPrivacyPrefs(runtime: GeckoRuntime? = _geckoRuntime) {
         val rt = runtime ?: return
         NetworkPrivacyPolicy.applyRuntimePrefs(rt, prefs.echEnabled, prefs.webrtcLeakProtection)
