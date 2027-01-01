@@ -2218,6 +2218,7 @@ class PrefsManager(private val appContext: Context) {
     fun recordHistory(title: String, url: String) {
         if (!url.startsWith("http")) return
         synchronized(historyWriteLock) {
+            pendingHistoryWrites.remove(url)
             pendingHistoryWrites[url] =
                 HistoryItem(title.ifBlank { url }, url, System.currentTimeMillis())
             if (historyWriteScheduled) return
