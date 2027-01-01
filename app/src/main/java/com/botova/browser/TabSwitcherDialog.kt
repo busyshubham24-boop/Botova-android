@@ -150,6 +150,7 @@ class TabSwitcherDialog(
         var tabSnapshot = emptyList<TabItem>()
         var renderedTabCount = 0
         var pendingHighlightId: String? = null
+        lateinit var renderGrid: (highlightActiveId: String?) -> Unit
 
         fun appendMoreTabRows() {
             if (renderedTabCount >= tabSnapshot.size) return
@@ -205,7 +206,6 @@ class TabSwitcherDialog(
             renderedTabCount = end
         }
 
-        lateinit var renderGrid: (highlightActiveId: String?) -> Unit
         renderGrid = { highlightActiveId ->
             grid.removeAllViews()
             scroll.scrollTo(0, 0)
