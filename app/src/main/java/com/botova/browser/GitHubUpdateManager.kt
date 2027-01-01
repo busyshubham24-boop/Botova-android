@@ -176,27 +176,33 @@ object GitHubUpdateManager {
         onUpdateAvailable: (GitHubReleaseInfo) -> Unit
     ) {
         if (!prefs.autoCheckUpdates) return
-        if (!prefs.pendingUpdateReleaseJson.isNullOrBlank()) {
-            // Keep the durable marker until live policy/release checks complete successfully.
-            val appContext = context.applicationContext
-            val currentVersion = currentVersionName(appContext)
-            ioExecutor.execute {
-                when (val result = fetchLatestReleaseBlocking(currentVersion)) {
-                    is UpdateCheckResult.UpdateAvailable -> {
-                        mainHandler.post { onUpdateAvailable(result.release) }
-                    }
-                    is UpdateCheckResult.UpToDate -> {
-                        prefs.pendingUpdateReleaseJson = null
-                    }
-                    is UpdateCheckResult.Error -> {
-                        // Keep pending marker: policy/network failure must not erase recovery state.
-                    }
-                }
-            }
+
+        val pendingRaw = prefs.pendingUpdateReleaseJson
+        val cachedRelease = deserializePendingRelease(pendingRaw)
+        if (cachedRelease != null) {
+            // WorkManager already performed the scheduled check. Surface its cached result
+            // without making another GitHub request on every app resume.
+            mainHandler.post { onUpdateAvailable(cachedRelease) }
             return
         }
+
         checkForUpdates(context, prefs) { result ->
-            if (result is UpdateCheckResult.UpdateAvailable) onUpdateAvailable(result.release)
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    prefs.pendingUpdateReleaseJson = serializePendingRelease(result.release)
+                    onUpdateAvailable(result.release)
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    // Keep the legacy "pending" marker when the 48-hour gate suppressed
+                    // the request; clear it only after a real successful no-update response.
+                    if (result.latestTag != "checked-within-48-hours") {
+                        prefs.pendingUpdateReleaseJson = null
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    // Keep a legacy pending marker through transient policy/network failures.
+                }
+            }
         }
     }
 
@@ -210,9 +216,13 @@ object GitHubUpdateManager {
         }
 
         try {
-            val result = fetchLatestReleaseBlocking(currentVersionName(appContext))
-            prefs.pendingUpdateReleaseJson =
-                if (result is UpdateCheckResult.UpdateAvailable) "pending" else null
+            when (val result = fetchLatestReleaseBlocking(currentVersionName(appContext))) {
+                is UpdateCheckResult.UpdateAvailable ->
+                    prefs.pendingUpdateReleaseJson = serializePendingRelease(result.release)
+                is UpdateCheckResult.UpToDate ->
+                    prefs.pendingUpdateReleaseJson = null
+                is UpdateCheckResult.Error -> Unit
+            }
         } finally {
             prefs.completeUpdateCheck(System.currentTimeMillis())
         }
@@ -259,6 +269,64 @@ object GitHubUpdateManager {
             }
             mainHandler.post { onResult(result) }
         }
+    }
+
+    private fun serializePendingRelease(release: GitHubReleaseInfo): String {
+        val asset = release.apkAsset ?: throw IllegalArgumentException("Release has no APK asset")
+        return JSONObject()
+            .put("tag", release.tagName)
+            .put("name", release.releaseName)
+            .put("display", release.displayVersion)
+            .put("notes", release.releaseNotes)
+            .put("url", release.htmlUrl)
+            .put("published_at", release.publishedAtMs)
+            .put(
+                "asset",
+                JSONObject()
+                    .put("name", asset.name)
+                    .put("url", asset.downloadUrl)
+                    .put("size", asset.sizeBytes)
+                    .put("digest", asset.sha256Digest ?: JSONObject.NULL)
+            )
+            .toString()
+    }
+
+    private fun deserializePendingRelease(raw: String?): GitHubReleaseInfo? {
+        if (raw.isNullOrBlank() || raw == "pending") return null
+        return runCatching {
+            require(raw.length <= 160_000) { "Cached release metadata is oversized" }
+            val json = JSONObject(raw)
+            val tag = json.getString("tag").trim()
+            val name = json.getString("name").take(256)
+            val display = json.getString("display").take(256)
+            val notes = json.optString("notes").take(100_000)
+            val htmlUrl = json.getString("url").trim()
+            val htmlUri = URI(htmlUrl)
+            require(tag.isNotBlank() && tag.length <= 128)
+            require(htmlUri.scheme == "https" && htmlUri.host?.lowercase() == "github.com")
+
+            val assetJson = json.getJSONObject("asset")
+            val asset = ReleaseApkAsset(
+                name = assetJson.getString("name").take(256),
+                downloadUrl = assetJson.getString("url"),
+                sizeBytes = assetJson.getLong("size"),
+                sha256Digest = assetJson.optString("digest").takeIf {
+                    it.isNotBlank() && it != "null"
+                }
+            )
+            require(UpdateVersionPolicy.isAllowedDownloadUrl(asset.downloadUrl))
+            require(asset.sizeBytes in 1..UpdateVersionPolicy.MAX_APK_BYTES)
+            require(UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest) != null)
+            GitHubReleaseInfo(
+                tagName = tag,
+                releaseName = name,
+                displayVersion = display,
+                releaseNotes = notes,
+                htmlUrl = htmlUrl,
+                apkAsset = asset,
+                publishedAtMs = json.optLong("published_at", 0L)
+            )
+        }.getOrNull()
     }
 
     private fun readUtf8Limited(connection: HttpURLConnection, maximumBytes: Int): String {
