@@ -32,6 +32,22 @@ data class ResolvedDohConfig(
  * protection. Keeps settings validation testable without Android or Gecko.
  */
 object NetworkPrivacyPolicy {
+    /**
+     * YouTube share URLs use parameters such as "si" as part of the incoming link context.
+     * Rewriting those main-frame URLs can force a second navigation before first paint.
+     */
+    fun shouldStripTrackingParams(url: String): Boolean {
+        val host = try {
+            java.net.URI(url).host?.lowercase()?.trimEnd('.')
+        } catch (_: Exception) {
+            null
+        } ?: return true
+        val isYouTubeHost = host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtu.be" || host.endsWith(".youtu.be") ||
+            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
+        return !isYouTubeHost
+    }
+
     const val PREF_ECH_DNS = "network.dns.echconfig.enabled"
     const val PREF_ECH_HTTP3 = "network.dns.http3_echconfig.enabled"
     const val PREF_WEBRTC_ADDRESS_ONLY = "media.peerconnection.ice.default_address_only"
