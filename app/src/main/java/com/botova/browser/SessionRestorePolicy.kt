@@ -200,6 +200,25 @@ enum class TabPageStatus(val storageValue: String) {
 }
 
 /**
+ * Keeps a small LRU window of background Gecko sessions alive. Older sessions are still
+ * closed to bound memory use, while recent tabs can be resurfaced without a cold restore.
+ */
+object BackgroundSessionRetentionPolicy {
+    const val MAX_BACKGROUND_SESSIONS = 3
+
+    fun retainedIds(
+        sessionsByLastSelectedNanos: List<Pair<String, Long>>,
+        maxRetained: Int = MAX_BACKGROUND_SESSIONS
+    ): Set<String> {
+        if (maxRetained <= 0) return emptySet()
+        return sessionsByLastSelectedNanos
+            .sortedByDescending { it.second }
+            .take(maxRetained)
+            .mapTo(LinkedHashSet()) { it.first }
+    }
+}
+
+/**
  * Silent background cache maintenance policy (runs every 5th cold launch).
  * Clears strictly non-essential temporary caches; never touches cookies,
  * auth sessions, DOM storage, site data, permissions, or user files.
