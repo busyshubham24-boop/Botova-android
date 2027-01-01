@@ -24,6 +24,7 @@ data class TabItem(
     var isHomePage: Boolean = true,
     var isLoading: Boolean = false,
     var isHibernated: Boolean = false,
+    var isColdRestoring: Boolean = false,
     var isCrashed: Boolean = false,
     var lastCrashTimeMs: Long = 0L,
     var blockedOnTab: Int = 0,
@@ -267,6 +268,9 @@ class TabManager(
         }
         activeTabId = target.id
         val wasHibernatedOrCrashed = target.isHibernated || target.isCrashed || target.session == null
+        target.isColdRestoring = wasHibernatedOrCrashed &&
+            !target.isPrivate && target.hasRecordedPage &&
+            SessionRestorePolicy.isPersistableUrl(target.url)
         target.isCrashed = false
         if (!isNetworkAvailable() && target.session == null && target.savedSessionState == null &&
             !target.isHomePage && SessionRestorePolicy.isPersistableUrl(target.url)) {
