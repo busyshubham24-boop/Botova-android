@@ -13,6 +13,8 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.StorageController
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 data class TabItem(
     val id: String = UUID.randomUUID().toString().take(8),
@@ -96,6 +98,10 @@ class TabManager(
         }
     }
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val persistGeneration = AtomicLong(0L)
+    private val persistExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "botova-tab-state-writer").apply { isDaemon = true }
+    }
     val tabs = mutableListOf<TabItem>()
     var activeTabId: String? = null
         private set
@@ -107,6 +113,8 @@ class TabManager(
     }
 
     fun persistTabs() {
+        // Snapshot mutable tab state on the caller thread, then do filtering, JSON
+        // serialization and SharedPreferences writes on one background worker.
         val candidates = tabs.map {
             PersistableTabCandidate(
                 id = it.id,
@@ -123,12 +131,26 @@ class TabManager(
                 previewTitle = it.previewTitle
             )
         }
-        val (records, activeIdx) = SessionRestorePolicy.filterPersistableTabs(candidates, activeTabId)
-        if (records.isEmpty()) {
-            prefs.clearSavedSessionTabs()
-            return
+        val selectedId = activeTabId
+        val generation = persistGeneration.incrementAndGet()
+        persistExecutor.execute {
+            // Navigation can emit several updates in quick succession. Only the newest
+            // snapshot needs to hit disk; older queued writes are discarded.
+            if (generation != persistGeneration.get()) return@execute
+            val (records, activeIdx) =
+                SessionRestorePolicy.filterPersistableTabs(candidates, selectedId)
+            if (generation != persistGeneration.get()) return@execute
+            if (records.isEmpty()) {
+                prefs.clearSavedSessionTabs()
+            } else {
+                prefs.saveSessionTabs(records, activeIdx)
+            }
         }
-        prefs.saveSessionTabs(records, activeIdx)
+    }
+
+    private fun clearPersistedTabs() {
+        persistGeneration.incrementAndGet()
+        prefs.clearSavedSessionTabs()
     }
 
     fun restoreSavedTabs(
@@ -168,7 +190,7 @@ class TabManager(
                 selectTab(target.id, delegateBinder, deferSession = deferSession)
             }
         } else {
-            if (rawSaved.isNotEmpty()) prefs.clearSavedSessionTabs()
+            if (rawSaved.isNotEmpty()) clearPersistedTabs()
             createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder, deferSession = deferSession)
         }
     }
@@ -428,7 +450,7 @@ class TabManager(
             tab.stagedVisualUploadHost = null
         }
         tabs.clear()
-        prefs.clearSavedSessionTabs()
+        clearPersistedTabs()
         // Closing tabs is not a request to erase shared profile data.
         // Keep cookies, site storage, and browsing history intact.
         return createTab(url = "", isPrivate = false, select = true, delegateBinder = delegateBinder)
