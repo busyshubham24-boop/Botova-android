@@ -48,7 +48,9 @@ data class TabItem(
     // Visual Search staging belongs to this tab and is never persisted.
     var stagedVisualUploadFile: File? = null,
     var stagedVisualUploadHost: String? = null,
-    var stagedVisualSearchQuery: String = ""
+    var stagedVisualSearchQuery: String = "",
+    // Monotonic in-process recency for deciding which background sessions stay resident.
+    var lastSelectedAtNs: Long = 0L
 ) {
     val isHome: Boolean get() = isHomePage
 }
@@ -235,6 +237,7 @@ class TabManager(
                 else -> TabPageStatus.IDLE.storageValue
             }
         )
+        if (select) tab.lastSelectedAtNs = System.nanoTime()
         tabs.add(tab)
         if (select) {
             activeTabId = tab.id
@@ -258,6 +261,7 @@ class TabManager(
                 try { oldSession.setActive(false) } catch (_: Exception) {}
             }
         }
+        target.lastSelectedAtNs = System.nanoTime()
         if (prefs.autoHibernateTabs) {
             hibernateBackgroundTabs(exceptId = tabId)
         }
@@ -360,10 +364,25 @@ class TabManager(
             else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
     }
 
-    fun hibernateBackgroundTabs(exceptId: String? = activeTabId): Int {
+    fun hibernateBackgroundTabs(
+        exceptId: String? = activeTabId,
+        force: Boolean = false
+    ): Int {
+        val keepAliveIds = if (force) {
+            emptySet()
+        } else {
+            BackgroundSessionRetentionPolicy.retainedIds(
+                tabs.asSequence()
+                    .filter { it.id != exceptId && it.session != null }
+                    .map { it.id to it.lastSelectedAtNs }
+                    .toList()
+            )
+        }
         var count = 0
         for (tab in tabs) {
-            if (tab.id != exceptId && tab.session != null) {
+            if (tab.id != exceptId && tab.session != null &&
+                (force || tab.id !in keepAliveIds)
+            ) {
                 try {
                     tab.session?.setActive(false)
                     tab.session?.close()
@@ -469,7 +488,7 @@ class TabManager(
      * 3. Awaits GeckoView ALL_CACHES clear, then performs two-pass GC & reports final memory
      */
     fun trimMemory(onComplete: ((hibernatedCount: Int, finalMb: Int) -> Unit)? = null): Int {
-        val hibernated = hibernateBackgroundTabs(exceptId = activeTabId)
+        val hibernated = hibernateBackgroundTabs(exceptId = activeTabId, force = true)
         for (tab in tabs) {
             if (tab.id != activeTabId) {
                 tab.thumbnail?.let { bmp ->
