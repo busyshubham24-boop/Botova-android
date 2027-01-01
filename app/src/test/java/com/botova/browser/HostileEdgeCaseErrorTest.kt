@@ -145,14 +145,10 @@ class HostileEdgeCaseErrorTest {
     // ---- 7. Silent 5th-launch cache cleanup policy (Issue #26) ----
 
     @Test
-    fun launchCacheMaintenanceRunsStrictlyEveryFifthLaunchAndProtectsCookies() {
+    fun automaticLaunchCleanupStaysDisabledAndExplicitCacheFlagsProtectSiteData() {
         assertFalse(LaunchCacheMaintenancePolicy.shouldClearCaches(0))
         assertFalse(LaunchCacheMaintenancePolicy.shouldClearCaches(-5))
-        for (n in 1..4) assertFalse("Should not clear on launch $n", LaunchCacheMaintenancePolicy.shouldClearCaches(n))
-        assertTrue(LaunchCacheMaintenancePolicy.shouldClearCaches(5))
-        for (n in 6..9) assertFalse("Should not clear on launch $n", LaunchCacheMaintenancePolicy.shouldClearCaches(n))
-        assertTrue(LaunchCacheMaintenancePolicy.shouldClearCaches(10))
-        assertTrue(LaunchCacheMaintenancePolicy.shouldClearCaches(15))
+        for (n in 1..20) assertFalse("Automatic cleanup must stay disabled on launch $n", LaunchCacheMaintenancePolicy.shouldClearCaches(n))
 
         val flags = LaunchCacheMaintenancePolicy.safeGeckoClearFlags()
         assertEquals(org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES, flags)
