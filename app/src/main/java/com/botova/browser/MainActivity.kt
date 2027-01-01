@@ -265,9 +265,6 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val shouldRunSilentCacheCleanup = if (savedInstanceState == null) {
-            LaunchCacheMaintenancePolicy.shouldClearCaches(app.prefs.incrementLaunchCount())
-        } else false
         if (savedInstanceState == null) {
             AnimKit.animateColdStartReveal(rootLayout)
         }
@@ -364,12 +361,6 @@ class MainActivity : Activity() {
                     false
                 }
             }
-        }
-        if (shouldRunSilentCacheCleanup) {
-            rootLayout.postDelayed({
-                if (isFinishing || isDestroyed) return@postDelayed
-                runSilentPeriodicCacheCleanup()
-            }, 3600L)
         }
         rootLayout.postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
