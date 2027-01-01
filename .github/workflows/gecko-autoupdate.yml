@@ -68,7 +68,7 @@ jobs:
           numeric_versions = []
           for item in root.findall("./versioning/versions/version"):
               value = (item.text or "").strip()
-              if re.fullmatch(r"[0-9]+(?:\\.[0-9]+)+", value):
+              if re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", value):
                   numeric_versions.append(value)
           if not numeric_versions:
               raise SystemExit("No numeric stable GeckoView versions were found")
@@ -100,16 +100,16 @@ jobs:
           if not current_match:
               raise SystemExit("Single-source geckoViewVersion pin was not found")
           current = current_match.group(1)
-          if not re.fullmatch(r"[0-9]+(?:\\.[0-9]+)+", current):
+          if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", current):
               raise SystemExit("Current GeckoView version is malformed")
 
           key = lambda value: tuple(int(part) for part in value.split("."))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"current={current}\\n")
-              output.write(f"latest={latest}\\n")
+              output.write(f"current={current}\n")
+              output.write(f"latest={latest}\n")
 
           if key(latest) <= key(current):
-              output.write("update_available=false\\n")
+              output.write("update_available=false\n")
               print(f"GeckoView ARM64 is current: {current}")
               raise SystemExit(0)
 
@@ -124,12 +124,12 @@ jobs:
               raise SystemExit("Expected to update exactly one GeckoView version pin")
 
           code_match = re.search(
-              r'^[ \\t]*versionCode = ([0-9]+)$',
+              r'^[ \t]*versionCode = ([0-9]+)$',
               gradle_text,
               re.MULTILINE,
           )
           name_match = re.search(
-              r'^[ \\t]*versionName = "([0-9]+(?:\\.[0-9]+)*)"$',
+              r'^[ \t]*versionName = "([0-9]+(?:\.[0-9]+)*)"$',
               gradle_text,
               re.MULTILINE,
           )
@@ -155,9 +155,9 @@ jobs:
           gradle_path.write_text(gradle_text, encoding="utf-8")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("update_available=true\\n")
-              output.write(f"version_name={next_name}\\n")
-              output.write(f"version_code={next_code}\\n")
+              output.write("update_available=true\n")
+              output.write(f"version_name={next_name}\n")
+              output.write(f"version_code={next_code}\n")
           print(f"Prepared GeckoView ARM64 update {current} -> {latest}")
 
           PY
