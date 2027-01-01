@@ -225,6 +225,20 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     private var backInvokedCallback: Any? = null
     private var progressTrickleAnim: android.animation.ObjectAnimator? = null
+    private var pendingProgressValue: Int = 0
+    private var lastProgressUiAtMs: Long = 0L
+    private val progressUiRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) {
+            val tab = app.tabManager.getActiveTab()
+            if (tab != null && tab.isLoading) {
+                progressTrickleAnim?.cancel()
+                progressBar.progress = pendingProgressValue.coerceIn(1, 99)
+                progressBar.alpha = 1f
+                progressBar.visibility = View.VISIBLE
+                lastProgressUiAtMs = android.os.SystemClock.uptimeMillis()
+            }
+        }
+    }
     private val networkStateHandler = Handler(Looper.getMainLooper())
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var pendingNetworkSync: Runnable? = null
@@ -3462,10 +3476,10 @@ class MainActivity : Activity() {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
                         ensureActiveSessionAttached(tab, session)
                         progressTrickleAnim?.cancel()
-                        progressBar.progress = 8
+                        progressBar.progress = maxOf(progressBar.progress, 15)
                         progressBar.alpha = 1f
                         progressBar.visibility = View.VISIBLE
-                        progressTrickleAnim = android.animation.ObjectAnimator.ofInt(progressBar, "progress", 8, 38).apply {
+                        progressTrickleAnim = android.animation.ObjectAnimator.ofInt(progressBar, "progress", progressBar.progress, 38).apply {
                             duration = 900L
                             interpolator = android.view.animation.DecelerateInterpolator()
                             start()
@@ -3522,20 +3536,24 @@ class MainActivity : Activity() {
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
                 tab.progress = progress
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
-                        progressTrickleAnim?.cancel()
-                        progressBar.progress = progress
-                        if (progress in 1..99) {
-                            progressBar.alpha = 1f
-                            progressBar.visibility = View.VISIBLE
-                        } else {
-                            AnimKit.animateFadeOut(progressBar, 200L) {
+                if (tab.id != app.tabManager.activeTabId || isFinishing || isDestroyed) return
+                if (progress >= 100) {
+                    networkStateHandler.removeCallbacks(progressUiRunnable)
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                            progressTrickleAnim?.cancel()
+                            AnimKit.animateFadeOut(progressBar, 160L) {
                                 progressBar.visibility = View.INVISIBLE
                             }
                         }
                     }
+                    return
                 }
+                pendingProgressValue = progress.coerceIn(1, 99)
+                val now = android.os.SystemClock.uptimeMillis()
+                val elapsed = now - lastProgressUiAtMs
+                networkStateHandler.removeCallbacks(progressUiRunnable)
+                networkStateHandler.postDelayed(progressUiRunnable, (48L - elapsed).coerceAtLeast(0L))
             }
         }
     }
@@ -3872,6 +3890,14 @@ class MainActivity : Activity() {
             NativeCore.stripUrlParams(rawTarget)
         } else rawTarget
         val targetUrl = if (app.prefs.nsfwFilterEnabled) NsfwFilter.enforceSafeSearch(cleaned) else cleaned
+
+        // Optimistic chrome feedback is committed before GeckoSession creation or navigation.
+        // This keeps the address field and progress affordance responsive even on a cold engine.
+        if (urlInput.text.toString() != targetUrl) urlInput.setText(targetUrl)
+        progressTrickleAnim?.cancel()
+        progressBar.progress = 15
+        progressBar.alpha = 1f
+        progressBar.visibility = View.VISIBLE
 
         val currentTab = app.tabManager.getActiveTab()
         val tab = if (app.prefs.privateSearchMode && (currentTab == null || !currentTab.isPrivate)) {
