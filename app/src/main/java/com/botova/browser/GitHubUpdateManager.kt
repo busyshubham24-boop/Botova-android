@@ -662,11 +662,11 @@ object GitHubUpdateManager {
     private fun isReleaseStillAvailable(context: Context, release: GitHubReleaseInfo): Boolean {
         return try {
             val current = fetchLatestReleaseBlocking(currentVersionName(context))
-            val approved = (current as? UpdateCheckResult.UpdateAvailable)?.release ?: return false
+            val latestRelease = (current as? UpdateCheckResult.UpdateAvailable)?.release ?: return false
             val originalAsset = release.apkAsset ?: return false
-            val currentAsset = approved.apkAsset ?: return false
-            approved.tagName == release.tagName &&
-                approved.publishedAtMs == release.publishedAtMs &&
+            val currentAsset = latestRelease.apkAsset ?: return false
+            latestRelease.tagName == release.tagName &&
+                latestRelease.publishedAtMs == release.publishedAtMs &&
                 UpdateSecurityPolicy.normalizeSha256(originalAsset.sha256Digest) ==
                     UpdateSecurityPolicy.normalizeSha256(currentAsset.sha256Digest) &&
                 originalAsset.sizeBytes == currentAsset.sizeBytes &&
