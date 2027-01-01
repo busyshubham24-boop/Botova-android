@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
 
 data class BookmarkItem(val title: String, val url: String, val addedAt: Long)
 data class HistoryItem(val title: String, val url: String, val visitedAt: Long)
@@ -506,6 +507,17 @@ class PrefsManager(private val appContext: Context) {
     private val prefs: SharedPreferences =
         appContext.applicationContext.getSharedPreferences("botova_prefs_v2", Context.MODE_PRIVATE)
     private val bookmarkIndexLock = Any()
+
+    // Navigation delegates can emit several location/title updates for one page load.
+    // Serialize and coalesce history writes off the UI thread instead of parsing and
+    // rewriting the full 300-entry history JSON for every redirect.
+    private val historyWriteLock = Any()
+    private val historyWriteExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "botova-history-writer").apply { isDaemon = true }
+    }
+    private val pendingHistoryWrites = LinkedHashMap<String, Pair<Long, HistoryItem>>()
+    private var historyWriteScheduled = false
+    private var historyWriteSequence = 0L
     @Volatile private var cachedBookmarksRaw: String? = null
     @Volatile private var cachedBookmarkUrls: Set<String> = emptySet()
 
@@ -2204,14 +2216,40 @@ class PrefsManager(private val appContext: Context) {
 
     fun recordHistory(title: String, url: String) {
         if (!url.startsWith("http")) return
-        val list = getHistory()
-        list.removeAll { it.url == url }
-        list.add(0, HistoryItem(title.ifBlank { url }, url, System.currentTimeMillis()))
-        val arr = JSONArray()
-        list.take(300).forEach {
-            arr.put(JSONObject().put("t", it.title).put("u", it.url).put("v", it.visitedAt))
+        synchronized(historyWriteLock) {
+            historyWriteSequence += 1L
+            pendingHistoryWrites[url] = historyWriteSequence to
+                HistoryItem(title.ifBlank { url }, url, System.currentTimeMillis())
+            if (historyWriteScheduled) return
+            historyWriteScheduled = true
+            historyWriteExecutor.execute { flushPendingHistoryWrites() }
         }
-        prefs.edit().putString("history_json", arr.toString()).apply()
+    }
+
+    private fun flushPendingHistoryWrites() {
+        while (true) {
+            synchronized(historyWriteLock) {
+                if (pendingHistoryWrites.isEmpty()) {
+                    historyWriteScheduled = false
+                    return
+                }
+                // Keep event order when multiple redirects arrive before the worker runs.
+                val updates = pendingHistoryWrites.values
+                    .sortedBy { it.first }
+                    .map { it.second }
+                pendingHistoryWrites.clear()
+                val list = getHistory()
+                updates.forEach { item ->
+                    list.removeAll { it.url == item.url }
+                    list.add(0, item)
+                }
+                val arr = JSONArray()
+                list.take(300).forEach {
+                    arr.put(JSONObject().put("t", it.title).put("u", it.url).put("v", it.visitedAt))
+                }
+                prefs.edit().putString("history_json", arr.toString()).apply()
+            }
+        }
     }
 
     var clearHistoryOnExit: Boolean
@@ -2219,8 +2257,13 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putBoolean("clear_history_on_exit", v).apply()
 
     fun clearHistory() {
-        // commit() so the wipe is on disk before the process can be killed.
-        prefs.edit().putString("history_json", "[]").commit()
+        // Serialize against the background writer so a queued navigation event cannot
+        // resurrect history immediately after the user clears it.
+        synchronized(historyWriteLock) {
+            pendingHistoryWrites.clear()
+            // commit() so the wipe is on disk before the process can be killed.
+            prefs.edit().putString("history_json", "[]").commit()
+        }
     }
 
     fun getDownloads(): MutableList<DownloadRecord> {
