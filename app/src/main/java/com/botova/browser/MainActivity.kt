@@ -203,6 +203,7 @@ class MainActivity : Activity() {
         }
 
     private var lastScrollY: Int = 0
+    private var pullRefreshingTabId: String? = null
     private var skipFirstResumeRefresh: Boolean = true
     private var isBarCompressed: Boolean = false
     private var isVideoFullscreen: Boolean = false
@@ -1011,10 +1012,12 @@ class MainActivity : Activity() {
                 if (tab != null && !tab.isHome && !isVideoFullscreen && lastScrollY <= 0) {
                     // A pull is a reload, never a stop command. Chrome restarts the
                     // current navigation when the user deliberately pulls to refresh.
+                    pullRefreshingTabId = tab.id
                     requestTabReload(tab)
                     // Offline/pending reloads do not receive a Gecko page-stop callback.
                     (activityRoot as? GestureChromeLayout)?.post {
                         if (!tab.isLoading) {
+                            if (pullRefreshingTabId == tab.id) pullRefreshingTabId = null
                             (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
                         }
                     }
@@ -3491,6 +3494,7 @@ class MainActivity : Activity() {
                 app.tabManager.persistTabs()
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && tab.id == app.tabManager.activeTabId) {
+                        if (pullRefreshingTabId == tab.id) pullRefreshingTabId = null
                         (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
                         progressTrickleAnim?.cancel()
                         AnimKit.animateFadeOut(progressBar, 200L) {
@@ -3633,6 +3637,10 @@ class MainActivity : Activity() {
         allowDeferredBoot: Boolean = false
     ) {
         val tab = app.tabManager.getActiveTab() ?: return
+        if (pullRefreshingTabId != null && pullRefreshingTabId != tab.id) {
+            pullRefreshingTabId = null
+            (activityRoot as? GestureChromeLayout)?.setPullRefreshing(false)
+        }
         lastScrollY = 0
         if (!app.tabManager.isNetworkAvailable() && !tab.isHome && tab.session == null &&
             tab.savedSessionState == null && SessionRestorePolicy.isPersistableUrl(tab.url)) {
