@@ -59,6 +59,10 @@ object AnimKit {
         var vx: Float = 0f, var vy: Float = 0f, var rx: Float = -1f, var ry: Float = -1f,
         var effectTime: Long = 0L)
 
+    private fun shouldSampleMotionBlur(view: View): Boolean =
+        motionBlurEnabled && !reducedMotionEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isSurfaceBackedView(view)
+
     private fun beginMotionBlur(view: View) {
         if (!motionBlurEnabled || reducedMotionEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || isSurfaceBackedView(view)) {
             clearMotionBlur(view); return
@@ -724,16 +728,20 @@ object AnimKit {
             return
         }
         view.animate().cancel()
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        val sampleMotionBlur = shouldSampleMotionBlur(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
             .alpha(0f)
             .scaleX(0.84f)
             .scaleY(0.84f)
             .setDuration(155L)
             .setInterpolator(EMPHASIZED_ACCEL)
-            .withEndAction { clearMotionBlur(view); onEnd() }
-            .start()
+            .withEndAction {
+                if (sampleMotionBlur) clearMotionBlur(view)
+                onEnd()
+            }
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
     }
 
     /**
@@ -744,20 +752,21 @@ object AnimKit {
         if (reducedMotionEnabled) return
         view.animate().cancel()
         view.alpha = 0f
-        view.scaleX = 0.94f
-        view.scaleY = 0.94f
-        view.translationY = 10f
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        view.scaleX = 0.96f
+        view.scaleY = 0.96f
+        view.translationY = 8f * view.resources.displayMetrics.density
+        val sampleMotionBlur = shouldSampleMotionBlur(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
             .translationY(0f)
-            .setDuration(260L)
-            .setInterpolator(EXPRESSIVE_FAST_SPATIAL)
-            .withEndAction { clearMotionBlur(view) }
-            .start()
+            .setDuration(185L)
+            .setInterpolator(STANDARD_FAST_SPATIAL)
+            .withEndAction { if (sampleMotionBlur) clearMotionBlur(view) }
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
     }
 
     /**
@@ -781,17 +790,18 @@ object AnimKit {
     fun animateTerminalLine(view: View, index: Int) {
         if (reducedMotionEnabled) return
         view.alpha = 0f
-        view.translationX = -8f
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        view.translationX = -8f * view.resources.displayMetrics.density
+        val sampleMotionBlur = shouldSampleMotionBlur(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
             .alpha(1f)
             .translationX(0f)
-            .setStartDelay((index.coerceIn(0, 10) * 12L))
-            .setDuration(170L)
+            .setStartDelay(index.coerceIn(0, 10) * 12L)
+            .setDuration(150L)
             .setInterpolator(FAST_EFFECTS)
-            .withEndAction { clearMotionBlur(view) }
-            .start()
+            .withEndAction { if (sampleMotionBlur) clearMotionBlur(view) }
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
     }
 
     /** Window-level panel entry used by compact assets: fade + small scale without moving outside bounds. */
@@ -799,10 +809,21 @@ object AnimKit {
         if (reducedMotionEnabled) return
         view.animate().cancel()
         view.alpha = 0f
-        view.translationY = 8f
-        beginMotionBlur(view)
-        view.animate()
-            .setUpdateListener { updateMotionBlur(view) }
+        view.translationY = 8f * view.resources.displayMetrics.density
+        val sampleMotionBlur = shouldSampleMotionBlur(view)
+        if (sampleMotionBlur) beginMotionBlur(view)
+        val animation = view.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setStartDelay(index.coerceIn(0, 8) * 18L)
+            .setDuration(165L)
+            .setInterpolator(STANDARD_FAST_SPATIAL)
+            .withEndAction { if (sampleMotionBlur) clearMotionBlur(view) }
+        if (sampleMotionBlur) animation.setUpdateListener { updateMotionBlur(view) }
+        animation.start()
+    }
+
+}
             .alpha(1f)
             .translationY(0f)
             .setStartDelay((index.coerceIn(0, 8) * 18L))
