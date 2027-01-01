@@ -512,12 +512,13 @@ class PrefsManager(private val appContext: Context) {
     // Serialize and coalesce history writes off the UI thread instead of parsing and
     // rewriting the full 300-entry history JSON for every redirect.
     private val historyWriteLock = Any()
+    private val historyIoLock = Any()
     private val historyWriteExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "botova-history-writer").apply { isDaemon = true }
     }
-    private val pendingHistoryWrites = LinkedHashMap<String, Pair<Long, HistoryItem>>()
+    private val pendingHistoryWrites = LinkedHashMap<String, HistoryItem>()
     private var historyWriteScheduled = false
-    private var historyWriteSequence = 0L
+    @Volatile private var historyWriteGeneration = 0L
     @Volatile private var cachedBookmarksRaw: String? = null
     @Volatile private var cachedBookmarkUrls: Set<String> = emptySet()
 
@@ -2217,27 +2218,25 @@ class PrefsManager(private val appContext: Context) {
     fun recordHistory(title: String, url: String) {
         if (!url.startsWith("http")) return
         synchronized(historyWriteLock) {
-            historyWriteSequence += 1L
-            pendingHistoryWrites[url] = historyWriteSequence to
+            pendingHistoryWrites[url] =
                 HistoryItem(title.ifBlank { url }, url, System.currentTimeMillis())
             if (historyWriteScheduled) return
             historyWriteScheduled = true
-            historyWriteExecutor.execute { flushPendingHistoryWrites() }
+            val generation = historyWriteGeneration
+            historyWriteExecutor.execute { flushPendingHistoryWrites(generation) }
         }
     }
 
-    private fun flushPendingHistoryWrites() {
-        while (true) {
-            synchronized(historyWriteLock) {
-                if (pendingHistoryWrites.isEmpty()) {
-                    historyWriteScheduled = false
-                    return
-                }
-                // Keep event order when multiple redirects arrive before the worker runs.
-                val updates = pendingHistoryWrites.values
-                    .sortedBy { it.first }
-                    .map { it.second }
-                pendingHistoryWrites.clear()
+    private fun flushPendingHistoryWrites(generation: Long) {
+        val updates = synchronized(historyWriteLock) {
+            if (generation != historyWriteGeneration) return
+            pendingHistoryWrites.values.toList().also { pendingHistoryWrites.clear() }
+        }
+        if (updates.isNotEmpty()) {
+            synchronized(historyIoLock) {
+                // A clear-history request may invalidate this batch while it waits for
+                // the I/O lock. Never let an older batch repopulate a cleared history.
+                if (generation != historyWriteGeneration) return
                 val list = getHistory()
                 updates.forEach { item ->
                     list.removeAll { it.url == item.url }
@@ -2250,6 +2249,16 @@ class PrefsManager(private val appContext: Context) {
                 prefs.edit().putString("history_json", arr.toString()).apply()
             }
         }
+        synchronized(historyWriteLock) {
+            if (generation != historyWriteGeneration) return
+            if (pendingHistoryWrites.isEmpty()) {
+                historyWriteScheduled = false
+            } else {
+                // Schedule one follow-up batch. Events arriving during a write are
+                // coalesced instead of each causing a 300-entry JSON rewrite.
+                historyWriteExecutor.execute { flushPendingHistoryWrites(generation) }
+            }
+        }
     }
 
     var clearHistoryOnExit: Boolean
@@ -2257,10 +2266,14 @@ class PrefsManager(private val appContext: Context) {
         set(v) = prefs.edit().putBoolean("clear_history_on_exit", v).apply()
 
     fun clearHistory() {
-        // Serialize against the background writer so a queued navigation event cannot
-        // resurrect history immediately after the user clears it.
+        // Invalidate queued work first; the short lock is never held while JSON is
+        // serialized or preferences hit disk, so navigation callbacks stay non-blocking.
         synchronized(historyWriteLock) {
+            historyWriteGeneration += 1L
             pendingHistoryWrites.clear()
+            historyWriteScheduled = false
+        }
+        synchronized(historyIoLock) {
             // commit() so the wipe is on disk before the process can be killed.
             prefs.edit().putString("history_json", "[]").commit()
         }
