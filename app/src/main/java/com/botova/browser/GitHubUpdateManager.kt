@@ -56,13 +56,12 @@ object UpdateVersionPolicy {
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
     const val MAX_APK_BYTES = 250L * 1024L * 1024L
 
-    fun isCheckDue(lastCheckedDay: String?, nowMs: Long): Boolean =
-        UpdateSchedulePolicy.isCheckDue(lastCheckedDay, nowMs)
+    fun isCheckDue(lastCheckedAtMs: Long, nowMs: Long): Boolean =
+        UpdateSchedulePolicy.isCheckDue(lastCheckedAtMs, nowMs)
 
     fun shouldAutoInstall(autoInstallEnabled: Boolean, release: GitHubReleaseInfo): Boolean {
         val asset = release.apkAsset ?: return false
         return autoInstallEnabled &&
-            release.approvalMetadata?.securityApproved == true &&
             UpdateSecurityPolicy.normalizeSha256(asset.sha256Digest) != null &&
             isAllowedDownloadUrl(asset.downloadUrl)
     }
@@ -99,23 +98,6 @@ object UpdateVersionPolicy {
         if (remote.first != current.first) return remote.first > current.first
         if (remote.second != current.second) return remote.second > current.second
         return remote.third > current.third
-    }
-
-    fun isNewerGeckoViewVersion(remoteVersion: String?, installedVersion: String): Boolean {
-        fun parts(raw: String): List<Long>? {
-            val clean = raw.trim()
-            if (!clean.matches(Regex("\\d+(?:\\.\\d+)+"))) return null
-            return clean.split('.').map { it.toLongOrNull() ?: return null }
-        }
-        val remote = parts(remoteVersion ?: return false) ?: return false
-        val installed = parts(installedVersion) ?: return false
-        val count = maxOf(remote.size, installed.size)
-        for (index in 0 until count) {
-            val r = remote.getOrElse(index) { 0L }
-            val i = installed.getOrElse(index) { 0L }
-            if (r != i) return r > i
-        }
-        return false
     }
 
     fun isAllowedDownloadUrl(rawUrl: String?): Boolean {
@@ -161,8 +143,7 @@ data class GitHubReleaseInfo(
     val releaseNotes: String,
     val htmlUrl: String,
     val apkAsset: ReleaseApkAsset?,
-    val publishedAtMs: Long = 0L,
-    val approvalMetadata: ReleaseApprovalMetadata? = null
+    val publishedAtMs: Long = 0L
 )
 
 sealed class UpdateCheckResult {
@@ -172,8 +153,8 @@ sealed class UpdateCheckResult {
 }
 
 /**
- * Finds approved GeckoView engine releases, revalidates remote policy, verifies APK integrity
- * and installed signing identity, then hands the candidate to Android's package installer.
+ * Finds newer Botova app releases, checks the live emergency policy and APK digest,
+ * verifies package/version/signing identity, then hands the candidate to Android's installer.
  */
 object GitHubUpdateManager {
 
@@ -199,9 +180,8 @@ object GitHubUpdateManager {
             // Keep the durable marker until live policy/release checks complete successfully.
             val appContext = context.applicationContext
             val currentVersion = currentVersionName(appContext)
-            val cohort = prefs.getOrCreateUpdateRolloutCohortId()
             ioExecutor.execute {
-                when (val result = fetchLatestReleaseBlocking(currentVersion, cohort)) {
+                when (val result = fetchLatestReleaseBlocking(currentVersion)) {
                     is UpdateCheckResult.UpdateAvailable -> {
                         mainHandler.post { onUpdateAvailable(result.release) }
                     }
@@ -220,25 +200,21 @@ object GitHubUpdateManager {
         }
     }
 
-    /** Called by WorkManager. A single local-day attempt is persisted before network I/O. */
+    /** Called by WorkManager; completed attempts are spaced by 48 hours. */
     fun runScheduledCheck(context: Context): Boolean {
         val appContext = context.applicationContext
         val prefs = PrefsManager(appContext)
         val now = System.currentTimeMillis()
-        val dayKey = UpdateSchedulePolicy.localDayKey(now)
-        if (!UpdateDailyCheckGate.claim(prefs, dayKey, now)) {
-            return prefs.isDailyUpdateCheckInProgress(dayKey, System.currentTimeMillis())
+        if (!UpdateCheckGate.claim(prefs, now)) {
+            return prefs.isUpdateCheckInProgress(System.currentTimeMillis())
         }
 
         try {
-            val cohort = prefs.getOrCreateUpdateRolloutCohortId()
-            val result = fetchLatestReleaseBlocking(currentVersionName(appContext), cohort)
+            val result = fetchLatestReleaseBlocking(currentVersionName(appContext))
             prefs.pendingUpdateReleaseJson =
                 if (result is UpdateCheckResult.UpdateAvailable) "pending" else null
         } finally {
-            // Network/policy failures count as a completed daily attempt; only process death
-            // before this point leaves a recoverable in-progress claim.
-            prefs.completeDailyUpdateCheck(dayKey, System.currentTimeMillis())
+            prefs.completeUpdateCheck(System.currentTimeMillis())
         }
         return false
     }
@@ -268,19 +244,18 @@ object GitHubUpdateManager {
         onResult: (UpdateCheckResult) -> Unit
     ) {
         val now = System.currentTimeMillis()
-        val dayKey = UpdateSchedulePolicy.localDayKey(now)
-        if (!UpdateDailyCheckGate.claim(prefs, dayKey, now)) {
-            mainHandler.post { onResult(UpdateCheckResult.UpToDate(currentVersionName(context), "already-checked-today")) }
+        if (!UpdateCheckGate.claim(prefs, now)) {
+            mainHandler.post {
+                onResult(UpdateCheckResult.UpToDate(currentVersionName(context), "checked-within-48-hours"))
+            }
             return
         }
         val currentVer = currentVersionName(context)
-        val cohort = prefs.getOrCreateUpdateRolloutCohortId()
         ioExecutor.execute {
             val result = try {
-                fetchLatestReleaseBlocking(currentVer, cohort)
+                fetchLatestReleaseBlocking(currentVer)
             } finally {
-                // Release the daily claim only after the foreground request actually finishes.
-                prefs.completeDailyUpdateCheck(dayKey, System.currentTimeMillis())
+                prefs.completeUpdateCheck(System.currentTimeMillis())
             }
             mainHandler.post { onResult(result) }
         }
@@ -329,17 +304,12 @@ object GitHubUpdateManager {
         }
     }
 
-    private fun fetchLatestReleaseBlocking(
-        currentVersion: String,
-        installationCohortId: String
-    ): UpdateCheckResult {
+    private fun fetchLatestReleaseBlocking(currentVersion: String): UpdateCheckResult {
         var conn: HttpURLConnection? = null
         return try {
-            // No release lookup is trusted unless the current emergency policy can be fetched
-            // and parsed. Missing, stale, malformed, or unreachable policy means HOLD.
             val policy = fetchRemotePolicyBlocking(currentVersion)
             if (!policy.updatesEnabled) {
-                return UpdateCheckResult.Error("Updates are temporarily paused by Botova security policy")
+                return UpdateCheckResult.Error("Updates are temporarily paused by Botova policy")
             }
 
             conn = (URL(UpdateVersionPolicy.RELEASES_API).openConnection() as HttpURLConnection).apply {
@@ -355,18 +325,15 @@ object GitHubUpdateManager {
             val code = conn.responseCode
             if (code == 404) return UpdateCheckResult.UpToDate(currentVersion, "no-published-release")
             if (code !in 200..299) return UpdateCheckResult.Error("GitHub release metadata unavailable")
-            val body = readUtf8Limited(conn, 4_000_000)
-            val releases = JSONArray(body)
-            val installedGecko = BuildConfig.GECKOVIEW_VERSION
+            val releases = JSONArray(readUtf8Limited(conn, 4_000_000))
 
-            // Search newest-first for an explicitly approved candidate. A blocked or
-            // quarantined newest release does not prevent a prior approved recovery release.
+            // GitHub returns newest releases first. App version, not GeckoView, drives updates.
             for (index in 0 until releases.length()) {
                 val json = releases.optJSONObject(index) ?: continue
                 if (json.optBoolean("draft", true) || json.optBoolean("prerelease", true)) continue
 
                 val tag = json.optString("tag_name").trim()
-                if (tag.isBlank() || tag in policy.blockedTags) continue
+                if (!UpdateSecurityPolicy.isReleaseAllowed(policy, tag)) continue
                 val name = json.optString("name").trim().ifBlank { tag }
                 val notes = json.optString("body").trim()
                 val htmlUrl = json.optString("html_url").trim()
@@ -376,27 +343,6 @@ object GitHubUpdateManager {
                 val publishedAt = runCatching {
                     Instant.parse(json.optString("published_at")).toEpochMilli()
                 }.getOrDefault(0L)
-                val approval = runCatching { UpdateSecurityPolicy.parseApprovalMetadata(notes) }.getOrNull()
-                    ?: continue
-                if (!UpdateSecurityPolicy.isReleaseAllowed(
-                        policy = policy,
-                        tagName = tag,
-                        publishedAtMs = publishedAt,
-                        approval = approval,
-                        nowMs = System.currentTimeMillis(),
-                        installationCohortId = installationCohortId
-                    )
-                ) continue
-
-                val isNewEngine = UpdateVersionPolicy.isNewerGeckoViewVersion(
-                    approval.geckoViewVersion,
-                    installedGecko
-                )
-                val isOlderEngine = UpdateVersionPolicy.isNewerGeckoViewVersion(
-                    installedGecko,
-                    approval.geckoViewVersion
-                )
-                if (!isNewEngine && !(approval.engineRollback && isOlderEngine)) continue
 
                 val assets = json.optJSONArray("assets") ?: continue
                 val candidates = mutableListOf<ReleaseApkAsset>()
@@ -414,24 +360,23 @@ object GitHubUpdateManager {
                 val bestApk = UpdateVersionPolicy.selectBestApkAsset(candidates) ?: continue
                 if (UpdateSecurityPolicy.normalizeSha256(bestApk.sha256Digest) == null) continue
                 if (bestApk.sizeBytes !in 1..UpdateVersionPolicy.MAX_APK_BYTES) continue
+                if (!UpdateVersionPolicy.isNewerVersion(tag, name, bestApk.name, currentVersion)) continue
 
-                val displayVersion = "GeckoView ${approval.geckoViewVersion}"
                 return UpdateCheckResult.UpdateAvailable(
                     GitHubReleaseInfo(
                         tagName = tag,
                         releaseName = name,
-                        displayVersion = displayVersion,
+                        displayVersion = name,
                         releaseNotes = notes,
                         htmlUrl = htmlUrl,
                         apkAsset = bestApk,
-                        publishedAtMs = publishedAt,
-                        approvalMetadata = approval
+                        publishedAtMs = publishedAt
                     )
                 )
             }
-            UpdateCheckResult.UpToDate(currentVersion, "no-approved-geckoview-release")
+            UpdateCheckResult.UpToDate(currentVersion, "no-newer-app-release")
         } catch (e: Exception) {
-            UpdateCheckResult.Error(e.message ?: "Update safety checks could not be completed")
+            UpdateCheckResult.Error(e.message ?: "Update checks could not be completed")
         } finally {
             conn?.disconnect()
         }
@@ -584,9 +529,9 @@ object GitHubUpdateManager {
         // Preserve the candidate across process death while a user-selected installation is pending.
         PrefsManager(activity.applicationContext).pendingUpdateReleaseJson = "pending"
         ioExecutor.execute {
-            if (!isReleaseStillApproved(activity.applicationContext, release)) {
+            if (!isReleaseStillAvailable(activity.applicationContext, release)) {
                 PrefsManager(activity.applicationContext).pendingUpdateReleaseJson = null
-                mainHandler.post { onError("Release was revoked or is no longer approved") }
+                mainHandler.post { onError("The release is no longer available") }
                 return@execute
             }
             val updatesDir = File(activity.filesDir, "updates")
@@ -601,8 +546,8 @@ object GitHubUpdateManager {
                     try {
                         if (UpdateSecurityPolicy.sha256(finalFile).equals(expectedSha, ignoreCase = true)) {
                             verifyApkForInstalledApp(activity.applicationContext, finalFile)
-                            if (!isReleaseStillApproved(activity.applicationContext, release)) {
-                                throw SecurityException("Cached APK release was revoked")
+                            if (!isReleaseStillAvailable(activity.applicationContext, release)) {
+                                throw SecurityException("Cached APK release is no longer available")
                             }
                             mainHandler.post {
                                 if (!activity.isFinishing && !activity.isDestroyed) {
@@ -692,8 +637,8 @@ object GitHubUpdateManager {
                 // Match package ID, monotonically increasing versionCode, and the installed
                 // signing certificate before the installer is ever launched.
                 verifyApkForInstalledApp(activity.applicationContext, tempFile)
-                if (!isReleaseStillApproved(activity.applicationContext, release)) {
-                    throw SecurityException("Release approval was revoked during download")
+                if (!isReleaseStillAvailable(activity.applicationContext, release)) {
+                    throw SecurityException("The release changed during download")
                 }
 
                 if (!tempFile.renameTo(finalFile)) {
@@ -714,18 +659,13 @@ object GitHubUpdateManager {
         }
     }
 
-    private fun isReleaseStillApproved(context: Context, release: GitHubReleaseInfo): Boolean {
+    private fun isReleaseStillAvailable(context: Context, release: GitHubReleaseInfo): Boolean {
         return try {
-            val prefs = PrefsManager(context)
-            val current = fetchLatestReleaseBlocking(
-                currentVersion = currentVersionName(context),
-                installationCohortId = prefs.getOrCreateUpdateRolloutCohortId()
-            )
+            val current = fetchLatestReleaseBlocking(currentVersionName(context))
             val approved = (current as? UpdateCheckResult.UpdateAvailable)?.release ?: return false
             val originalAsset = release.apkAsset ?: return false
             val currentAsset = approved.apkAsset ?: return false
             approved.tagName == release.tagName &&
-                approved.approvalMetadata == release.approvalMetadata &&
                 approved.publishedAtMs == release.publishedAtMs &&
                 UpdateSecurityPolicy.normalizeSha256(originalAsset.sha256Digest) ==
                     UpdateSecurityPolicy.normalizeSha256(currentAsset.sha256Digest) &&
