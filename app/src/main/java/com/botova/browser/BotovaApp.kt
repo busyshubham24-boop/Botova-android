@@ -181,6 +181,7 @@ class BotovaApp : Application() {
                 return result
             }
         })
+        _geckoWebExecutor = org.mozilla.geckoview.GeckoWebExecutor(created)
         _geckoRuntime = created
         applyNetworkPrivacyPrefs(created)
 
