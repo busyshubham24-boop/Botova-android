@@ -3794,6 +3794,7 @@ class MainActivity : Activity() {
         tab.session = null
         tab.isHomePage = true
         tab.isColdRestoring = false
+        tab.hasPaintedCurrentNavigation = false
         tab.isLoading = false
         tab.isHibernated = false
         tab.url = ""
