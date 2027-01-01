@@ -26,7 +26,7 @@ class UpdateSafetyPolicyTest {
             UpdateSecurityPolicy.parseRemotePolicy("""{"schema_version":1,"updates_enabled":true}""")
         }.isSuccess)
         assertFalse(runCatching {
-            UpdateSecurityPolicy.parseRemotePolicy(validPolicy.replace("\"true\"", "\"false\""))
+            UpdateSecurityPolicy.parseRemotePolicy(validPolicy.replace("\"updates_enabled\": true", "\"updates_enabled\": \"no\""))
         }.isSuccess)
         assertFalse(runCatching {
             UpdateSecurityPolicy.parseRemotePolicy(validPolicy.replace("\"blocked_tags\": []", "\"blocked_tags\": {}"))
