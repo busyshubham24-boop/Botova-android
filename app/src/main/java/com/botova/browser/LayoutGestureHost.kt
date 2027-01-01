@@ -425,13 +425,18 @@ class GestureChromeLayout(
                     pullDistance = 0f
                     if (shouldRefresh) {
                         val canStillRefresh = try { canStartPullToRefresh?.invoke() == true } catch (_: Exception) { false }
-                        val handled = canStillRefresh &&
-                            try { onPullToRefresh?.invoke() == true } catch (_: Exception) { false }
-                        if (handled) {
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                                performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            }
+                        if (canStillRefresh) {
+                            // Enter the refreshing state before calling Gecko. A cached or
+                            // immediately-failing load may report page-stop synchronously.
                             setPullRefreshing(true)
+                            val handled = try { onPullToRefresh?.invoke() == true } catch (_: Exception) { false }
+                            if (handled) {
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                }
+                            } else {
+                                setPullRefreshing(false)
+                            }
                         } else {
                             refreshIndicator.cancelPull()
                         }
